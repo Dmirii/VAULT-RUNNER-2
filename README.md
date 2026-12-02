@@ -23,6 +23,15 @@ python3 -m http.server 8080
 
 Пауза включается автоматически, когда вкладка/приложение сворачивается.
 
+## GitHub Pages
+
+Игра опубликована как статический сайт: **https://dmirii.github.io/VAULT-RUNNER-2/**
+
+Pages настроен на публикацию из корня ветки `arena/c03e66bf-vault-runner-2`
+(`Settings → Pages → Build and deployment → Deploy from a branch`).
+При каждом push с изменениями `index.html` или `js/**` GitHub пересобирает сайт
+автоматически — отдельный workflow не нужен.
+
 ## Структура
 
 ```

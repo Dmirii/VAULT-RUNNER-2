@@ -14,7 +14,6 @@ on:
   push:
     branches:
       - main
-      - 'arena/*'
     paths:
       - 'js/**'
       - 'index.html'
@@ -108,7 +107,7 @@ jobs:
           gradle assembleDebug \
             -PversionCode=${{ steps.meta.outputs.version_code }} \
             -PversionName=${{ steps.meta.outputs.version_name }} \
-            --no-daemon
+            --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/
 
       - name: Upload Signed Release APK (RuStore)
