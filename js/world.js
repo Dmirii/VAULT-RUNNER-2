@@ -9,6 +9,62 @@ window.VRWorld = (function () {
   const GRAVITY = 2600;
   const LEVEL_WIDTH_TILES = 236;
 
+  // Three atmospheric sectors: Matrix ruins, Fallout wasteland, Mad Max fury road.
+  const SECTORS = [
+    {
+      id: 'matrix',
+      name: 'СЕКТОР 01 · НЕОНОВЫЕ РУИНЫ',
+      from: 0,
+      to: 78,
+      skyTop: '#020604',
+      skyBottom: '#0a160d',
+      fog: '#07110a',
+      accent: '#39ff88',
+      accent2: '#38e8ff',
+      ground: '#0b160f',
+      groundTop: '#1e3d28',
+      dust: '57,255,136',
+      tint: 'rgba(57,255,136,0.035)'
+    },
+    {
+      id: 'rad',
+      name: 'СЕКТОР 02 · РАДИОАКТИВНАЯ ПУСТОШЬ',
+      from: 78,
+      to: 158,
+      skyTop: '#0b0703',
+      skyBottom: '#1b1006',
+      fog: '#150e05',
+      accent: '#ffb84d',
+      accent2: '#ff8e3c',
+      ground: '#161008',
+      groundTop: '#3a2a12',
+      dust: '255,184,77',
+      tint: 'rgba(255,160,60,0.05)'
+    },
+    {
+      id: 'fury',
+      name: 'СЕКТОР 03 · ШОССЕ ЯРОСТИ',
+      from: 158,
+      to: LEVEL_WIDTH_TILES,
+      skyTop: '#0b0303',
+      skyBottom: '#1c0805',
+      fog: '#160705',
+      accent: '#ff6b4a',
+      accent2: '#ff4d5a',
+      ground: '#170b08',
+      groundTop: '#3a1612',
+      dust: '255,110,70',
+      tint: 'rgba(255,70,40,0.05)'
+    }
+  ];
+
+  function sectorIndexAtTile(tx) {
+    for (let i = SECTORS.length - 1; i >= 0; i--) {
+      if (tx >= SECTORS[i].from) return i;
+    }
+    return 0;
+  }
+
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -105,7 +161,7 @@ window.VRWorld = (function () {
         if (rnd() < 0.28) {
           collectibles.push({ type: 'gem', x: (tx + len / 2) * TILE, y: (baseY - 2) * TILE, taken: false });
         }
-        if (rnd() < 0.35) {
+        if (rnd() < 0.35 && tx > 18) {
           enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (baseY - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         }
         tx += len + 2;
@@ -124,14 +180,21 @@ window.VRWorld = (function () {
         // floating single blocks
         const len = 1 + ((rnd() * 2) | 0);
         for (let i = 0; i < len; i++) set(tx + i, GROUND_ROW - 4, 4);
-        if (rnd() < 0.6) enemies.push({ type: 'drone', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        if (rnd() < 0.6 && tx > 22) enemies.push({ type: 'drone', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, taken: false });
         tx += len + 4;
       } else if (r < 0.86) {
-        // low overhang: slide or jump over
-        set(tx, GROUND_ROW - 2, 5);
-        set(tx + 1, GROUND_ROW - 2, 5);
-        if (rnd() < 0.6) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+        // Low overhang: slide or jump over. It must sit on a clean runway —
+        // never right before a pit, otherwise the jump arc is trapped.
+        let clear = true;
+        for (let dx = -3; dx <= 6; dx++) {
+          if (!ground(tx + dx)) { clear = false; break; }
+        }
+        if (clear) {
+          set(tx, GROUND_ROW - 2, 5);
+          set(tx + 1, GROUND_ROW - 2, 5);
+          if (rnd() < 0.6) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+        }
         tx += 5;
       } else {
         // coin arc over a gap
@@ -163,17 +226,90 @@ window.VRWorld = (function () {
     const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
     for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(LEVEL_WIDTH_TILES - 9, y, 6);
 
-    // Decorative skyline/parallax anchors.
-    for (let i = 0; i < 80; i++) {
+    // Atmospheric decor at different depths (z > 0 is behind the play plane).
+    const levelPx = LEVEL_WIDTH_TILES * TILE;
+    for (let i = 0; i < 190; i++) {
+      const layer = i % 3;
+      const x = rnd() * levelPx;
+      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      if (layer === 0) {
+        decor.push({
+          kind: 'building',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: 620 + rnd() * 620,
+          w: 80 + rnd() * 150,
+          h: 120 + rnd() * 280,
+          layer: 0,
+          sector: sector.id,
+          antenna: rnd() > 0.55,
+          lights: rnd() > 0.25,
+          seed: rnd() * 1000
+        });
+      } else if (layer === 1) {
+        const roll = rnd();
+        decor.push({
+          kind: roll < 0.46 ? 'ruin' : roll < 0.7 ? 'silo' : roll < 0.88 ? 'arch' : 'tower',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: 220 + rnd() * 330,
+          w: 50 + rnd() * 110,
+          h: 60 + rnd() * 170,
+          layer: 1,
+          sector: sector.id,
+          antenna: rnd() > 0.5,
+          lights: rnd() > 0.35,
+          seed: rnd() * 1000
+        });
+      } else {
+        decor.push({
+          kind: 'foreground',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: -150 - rnd() * 100,
+          w: 40 + rnd() * 90,
+          h: 90 + rnd() * 190,
+          layer: 2,
+          sector: sector.id,
+          antenna: false,
+          lights: false,
+          seed: rnd() * 1000
+        });
+      }
+    }
+
+    // Near-road props, strongly tied to the sector fantasy.
+    for (let i = 0; i < 120; i++) {
+      const x = rnd() * levelPx;
+      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      const roll = rnd();
+      let kind = 'barrel';
+      if (sector.id === 'matrix') {
+        kind = roll < 0.34 ? 'terminal' : roll < 0.62 ? 'barrier' : roll < 0.82 ? 'lamp' : 'barrel';
+      } else if (sector.id === 'rad') {
+        kind = roll < 0.34 ? 'radbarrel' : roll < 0.58 ? 'wreck' : roll < 0.8 ? 'deadtree' : 'lamp';
+      } else {
+        kind = roll < 0.34 ? 'wreck' : roll < 0.58 ? 'tires' : roll < 0.8 ? 'spikesign' : 'lamp';
+      }
       decor.push({
-        x: rnd() * LEVEL_WIDTH_TILES * TILE,
-        y: 40 + rnd() * 230,
-        w: 30 + rnd() * 90,
-        h: 40 + rnd() * 150,
-        layer: i % 3,
-        antenna: rnd() > 0.65,
-        lights: rnd() > 0.4
+        kind: kind,
+        x: x,
+        y: GROUND_ROW * TILE,
+        z: 45 + rnd() * 110,
+        w: 24 + rnd() * 30,
+        h: 30 + rnd() * 54,
+        layer: 3,
+        sector: sector.id,
+        antenna: false,
+        lights: kind === 'lamp' || kind === 'terminal',
+        seed: rnd() * 1000
       });
+    }
+
+    // Hard guarantee: the spawn/tutorial runway is always safe. A drone that
+    // wandered left or spawned too close is removed before the level starts.
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].x < 20 * TILE) enemies.splice(i, 1);
     }
 
     // Intro and control signs.
@@ -241,6 +377,8 @@ window.VRWorld = (function () {
     GROUND_ROW: GROUND_ROW,
     GRAVITY: GRAVITY,
     LEVEL_WIDTH_TILES: LEVEL_WIDTH_TILES,
+    SECTORS: SECTORS,
+    sectorIndexAtTile: sectorIndexAtTile,
     buildLevel: buildLevel,
     makeEnemy: makeEnemy
   };

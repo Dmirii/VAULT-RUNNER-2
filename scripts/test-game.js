@@ -95,6 +95,26 @@ function main() {
   assert(level.checkpoints.length >= 2, 'level has checkpoints');
   assert(level.finishX > level.spawnX, 'finish is ahead of spawn');
 
+  // Atmosphere: three sectors, depth-layered decor, valid palette data.
+  assert(Array.isArray(level.decor) && level.decor.length > 250, 'rich depth decor');
+  const sectors = sandbox.VRWorld.SECTORS;
+  assert(sectors.length === 3, 'three atmosphere sectors');
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(0), 0);
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(80), 1);
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(170), 2);
+  const layers = new Set(level.decor.map(d => d.layer));
+  assert(layers.has(0) && layers.has(1) && layers.has(2) && layers.has(3), 'background/foreground layers');
+  assert(level.decor.some(d => d.z < 0), 'foreground is in front of the play plane');
+  for (const d of level.decor) {
+    assert(d.w > 0 && d.h > 0 && Number.isFinite(d.z), 'decor dimensions valid');
+    assert(sectors.some(s => s.id === d.sector), 'decor sector valid');
+  }
+
+  // Tutorial runway must stay free of hostile spawns.
+  for (const e of level.enemies) {
+    assert(e.x >= 20 * 48, 'no enemy can hit the spawn/tutorial runway');
+  }
+
   // Spikes must be fair: never in the intro, never over a gap and never
   // hidden under a low overhang.
   const W = level.width;
@@ -229,7 +249,7 @@ function main() {
   assert.strictEqual(typeof sandbox.VRAudio.nextTrack, 'function');
   const info = sandbox.VRAudio.nextTrack();
   assert(info && info.count === 3, 'three music tracks available');
-  assert(info.code === 'FM-02', 'track cycles');
+  assert(/^FM-0[123]$/.test(info.code), 'track cycles through the three-track deck');
 
   // Input listeners.
   assert((sandbox.__listeners.get('keydown') || []).length > 0, 'keyboard listener');

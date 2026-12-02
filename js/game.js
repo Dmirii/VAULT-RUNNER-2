@@ -28,6 +28,16 @@
   let cabinFrame = 0;
   let cabinNextBlink = 2.4;
   let cabinBlink = 0;
+  let dust = [];
+  let fogBands = [];
+  const PERSPECTIVE = 920;
+  const SECTORS = W.SECTORS;
+
+  function currentSector() {
+    if (!level || !player) return SECTORS[0];
+    const tx = Math.floor(player.x / TILE);
+    return SECTORS[W.sectorIndexAtTile(tx)];
+  }
 
   let state = 'menu';
   let last = 0;
@@ -48,6 +58,8 @@
   let best = 0;
   let newBest = false;
   let levelTime = 0;
+  let lastSectorIdx = 0;
+  let sectorBanner = 0;
   let buttons = [];
   let touch = { left: false, right: false, jump: false, fire: false, focus: false, dodge: false };
   let keys = Object.create(null);
@@ -86,13 +98,29 @@
   function resize() {
     cw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 960);
     ch = Math.max(360, window.innerHeight || document.documentElement.clientHeight || 540);
-    dpr = Math.min(2, window.devicePixelRatio || 1);
+    // Mobile WebView budget from VAULT RUNNER part 1.
+    dpr = Math.min(1.35, window.devicePixelRatio || 1);
     canvas.width = Math.round(cw * dpr);
     canvas.height = Math.round(ch * dpr);
     canvas.style.width = cw + 'px';
     canvas.style.height = ch + 'px';
-    scale = ch / VIEW_H;
+    scale = Math.min(cw / 520, ch / VIEW_H);
+    if (!isFinite(scale) || scale <= 0) scale = 1;
     viewW = cw / scale;
+  }
+
+  // Pseudo-3D projection. The gameplay plane is z=0; positive z is behind it,
+  // negative z is in front. The horizon sits near the vertical center.
+  function depthProject(x, y, z) {
+    const pz = PERSPECTIVE / Math.max(230, PERSPECTIVE + z);
+    const horizon = ch * 0.46;
+    const groundY = (y - camera.y) * scale;
+    return {
+      x: (x - camera.x) * scale * pz + cw * (1 - pz) * 0.5,
+      y: horizon + (groundY - horizon) * pz,
+      scale: scale * pz,
+      pz: pz
+    };
   }
 
   function worldToScreen(x, y) {
@@ -153,9 +181,33 @@
         size: 10 + Math.random() * 14
       });
     }
+    dust = [];
+    for (let i = 0; i < 70; i++) {
+      dust.push({
+        x: Math.random(),
+        y: Math.random(),
+        drift: (Math.random() - 0.5) * 0.8,
+        fall: 0.4 + Math.random() * 1.4,
+        s: 0.6 + Math.random() * 1.8,
+        a: 0.12 + Math.random() * 0.35
+      });
+    }
+    fogBands = [];
+    for (let i = 0; i < 7; i++) {
+      fogBands.push({
+        x: Math.random(),
+        y: 0.32 + Math.random() * 0.55,
+        w: 0.2 + Math.random() * 0.35,
+        h: 0.05 + Math.random() * 0.16,
+        speed: 0.15 + Math.random() * 0.5,
+        a: 0.3 + Math.random() * 0.5
+      });
+    }
     resetPlayer();
     camera.x = Math.max(0, player.x - viewW * 0.35);
     camera.y = 0;
+    lastSectorIdx = 0;
+    sectorBanner = 0;
   }
 
   function startGame() {
@@ -450,6 +502,17 @@
     levelTime += dt;
 
     const p = player;
+    const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
+    if (sectorIdx !== lastSectorIdx) {
+      lastSectorIdx = sectorIdx;
+      sectorBanner = 3.2;
+      // Each sector has its own procedural track; switch silently so the
+      // checkpoint sting stays clean.
+      A.setTrack(sectorIdx, true);
+      A.checkpoint();
+      addFloater(SECTORS[sectorIdx].name, p.x, p.y - 90, SECTORS[sectorIdx].accent);
+    }
+    if (sectorBanner > 0) sectorBanner = Math.max(0, sectorBanner - dt);
     const focusActive = p.matrix;
     const bulletTime = focusActive || p.dodge > 0;
     const worldScale = p.dodge > 0 ? 0.16 : (focusActive ? 0.3 : 1);
@@ -749,61 +812,296 @@
   }
 
   function drawBackground() {
+    const sector = currentSector();
     const g = ctx.createLinearGradient(0, 0, 0, ch);
-    g.addColorStop(0, '#020604');
-    g.addColorStop(0.55, '#06110a');
-    g.addColorStop(1, '#0a160d');
+    g.addColorStop(0, sector.skyTop);
+    g.addColorStop(0.58, sector.skyBottom);
+    g.addColorStop(1, sector.fog);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, cw, ch);
 
-    // stars / data dust
-    ctx.globalAlpha = 0.5;
-    for (let i = 0; i < 46; i++) {
-      const sx = ((i * 197.3) % cw);
-      const sy = ((i * 83.7) % (ch * 0.5));
-      const tw = 0.4 + 0.6 * Math.sin(time * 1.7 + i);
-      ctx.fillStyle = 'rgba(156,230,184,' + (0.25 * tw + 0.15) + ')';
-      ctx.fillRect(sx, sy, 1.5, 1.5);
-    }
-    ctx.globalAlpha = 1;
-
-    // distant moon / reactor
-    const mx = cw * 0.8;
-    const my = ch * 0.15;
-    const mr = Math.min(cw, ch) * 0.055;
-    const mg = ctx.createRadialGradient(mx, my, mr * 0.2, mx, my, mr * 3.4);
-    mg.addColorStop(0, 'rgba(57,255,136,0.24)');
-    mg.addColorStop(1, 'rgba(57,255,136,0)');
+    // Distant celestial body: green reactor / amber sun / red war moon.
+    const mx = cw * 0.78;
+    const my = ch * 0.16;
+    const mr = Math.min(cw, ch) * (sector.id === 'rad' ? 0.07 : 0.052);
+    const mg = ctx.createRadialGradient(mx, my, mr * 0.2, mx, my, mr * 3.6);
+    const glow = sector.id === 'matrix' ? '57,255,136' : sector.id === 'rad' ? '255,184,77' : '255,90,60';
+    mg.addColorStop(0, 'rgba(' + glow + ',0.28)');
+    mg.addColorStop(1, 'rgba(' + glow + ',0)');
     ctx.fillStyle = mg;
-    ctx.fillRect(mx - mr * 3.4, my - mr * 3.4, mr * 6.8, mr * 6.8);
-    ctx.fillStyle = '#0d1f14';
+    ctx.fillRect(mx - mr * 3.6, my - mr * 3.6, mr * 7.2, mr * 7.2);
+    ctx.fillStyle = sector.id === 'matrix' ? '#0d1f14' : sector.id === 'rad' ? '#221507' : '#24100b';
     ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(57,255,136,0.4)';
+    ctx.strokeStyle = 'rgba(' + glow + ',0.36)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    drawSkyline(0.18, 0.34, '#07110a', 0.7);
-    drawSkyline(0.4, 0.55, '#050c07', 1.15);
+    // Stars / ash flecks, tinted by sector.
+    ctx.globalAlpha = 0.5;
+    for (let i = 0; i < 54; i++) {
+      const sx = (i * 197.3) % cw;
+      const sy = (i * 83.7) % (ch * 0.52);
+      const tw = 0.4 + 0.6 * Math.sin(time * 1.6 + i);
+      ctx.fillStyle = 'rgba(' + sector.dust + ',' + (0.18 * tw + 0.12) + ')';
+      ctx.fillRect(sx, sy, sector.id === 'fury' ? 2.2 : 1.4, 1.4);
+    }
+    ctx.globalAlpha = 1;
+
+    drawDecorLayer(0, 0.5, 1.0);
+    drawDecorLayer(1, 0.82, 0.72);
+    drawFog(sector, 0.35);
+    drawDecorLayer(3, 1.0, 0.35);
+
+    // Ground haze behind the play plane.
+    const haze = ctx.createLinearGradient(0, ch * 0.45, 0, ch);
+    haze.addColorStop(0, 'rgba(0,0,0,0)');
+    haze.addColorStop(1, sector.fog);
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, ch * 0.4, cw, ch * 0.6);
+    ctx.globalAlpha = 1;
   }
 
-  function drawSkyline(alpha, heightMul, color, par) {
-    const baseY = (W.GROUND_ROW * TILE - camera.y) * scale;
-    const offset = (camera.x * par * scale) % 420;
-    ctx.globalAlpha = alpha;
-    for (let i = -1; i < Math.ceil(cw / 160) + 3; i++) {
-      const bx = i * 160 - offset + 420;
-      const bw = 60 + ((i * 53 + 420) % 80 + 80) % 80;
-      const bh = (80 + ((i * 97 + 420) % 150 + 150) % 150) * heightMul;
-      ctx.fillStyle = color;
-      ctx.fillRect(bx, baseY - bh, bw, bh);
-      ctx.fillStyle = 'rgba(57,255,136,0.25)';
-      const rows = Math.max(1, Math.floor(bh / 22));
+  function drawDecorLayer(layer, alpha, parallax) {
+    const list = level ? level.decor : [];
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (d.layer !== layer) continue;
+      if (d.x < camera.x - 500 || d.x > camera.x + viewW + 500) continue;
+      const sec = SECTORS[W.sectorIndexAtTile(Math.floor(d.x / TILE))];
+      const proj = depthProject(d.x, d.y, d.z);
+      const w = d.w * proj.scale;
+      const h = d.h * proj.scale;
+      const x = proj.x - w / 2;
+      const y = proj.y - h;
+      if (x + w < -60 || x > cw + 60 || y > ch + 80 || y + h < -80) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (layer === 0) {
+        drawBuilding(d, x, y, w, h, proj, sec);
+      } else if (layer === 1) {
+        drawRuin(d, x, y, w, h, proj, sec);
+      } else if (layer === 3) {
+        drawProp(d, x, y, w, h, proj, sec);
+      } else {
+        drawForeground(d, x, y, w, h, proj, sec);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawBuilding(d, x, y, w, h, proj, sec) {
+    const rgb = d.sector === 'matrix' ? '7,20,12' : d.sector === 'rad' ? '28,19,8' : '29,11,8';
+    const edge = d.sector === 'matrix' ? '57,255,136' : d.sector === 'rad' ? '255,184,77' : '255,90,60';
+    ctx.fillStyle = 'rgba(' + rgb + ',0.96)';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(' + edge + ',0.12)';
+    ctx.fillRect(x, y, 2 * proj.scale, h);
+    ctx.fillRect(x + w - 2 * proj.scale, y, 2 * proj.scale, h);
+    // rooftop / antenna
+    ctx.fillStyle = 'rgba(' + rgb + ',0.96)';
+    ctx.fillRect(x - 3 * proj.scale, y - 3 * proj.scale, w + 6 * proj.scale, 4 * proj.scale);
+    if (d.antenna) {
+      ctx.strokeStyle = 'rgba(' + edge + ',0.45)';
+      ctx.lineWidth = Math.max(1, proj.scale);
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.65, y);
+      ctx.lineTo(x + w * 0.65, y - 26 * proj.scale);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(' + edge + ',0.9)';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.65, y - 26 * proj.scale, Math.max(1, 1.8 * proj.scale), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (d.lights && h > 30) {
+      const rows = Math.max(1, Math.floor(h / (20 * proj.scale)));
+      const cols = Math.max(1, Math.floor(w / (24 * proj.scale)));
       for (let r = 0; r < rows; r++) {
-        if ((r + i) % 3 === 0) {
-          ctx.fillRect(bx + 8, baseY - bh + 10 + r * 22, 3, 4);
-          if (bw > 90) ctx.fillRect(bx + bw - 14, baseY - bh + 10 + r * 22, 3, 4);
+        for (let c = 0; c < cols; c++) {
+          if ((r * 7 + c * 3 + ((d.seed | 0) % 5)) % 4 !== 0) continue;
+          ctx.fillStyle = 'rgba(' + edge + ',' + (0.18 + 0.25 * Math.sin(time * 1.3 + r + c)) + ')';
+          ctx.fillRect(x + (4 + c * 24) * proj.scale, y + (8 + r * 20) * proj.scale, 3 * proj.scale, 4 * proj.scale);
         }
       }
+    }
+  }
+
+  function drawRuin(d, x, y, w, h, proj, sec) {
+    const edge = d.sector === 'matrix' ? '57,255,136' : d.sector === 'rad' ? '255,184,77' : '255,110,70';
+    ctx.fillStyle = 'rgba(4,8,6,0.62)';
+    if (d.kind === 'arch') {
+      const leg = w * 0.22;
+      ctx.fillRect(x, y, leg, h);
+      ctx.fillRect(x + w - leg, y, leg, h);
+      ctx.fillRect(x, y, w, h * 0.16);
+      ctx.fillStyle = 'rgba(' + edge + ',0.18)';
+      ctx.fillRect(x + leg, y + h * 0.16, w - leg * 2, Math.max(1, 2 * proj.scale));
+    } else if (d.kind === 'silo') {
+      ctx.fillRect(x, y, w, h);
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, y, w / 2, w * 0.18, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(' + edge + ',0.18)';
+      for (let yy = y + 8 * proj.scale; yy < y + h; yy += 12 * proj.scale) {
+        ctx.fillRect(x, yy, w, Math.max(1, proj.scale));
+      }
+    } else if (d.kind === 'tower') {
+      ctx.fillRect(x + w * 0.2, y, w * 0.6, h);
+      ctx.fillRect(x, y + h * 0.12, w, h * 0.12);
+      ctx.fillStyle = 'rgba(' + edge + ',0.3)';
+      ctx.fillRect(x + w * 0.42, y + h * 0.12, w * 0.16, h * 0.7);
+    } else {
+      // broken ruin silhouette
+      ctx.fillRect(x, y + h * 0.18, w, h * 0.82);
+      ctx.beginPath();
+      ctx.moveTo(x, y + h * 0.18);
+      ctx.lineTo(x + w * 0.2, y);
+      ctx.lineTo(x + w * 0.38, y + h * 0.12);
+      ctx.lineTo(x + w * 0.58, y - h * 0.06);
+      ctx.lineTo(x + w * 0.78, y + h * 0.16);
+      ctx.lineTo(x + w, y + h * 0.06);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(' + edge + ',0.14)';
+    ctx.fillRect(x, y + h * 0.86, w, Math.max(1, proj.scale));
+  }
+
+  function drawProp(d, x, y, w, h, proj, sec) {
+    const s = proj.scale;
+    const edge = d.sector === 'matrix' ? '#39ff88' : d.sector === 'rad' ? '#ffb84d' : '#ff6b4a';
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(x + w / 2, y + 2 * s, w * 0.62, 4 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (d.kind === 'lamp') {
+      ctx.strokeStyle = 'rgba(120,140,125,0.7)';
+      ctx.lineWidth = Math.max(1, 2.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y);
+      ctx.lineTo(x + w / 2, y - h);
+      ctx.stroke();
+      ctx.fillStyle = edge;
+      ctx.globalAlpha *= 0.15;
+      ctx.beginPath(); ctx.arc(x + w / 2, y - h, 12 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(x + w / 2, y - h, Math.max(1.4, 3 * s), 0, Math.PI * 2); ctx.fill();
+      if (Math.random() < 0.02) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x + w / 2 - 0.5 * s, y - h - 0.5 * s, s, s);
+      }
+    } else if (d.kind === 'barrel' || d.kind === 'radbarrel') {
+      ctx.fillStyle = d.kind === 'radbarrel' ? '#3a2a12' : '#1b2c21';
+      ctx.fillRect(x, y - h, w, h);
+      ctx.strokeStyle = d.kind === 'radbarrel' ? '#ffb84d' : '#264833';
+      ctx.lineWidth = Math.max(1, s);
+      ctx.strokeRect(x, y - h, w, h);
+      ctx.fillStyle = d.kind === 'radbarrel' ? '#ffb84d' : '#39ff88';
+      ctx.globalAlpha *= 0.55;
+      if (d.kind === 'radbarrel') {
+        ctx.fillRect(x + w * 0.42, y - h * 0.72, w * 0.16, h * 0.22);
+        ctx.fillRect(x + w * 0.42, y - h * 0.42, w * 0.16, h * 0.12);
+      } else {
+        for (let yy = y - h + 4 * s; yy < y; yy += 7 * s) ctx.fillRect(x, yy, w, Math.max(1, s));
+      }
+    } else if (d.kind === 'terminal') {
+      ctx.fillStyle = '#0a130c';
+      ctx.fillRect(x, y - h, w, h);
+      ctx.strokeStyle = '#264833';
+      ctx.lineWidth = Math.max(1, s);
+      ctx.strokeRect(x, y - h, w, h);
+      ctx.fillStyle = edge;
+      ctx.globalAlpha *= 0.8;
+      ctx.fillRect(x + 3 * s, y - h + 4 * s, w - 6 * s, h * 0.35);
+      ctx.fillStyle = 'rgba(57,255,136,0.25)';
+      for (let yy = y - h + 6 * s; yy < y - h * 0.65; yy += 3 * s) {
+        ctx.fillRect(x + 4 * s, yy, w - 8 * s, Math.max(1, s * 0.5));
+      }
+    } else if (d.kind === 'barrier') {
+      ctx.fillStyle = '#1b2c21';
+      ctx.fillRect(x, y - h, w, h * 0.4);
+      ctx.fillStyle = '#ffb84d';
+      ctx.globalAlpha *= 0.75;
+      ctx.fillRect(x, y - h, w, h * 0.16);
+    } else if (d.kind === 'tires') {
+      ctx.fillStyle = '#0a0a0a';
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.ellipse(x + w / 2, y - h * 0.5 + k * h * 0.22, w * 0.34, h * 0.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#2b2b28';
+        ctx.stroke();
+      }
+    } else if (d.kind === 'spikesign') {
+      ctx.fillStyle = '#2b1712';
+      ctx.fillRect(x + w * 0.44, y - h, w * 0.12, h);
+      ctx.fillStyle = '#3a1612';
+      ctx.fillRect(x, y - h, w, h * 0.34);
+      ctx.fillStyle = edge;
+      ctx.globalAlpha *= 0.7;
+      for (let k = 0; k < 4; k++) ctx.fillRect(x + (4 + k * 8) * s, y - h + 4 * s, 3 * s, 3 * s);
+    } else {
+      // wreck / dead tree / generic silhouette
+      ctx.fillStyle = d.kind === 'deadtree' ? '#241608' : '#1c1512';
+      if (d.kind === 'deadtree') {
+        ctx.fillRect(x + w * 0.42, y - h, w * 0.16, h);
+        ctx.strokeStyle = '#241608';
+        ctx.lineWidth = Math.max(1, 3 * s);
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.5, y - h * 0.7);
+        ctx.lineTo(x + w * 0.12, y - h * 0.95);
+        ctx.moveTo(x + w * 0.5, y - h * 0.55);
+        ctx.lineTo(x + w * 0.88, y - h * 0.85);
+        ctx.stroke();
+      } else {
+        ctx.fillRect(x, y - h * 0.55, w, h * 0.55);
+        ctx.fillStyle = 'rgba(255,184,77,0.18)';
+        ctx.fillRect(x + w * 0.12, y - h * 0.45, w * 0.22, h * 0.16);
+      }
+    }
+  }
+
+  function drawForeground(d, x, y, w, h, proj, sec) {
+    // Foreground shapes sit closer than the play plane (negative z).
+    const edge = d.sector === 'matrix' ? '57,255,136' : d.sector === 'rad' ? '255,184,77' : '255,90,60';
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#020403';
+    ctx.fillRect(x, y - h, w, h);
+    ctx.fillStyle = 'rgba(' + edge + ',0.25)';
+    ctx.fillRect(x, y - h, Math.max(1, 2 * proj.scale), h);
+    ctx.globalAlpha = 0.12;
+    for (let yy = y - h; yy < y; yy += 9 * proj.scale) ctx.fillRect(x, yy, w, Math.max(1, proj.scale));
+  }
+
+  function drawFog(sector, alpha) {
+    for (let i = 0; i < fogBands.length; i++) {
+      const f = fogBands[i];
+      const fx = ((f.x * cw + time * f.speed * 12) % (cw + 300)) - 150;
+      const fy = f.y * ch;
+      const fw = f.w * cw;
+      const fh = f.h * ch;
+      const grad = ctx.createLinearGradient(fx, fy, fx + fw, fy);
+      grad.addColorStop(0, 'rgba(0,0,0,0)');
+      grad.addColorStop(0.5, 'rgba(' + sector.dust + ',' + (alpha * f.a) + ')');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(fx, fy - fh / 2, fw, fh);
+    }
+  }
+
+  function drawDust() {
+    const sector = currentSector();
+    for (let i = 0; i < dust.length; i++) {
+      const d = dust[i];
+      const x = ((d.x * cw + time * d.drift * 20) % (cw + 40)) - 20;
+      const y = ((d.y * ch + time * d.fall * 12) % (ch + 20)) - 10;
+      ctx.globalAlpha = d.a * (sector.id === 'fury' ? 1.3 : 1);
+      ctx.fillStyle = 'rgba(' + sector.dust + ',1)';
+      ctx.fillRect(x, y, d.s, d.s);
     }
     ctx.globalAlpha = 1;
   }
@@ -815,33 +1113,39 @@
       for (let tx = startX; tx <= endX; tx++) {
         const t = tileAt(tx, ty);
         if (!t) continue;
+        const sec = SECTORS[W.sectorIndexAtTile(tx)];
         const p = worldToScreen(tx * TILE, ty * TILE);
         const s = TILE * scale;
         if (t === 1) {
-          rect(p.x, p.y, s + 0.5, s + 0.5, '#0b160f');
-          rect(p.x, p.y, s + 0.5, 5 * scale, '#1e3d28');
-          ctx.fillStyle = 'rgba(57,255,136,0.16)';
+          rect(p.x, p.y, s + 0.5, s + 0.5, sec.ground);
+          rect(p.x, p.y, s + 0.5, 5 * scale, sec.groundTop);
+          ctx.fillStyle = sec.id === 'matrix' ? 'rgba(57,255,136,0.18)' : 'rgba(255,184,77,0.12)';
           ctx.fillRect(p.x, p.y, s + 0.5, 1.5 * scale);
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillStyle = 'rgba(0,0,0,0.38)';
           ctx.fillRect(p.x + s * 0.72, p.y, s * 0.28, s);
-          ctx.fillStyle = 'rgba(255,184,77,0.08)';
+          // distant plane hint: top face recedes into depth
+          ctx.fillStyle = 'rgba(0,0,0,0.2)';
+          ctx.fillRect(p.x, p.y + s * 0.82, s, s * 0.18);
+          ctx.fillStyle = sec.id === 'matrix' ? 'rgba(255,184,77,0.09)' : 'rgba(255,220,140,0.08)';
           ctx.fillRect(p.x + 4 * scale, p.y + 12 * scale, 2 * scale, 2 * scale);
         } else if (t === 2) {
-          rect(p.x, p.y, s + 0.5, s + 0.5, '#14251a');
-          ctx.strokeStyle = '#264833';
+          rect(p.x, p.y, s + 0.5, s + 0.5, sec.id === 'matrix' ? '#14251a' : '#241a10');
+          ctx.strokeStyle = sec.id === 'matrix' ? '#264833' : '#4a3517';
           ctx.lineWidth = Math.max(1, scale);
           ctx.strokeRect(p.x + 0.5, p.y + 0.5, s - 1, s - 1);
-          ctx.fillStyle = 'rgba(57,255,136,0.2)';
+          ctx.fillStyle = sec.id === 'matrix' ? 'rgba(57,255,136,0.2)' : 'rgba(255,184,77,0.18)';
           ctx.fillRect(p.x, p.y, s, 3 * scale);
           ctx.fillStyle = 'rgba(0,0,0,0.35)';
           ctx.fillRect(p.x + s * 0.7, p.y, s * 0.3, s);
-          ctx.fillStyle = '#ffb84d';
+          ctx.fillStyle = sec.accent;
           ctx.globalAlpha = 0.5;
           ctx.fillRect(p.x + s * 0.46, p.y + s * 0.46, 3 * scale, 3 * scale);
           ctx.globalAlpha = 1;
         } else if (t === 3) {
           const baseY = p.y + s;
-          ctx.fillStyle = '#ff4d5a';
+          ctx.fillStyle = sec.id === 'rad' ? '#ffb84d' : '#ff4d5a';
+          ctx.shadowColor = ctx.fillStyle;
+          ctx.shadowBlur = 6 * scale;
           for (let k = 0; k < 4; k++) {
             const sx = p.x + (k / 4) * s;
             ctx.beginPath();
@@ -851,26 +1155,27 @@
             ctx.closePath();
             ctx.fill();
           }
+          ctx.shadowBlur = 0;
         } else if (t === 4) {
           rect(p.x, p.y, s + 0.5, s + 0.5, '#1a2c1f');
-          ctx.strokeStyle = '#ffb84d';
+          ctx.strokeStyle = sec.id === 'matrix' ? '#ffb84d' : '#ff8e3c';
           ctx.lineWidth = Math.max(1, 1.6 * scale);
           ctx.strokeRect(p.x + 2 * scale, p.y + 2 * scale, s - 4 * scale, s - 4 * scale);
-          ctx.fillStyle = '#ffb84d';
+          ctx.fillStyle = sec.id === 'matrix' ? '#ffb84d' : '#ff8e3c';
           ctx.globalAlpha = 0.75;
           ctx.fillRect(p.x + s * 0.42, p.y + s * 0.3, s * 0.16, s * 0.4);
           ctx.globalAlpha = 1;
         } else if (t === 5) {
-          rect(p.x, p.y, s + 0.5, s + 0.5, '#101d15');
-          ctx.fillStyle = '#ff4d5a';
+          rect(p.x, p.y, s + 0.5, s + 0.5, sec.id === 'matrix' ? '#101d15' : '#1d130c');
+          ctx.fillStyle = sec.id === 'matrix' ? '#ff4d5a' : '#ff8e3c';
           ctx.globalAlpha = 0.8;
           ctx.fillRect(p.x, p.y + s * 0.36, s, 3 * scale);
           ctx.globalAlpha = 1;
           ctx.fillStyle = 'rgba(0,0,0,0.4)';
           ctx.fillRect(p.x, p.y + s * 0.7, s, s * 0.3);
         } else if (t === 6) {
-          rect(p.x, p.y, s + 0.5, s + 0.5, '#1b2c21');
-          ctx.fillStyle = '#39ff88';
+          rect(p.x, p.y, s + 0.5, s + 0.5, sec.id === 'matrix' ? '#1b2c21' : '#2a1a10');
+          ctx.fillStyle = sec.accent;
           ctx.globalAlpha = 0.5 + Math.sin(time * 4) * 0.2;
           ctx.fillRect(p.x + s * 0.44, p.y, s * 0.12, s);
           ctx.globalAlpha = 1;
@@ -1287,6 +1592,22 @@
     const top = pad;
     const track = A.getTrackInfo();
 
+    if (sectorBanner > 0) {
+      const a = Math.min(1, sectorBanner, 3.2 - sectorBanner);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, a);
+      const sec = currentSector();
+      const bw = Math.min(cw * 0.72, 520);
+      ctx.fillStyle = 'rgba(3,8,5,0.86)';
+      ctx.strokeStyle = sec.accent;
+      ctx.lineWidth = 1.2;
+      roundRect(cw / 2 - bw / 2, ch * 0.19, bw, 42, 5);
+      ctx.fill(); ctx.stroke();
+      text(sec.name, cw / 2, ch * 0.19 + 15, 13, sec.accent, 'center', 900);
+      text(sec.id === 'matrix' ? 'НЕОН · КОД · ДОЖДЬ' : sec.id === 'rad' ? 'ПЫЛЬ · РАДИАЦИЯ · РУИНЫ' : 'ГАРЬ · РЖАВЧИНА · ЯРОСТЬ', cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
+      ctx.restore();
+    }
+
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
     text('СЧЁТ ' + score, pad, top + 80, 13, '#d7f5e1', 'left', 800);
@@ -1294,7 +1615,9 @@
     text('РЕКОРД ' + Math.max(best, score), pad, top + 119, 10, '#76a686', 'left', 700);
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
-    text('СЕКТОР 01 · ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1), cw - pad, top + 28, 10, '#76a686', 'right', 700);
+    const sector = currentSector();
+    text(sector.name, cw - pad, top + 28, 10, '#76a686', 'right', 700);
+    text('ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1), cw - pad, top + 43, 9, '#5f8a70', 'right', 700);
 
     // music next button
     buttons.push({ id: 'track', x: cw - pad - 110, y: top + 38, w: 110, h: 26 });
@@ -1470,8 +1793,15 @@
     drawBullets();
     drawParticles();
 
+    drawDust();
+    drawDecorLayer(2, 0.9, 1.0);
     drawMatrixRain();
     drawVignette();
+    const sec = currentSector();
+    if (sec && sec.tint) {
+      ctx.fillStyle = sec.tint;
+      ctx.fillRect(0, 0, cw, ch);
+    }
     ctx.restore();
 
     if (state !== 'menu') drawHUD();
