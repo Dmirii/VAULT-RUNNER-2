@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Headless smoke test for VAULT RUNNER.
+ * Headless smoke test for VAULT RUNNER: NEON PROTOCOL.
  *
- * Loads js/audio.js, js/world.js and js/game.js into a Node VM with a fake
- * canvas/DOM, then exercises the state machine, world generator, scoring,
- * pickups, collisions and persistence. No browser, Android SDK or audio device.
+ * Loads js/audio.js, js/world.js and js/game.js in a Node VM with a fake
+ * canvas/DOM. Tests the platformer loop: movement, double jump, focus,
+ * Matrix dodge, bullets, enemies, checkpoints and level completion.
  */
 'use strict';
 
@@ -17,71 +17,35 @@ const ROOT = path.resolve(__dirname, '..');
 
 function makeContext2d() {
   const gradient = { addColorStop() {} };
-  return {
-    fillStyle: '#000',
-    strokeStyle: '#000',
-    lineWidth: 1,
-    globalAlpha: 1,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    shadowColor: 'transparent',
-    shadowBlur: 0,
-    lineCap: 'butt',
-    lineJoin: 'miter',
-    setTransform() {},
-    save() {},
-    restore() {},
-    translate() {},
-    scale() {},
-    rotate() {},
-    beginPath() {},
-    closePath() {},
-    moveTo() {},
-    lineTo() {},
-    arc() {},
-    arcTo() {},
-    ellipse() {},
-    rect() {},
-    clip() {},
-    fill() {},
-    stroke() {},
-    fillRect() {},
-    strokeRect() {},
-    fillText() {},
-    measureText(t) { return { width: String(t).length * 8 }; },
+  const base = {
+    fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
+    font: '', textAlign: 'left', textBaseline: 'alphabetic',
+    shadowColor: 'transparent', shadowBlur: 0, lineCap: 'butt', lineJoin: 'miter',
     createLinearGradient() { return gradient; },
     createRadialGradient() { return gradient; },
-    clearRect() {},
-    setLineDash() {}
+    measureText(t) { return { width: String(t).length * 8 }; }
   };
+  return new Proxy(base, {
+    get(t, k) {
+      if (k in t) return t[k];
+      return function () {};
+    },
+    set(t, k, v) { t[k] = v; return true; }
+  });
 }
 
 function makeSandbox() {
   const store = new Map();
   const listeners = new Map();
   const canvas = {
-    width: 0,
-    height: 0,
-    style: {},
+    width: 0, height: 0, style: {},
     getContext() { return makeContext2d(); },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 390, height: 844 }; },
-    addEventListener() {},
-    removeEventListener() {},
-    setPointerCapture() {}
+    getBoundingClientRect() { return { left: 0, top: 0, width: 960, height: 540 }; },
+    addEventListener() {}, removeEventListener() {}, setPointerCapture() {}
   };
   const sandbox = {
-    console,
-    Math,
-    Date,
-    JSON,
-    parseInt,
-    parseFloat,
-    isNaN,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
+    console, Math, Date, JSON, parseInt, parseFloat, isNaN,
+    setTimeout, clearTimeout, setInterval, clearInterval,
     performance: { now: () => Date.now() },
     requestAnimationFrame() { return 1; },
     cancelAnimationFrame() {},
@@ -90,20 +54,14 @@ function makeSandbox() {
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k)
     },
-    navigator: { userAgent: 'node-headless' },
+    navigator: { userAgent: 'node-headless', maxTouchPoints: 0 },
     document: {
       hidden: false,
-      documentElement: { clientWidth: 390, clientHeight: 844, style: {} },
-      getElementById(id) {
-        assert.strictEqual(id, 'game');
-        return canvas;
-      },
-      addEventListener() {},
-      removeEventListener() {}
+      documentElement: { clientWidth: 960, clientHeight: 540, style: {} },
+      getElementById(id) { assert.strictEqual(id, 'game'); return canvas; },
+      addEventListener() {}, removeEventListener() {}
     },
-    getComputedStyle() {
-      return { getPropertyValue: () => '0px' };
-    }
+    innerWidth: 960, innerHeight: 540, devicePixelRatio: 1
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
@@ -112,30 +70,12 @@ function makeSandbox() {
     listeners.get(type).push(fn);
   };
   sandbox.removeEventListener = () => {};
-  sandbox.innerWidth = 390;
-  sandbox.innerHeight = 844;
-  sandbox.devicePixelRatio = 2;
   sandbox.__listeners = listeners;
-  sandbox.__canvas = canvas;
   return sandbox;
 }
 
 function load(file, sandbox) {
-  const code = fs.readFileSync(path.join(ROOT, file), 'utf8');
-  vm.runInNewContext(code, sandbox, { filename: file });
-}
-
-function blankObject(type, lane, z, y) {
-  return {
-    type,
-    lane,
-    x: lane == null || lane < 0 ? 0 : (lane - 1) * 1.6,
-    z,
-    y: y == null ? 0 : y,
-    phase: 0,
-    checked: false,
-    dead: false
-  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
 }
 
 function main() {
@@ -145,112 +85,160 @@ function main() {
   load('js/game.js', sandbox);
 
   const game = sandbox.VRGame;
-  assert(game, 'VRGame debug handle should be exposed');
+  assert(game, 'VRGame debug handle exposed');
   assert.strictEqual(game.state(), 'menu');
 
-  // World generation invariants over a long run.
-  const world = game.world();
-  assert(world.objects.length > 0, 'world is pre-populated');
-  for (let i = 0; i < 4000; i++) {
-    world.update(1 / 60, 22);
-for (const o of world.objects) {
-        assert(Number.isFinite(o.x), 'object x finite');
-      assert(Number.isFinite(o.y), 'object y finite');
-      assert(o.z < 400, 'no runaway spawn positions');
-      if (o.lane >= 0) {
-        assert(o.lane >= 0 && o.lane <= 2, 'lane index in range');
-        assert(Math.abs(o.x - (o.lane - 1) * 1.6) < 1e-9, 'lane x mapping');
+  const level = game.level();
+  assert(level.width > 100, 'level is long');
+  assert(level.enemies.length > 5, 'level has enemies');
+  assert(level.collectibles.length > 20, 'level has collectibles');
+  assert(level.checkpoints.length >= 2, 'level has checkpoints');
+  assert(level.finishX > level.spawnX, 'finish is ahead of spawn');
+
+  // Spikes must be fair: never in the intro, never over a gap and never
+  // hidden under a low overhang.
+  const W = level.width;
+  const R = level.rows;
+  const G = level.groundRow;
+  const tile = (tx, ty) => (tx < 0 || tx >= W || ty < 0 || ty >= R ? 0 : level.tiles[ty * W + tx]);
+  for (let tx = 0; tx < W; tx++) {
+    for (let ty = 0; ty < R; ty++) {
+      if (tile(tx, ty) !== 3) continue;
+      assert(tx >= 20, 'no spikes in the intro');
+      for (let dx = -2; dx <= 2; dx++) assert(tile(tx + dx, G) !== 0, 'spikes stand on ground');
+      for (let yy = G - 4; yy < G - 1; yy++) {
+        for (let dx = -1; dx <= 1; dx++) assert(tile(tx + dx, yy) === 0, 'spikes have headroom');
       }
     }
   }
-  assert(world.distance > 1000, 'world should have advanced');
 
-  // Start a run.
+  // Start and basic physics.
   game.start();
   assert.strictEqual(game.state(), 'playing');
-  assert.strictEqual(game.run().coins, 0);
-  assert(game.score() >= 0);
-
-  // Pickups: coin, gem, shield, magnet.
-  const w = game.world();
-  w.objects = [
-    blankObject('coin', 1, 0.5, 0.95),
-    blankObject('gem', 1, 0.5, 0.95),
-    blankObject('shield', 1, 0.5, 0.95),
-    blankObject('magnet', 1, 0.5, 0.95)
-  ];
-  game.tick(1 / 60);
-  assert.strictEqual(game.run().coins, 1, 'coin collected');
-  assert.strictEqual(game.run().gems, 1, 'gem collected');
-  assert.strictEqual(game.run().shield, true, 'shield collected');
-  assert(game.run().magnet > 0, 'magnet collected');
-  assert(game.score() >= 25 + 150, 'pickups add score');
-
-  // Collision without shield -> game over.
-  game.start();
-  const w2 = game.world();
-  w2.objects = [blankObject('block', 1, 0.2, 0)];
-  game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'gameover', 'block collision ends the run');
-  assert(game.score() >= 0);
-
-  // Shield absorbs one collision.
-  game.start();
-  game.run().shield = true;
-  const w3 = game.world();
-  w3.objects = [blankObject('block', 1, 0.2, 0)];
-  game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'playing', 'shield keeps the run alive');
-  assert.strictEqual(game.run().shield, false, 'shield is consumed');
-
-  // Barrier can be jumped, laser can be slid under.
-  game.start();
   const p = game.player();
-  p.y = 1.0;
-  const w4 = game.world();
-  w4.objects = [blankObject('barrier', -1, 0.2, 0)];
+  assert.strictEqual(p.hp, 3);
+  assert.strictEqual(p.maxJumps, 2);
+  const startY = p.y;
+  for (let i = 0; i < 60; i++) game.tick(1 / 60);
+  assert(p.onGround, 'player lands on the ground');
+  assert(p.y > startY, 'player fell under gravity');
+  assert(Math.abs(p.y - level.spawnY) < 200, 'player stays near spawn');
+
+  // Double jump.
+  p.jumps = 0;
+  p.jumpBuffer = 0.1;
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'playing', 'high jump clears barrier');
-
-  game.start();
-  const p2 = game.player();
-  p2.slide = 0.5;
-  const w5 = game.world();
-  w5.objects = [blankObject('laser', -1, 0.2, 0)];
+  assert(p.vy < 0, 'first jump');
+  p.jumpBuffer = 0.1;
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'playing', 'slide clears laser');
+  assert(p.vy < 0, 'second jump');
+  assert(p.jumps === 2, 'two jumps used');
 
-  game.start();
-  const w6 = game.world();
-  w6.objects = [blankObject('laser', -1, 0.2, 0)];
+  // Matrix focus drains and slows.
+  p.focus = 100;
+  game.matrixOn();
+  assert.strictEqual(p.matrix, true, 'matrix enabled');
+  assert.strictEqual(sandbox.VRAudio.isMatrix(), true, 'audio matrix state');
+  for (let i = 0; i < 30; i++) game.tick(1 / 60);
+  assert(p.focus < 100, 'focus drains while active');
+  game.matrixOff();
+  assert.strictEqual(p.matrix, false, 'matrix disabled');
+
+  // Dodge: cooldown, cost and afterimages.
+  p.focus = 100;
+  p.dodgeCooldown = 0;
+  game.dodge();
+  assert(p.focus <= 78, 'dodge costs focus');
+  assert(p.dodge > 0, 'dodge window active');
+  assert(p.dodgeCooldown > 0, 'dodge cooldown set');
+
+  // Fire and bullet lifecycle.
+  p.fireCooldown = 0;
+  const before = game.bullets().length;
+  game.fire();
+  assert(game.bullets().length === before + 1, 'blaster spawns a bullet');
+  assert(game.bullets()[game.bullets().length - 1].friendly, 'bullet is friendly');
+
+  // Matrix slows hostile bullets to bullet-time.
+  p.focus = 100;
+  p.dodge = 0;
+  p.dodgeCooldown = 10;
+  game.matrixOn();
+  assert.strictEqual(p.matrix, true, 'matrix on with dodge cooldown');
+  game.bullets().push({ x: 600, y: 300, vx: 100, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  const slowBullet = game.bullets()[game.bullets().length - 1];
+  let bx = slowBullet.x;
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'gameover', 'standing laser collision ends run');
+  const slowDx = slowBullet.x - bx;
+  game.matrixOff();
+  game.bullets().push({ x: 600, y: 300, vx: 100, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  const fastBullet = game.bullets()[game.bullets().length - 1];
+  bx = fastBullet.x;
+  game.tick(1 / 60);
+  const fastDx = fastBullet.x - bx;
+  assert(slowDx < fastDx * 0.5, 'matrix slows bullets to bullet-time');
 
-  // Pause / menu / persistence.
+  // Dodge grants i-frames against bullets.
+  p.focus = 100;
+  p.dodge = 0;
+  p.dodgeCooldown = 0;
+  p.invuln = 0;
+  p.hp = 3;
+  game.bullets().push({ x: p.x + 24, y: p.y, vx: -260, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  game.dodge();
+  game.tick(1 / 60);
+  assert.strictEqual(p.hp, 3, 'dodge avoids bullet damage');
+
+  // Enemy collision without dodge hurts; with dodge it does not.
+  const hpBefore = p.hp;
+  p.invuln = 0;
+  p.vx = 0;
+  p.vy = 0;
+  const enemy = sandbox.VRWorld.makeEnemy({ type: 'walker', x: p.x, y: p.y, dir: 1 });
+  enemy.x = p.x;
+  enemy.y = p.y;
+  game.enemies().push(enemy);
+  game.tick(1 / 60);
+  assert(p.hp < hpBefore || game.state() === 'gameover', 'contact damages player');
+
+  // Checkpoint activation.
   game.start();
-  game.world().distance = 1234;
-  game.run().bonus = 50;
-  game.tick(0);
-  assert.strictEqual(game.score(), 1234 * 2 + 50, 'score formula');
-  game.pause();
-  assert.strictEqual(game.state(), 'paused', 'pause toggles');
-  game.pause();
-  assert.strictEqual(game.state(), 'playing', 'resume toggles');
-  game.menu();
-  assert.strictEqual(game.state(), 'menu');
-  assert.strictEqual(game.run().shield, false, 'menu resets run');
+  const cp = game.level().checkpoints[0];
+  if (cp) {
+    const pp = game.player();
+    pp.x = cp.x;
+    pp.y = cp.y;
+    pp.hp = 2;
+    game.tick(1 / 60);
+    assert(cp.active, 'checkpoint activates');
+    assert(pp.spawnX === cp.x, 'spawn moves to checkpoint');
+    assert(pp.hp === 3, 'checkpoint heals');
+  }
 
-  // Input listeners and audio API.
+  // Finish line.
+  game.start();
+  game.player().x = game.level().finishX + 10;
+  game.matrixOn();
+  game.tick(1 / 60);
+  assert.strictEqual(game.state(), 'won', 'finish completes level');
+  assert(game.score() > 0, 'win adds score');
+  assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
+
+  // Audio API surface.
+  assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');
+  assert.strictEqual(typeof sandbox.VRAudio.nextTrack, 'function');
+  const info = sandbox.VRAudio.nextTrack();
+  assert(info && info.count === 3, 'three music tracks available');
+  assert(info.code === 'FM-02', 'track cycles');
+
+  // Input listeners.
   assert((sandbox.__listeners.get('keydown') || []).length > 0, 'keyboard listener');
-  assert.strictEqual(typeof sandbox.VRAudio.toggle, 'function');
-  assert.strictEqual(typeof sandbox.VRAudio.sfx, 'function');
 
-  // Files that the Android build packages must exist.
   for (const f of ['js/audio.js', 'js/world.js', 'js/game.js', 'index.html']) {
     assert(fs.existsSync(path.join(ROOT, f)), `${f} exists`);
   }
 
-  process.stdout.write('ok - headless game smoke test\n');
+  process.stdout.write('ok - neon protocol smoke test\n');
 }
 
 try {

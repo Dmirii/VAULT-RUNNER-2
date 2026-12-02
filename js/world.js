@@ -1,140 +1,247 @@
-(function (global) {
-  'use strict';
+'use strict';
 
-  var LANE_W = 1.6;
-  var DRAW_Z = 120;
-  var LANES = [0, 1, 2];
+// VAULT RUNNER: NEON PROTOCOL — side-scrolling 2.5D platformer world.
+// Tile-based level with a visual depth lane for Matrix dodges.
+window.VRWorld = (function () {
+  const TILE = 48;
+  const ROWS = 13;
+  const GROUND_ROW = 10;
+  const GRAVITY = 2600;
+  const LEVEL_WIDTH_TILES = 236;
 
-  function laneX(lane) {
-    return (lane - 1) * LANE_W;
-  }
-
-  function World() {
-    this.reset();
-  }
-
-  World.prototype.reset = function () {
-    this.objects = [];
-    this.distance = 0;
-    this.nextRow = 0;
-    this.rows = 0;
-  };
-
-  World.prototype.add = function (type, lane, z, y) {
-    var hasLane = lane !== null && lane !== undefined && lane >= 0;
-    var o = {
-      type: type,
-      lane: hasLane ? lane : -1,
-      x: hasLane ? laneX(lane) : 0,
-      z: z,
-      y: y == null ? 0 : y,
-      phase: Math.random() * Math.PI * 2,
-      checked: false,
-      dead: false
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    this.objects.push(o);
-    return o;
-  };
+  }
 
-  World.prototype.coinLine = function (lane, z, count, spacing, y) {
-    for (var i = 0; i < count; i++) {
-      this.add('coin', lane, z + i * spacing, y == null ? 0.95 : y);
+  function buildLevel(seed) {
+    const rnd = mulberry32(seed || 0xC0FFEE);
+    const tiles = new Uint8Array(LEVEL_WIDTH_TILES * ROWS);
+    const enemies = [];
+    const collectibles = [];
+    const checkpoints = [];
+    const decor = [];
+    const signs = [];
+
+    function idx(tx, ty) { return ty * LEVEL_WIDTH_TILES + tx; }
+    function set(tx, ty, v) {
+      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return;
+      tiles[idx(tx, ty)] = v;
     }
-  };
-
-  World.prototype.coinArc = function (lane, z) {
-    var heights = [0.75, 1.25, 1.65, 1.25, 0.75];
-    for (var i = 0; i < heights.length; i++) {
-      this.add('coin', lane, z + (i - 2) * 1.7, heights[i]);
+    function get(tx, ty) {
+      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return 0;
+      return tiles[idx(tx, ty)];
     }
-  };
+    function ground(tx) {
+      return get(tx, GROUND_ROW) !== 0;
+    }
 
-  World.prototype.spawnRow = function () {
-    var d = Math.min(1, this.distance / 2600);
-    var lane = (Math.random() * 3) | 0;
-    var other = (lane + 1 + ((Math.random() * 2) | 0)) % 3;
-    var safe = 3 - lane - other; // the remaining lane index
-    var base = this.rows === 0 ? 34 : this.rows === 1 ? 50 : this.rows === 2 ? 76 : DRAW_Z;
-    var r = Math.random();
-    var i;
-
-    if (this.rows === 0) {
-      // Teach the player to grab coins.
-      this.coinLine(1, base, 6, 3.4, 0.95);
-    } else if (this.rows === 1) {
-      // One crate, two clearly open lanes.
-      this.add('block', lane, base, 0);
-      this.coinLine(other, base - 4, 4, 3, 0.95);
-    } else if (r < 0.14) {
-      // Full-width hurdle: jump.
-      this.add('barrier', -1, base, 0);
-      this.coinArc(lane, base);
-    } else if (r < 0.28) {
-      // Full-width laser gate: slide.
-      this.add('laser', -1, base, 0);
-      this.coinLine(lane, base - 3, 4, 2.6, 0.35);
-    } else if (r < 0.45) {
-      // One blocked lane, reward a free one.
-      this.add('block', lane, base, 0);
-      this.coinLine(other, base - 4, 5, 2.8, 0.95);
-      if (Math.random() < 0.35) this.add('gem', safe, base + 5, 1.0);
-    } else if (r < 0.62) {
-      // Two blocked lanes, one safe corridor.
-      for (i = 0; i < 3; i++) {
-        if (i !== safe) this.add('block', i, base, 0);
+    function isFairSpikeSpot(tx) {
+      // Needs flat ground on both sides and at least 4 tiles of headroom,
+      // so a spike is never hidden under an overhang or next to a wall.
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!ground(tx + dx)) return false;
       }
-      this.coinLine(safe, base - 5, 6, 2.6, 0.95);
-    } else if (r < 0.74) {
-      // Hurdle plus a crate: jump in a lane that is not blocked.
-      this.add('barrier', -1, base, 0);
-      this.add('block', lane, base, 0);
-      var jumpLane = lane === 1 ? other : 1;
-      this.coinArc(jumpLane, base);
-    } else if (r < 0.89) {
-      // Breathing room: a coin snake.
-      var startLane = lane;
-      for (i = 0; i < 8; i++) {
-        var l = i < 3 ? startLane : i < 5 ? other : safe;
-        this.add('coin', l, base + i * 2.6, 0.95);
+      for (let ty = GROUND_ROW - 4; ty < GROUND_ROW - 1; ty++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (get(tx + dx, ty) !== 0) return false;
+        }
       }
-      if (Math.random() < 0.5) this.add('gem', safe, base + 8 * 2.6 + 3, 1.0);
-    } else {
-      // Power-up row.
-      var power = Math.random() < 0.55 ? 'shield' : 'magnet';
-      this.add(power, lane, base, 0.95);
-      this.add('block', other, base, 0);
-      this.coinLine(safe, base - 3, 3, 2.8, 0.95);
+      return true;
     }
 
-    this.rows++;
-    var gap = Math.max(15, 28 - d * 9) + Math.random() * 7;
-    if (this.rows < 3) gap += 8;
-    this.nextRow = gap;
+    // Base ground line with a few deliberate gaps.
+    const gaps = [];
+    for (let tx = 0; tx < LEVEL_WIDTH_TILES; tx++) {
+      const inIntro = tx < 14;
+      const gap = !inIntro && tx > 18 && tx < LEVEL_WIDTH_TILES - 20 && rnd() < 0.075;
+      if (gap) {
+        const len = 2 + ((rnd() * 2) | 0);
+        for (let g = 0; g < len && tx + g < LEVEL_WIDTH_TILES - 18; g++) {
+          gaps.push(tx + g);
+          set(tx + g, GROUND_ROW, 0);
+        }
+        tx += len - 1;
+        continue;
+      }
+      for (let ty = GROUND_ROW; ty < ROWS; ty++) set(tx, ty, 1);
+      if (rnd() < 0.22) set(tx, GROUND_ROW - 1, 2);
+      if (tx > 20 && rnd() < 0.045 && isFairSpikeSpot(tx)) {
+        // spike strip only on an open, flat, fully jumpable lane
+        set(tx, GROUND_ROW - 1, 3);
+      }
+      if (tx > 14 && tx < LEVEL_WIDTH_TILES - 12 && get(tx, GROUND_ROW - 1) === 0) {
+        const er = rnd();
+        if (er < 0.075) {
+          enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        } else if (er < 0.105 && tx > 30) {
+          enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        }
+        if (rnd() < 0.11) {
+          collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 2) * TILE, taken: false });
+        }
+      }
+    }
+
+    // Elevated platforms, crates and bonus routes.
+    let tx = 10;
+    while (tx < LEVEL_WIDTH_TILES - 16) {
+      const r = rnd();
+      if (r < 0.34) {
+        const len = 2 + ((rnd() * 4) | 0);
+        const baseY = GROUND_ROW - (3 + ((rnd() * 3) | 0));
+        for (let i = 0; i < len; i++) set(tx + i, baseY, 2);
+        if (rnd() < 0.7) {
+          for (let i = 0; i < len; i++) {
+            if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (baseY - 1) * TILE, taken: false });
+          }
+        }
+        if (rnd() < 0.28) {
+          collectibles.push({ type: 'gem', x: (tx + len / 2) * TILE, y: (baseY - 2) * TILE, taken: false });
+        }
+        if (rnd() < 0.35) {
+          enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (baseY - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        }
+        tx += len + 2;
+      } else if (r < 0.55) {
+        // staircase up
+        const steps = 2 + ((rnd() * 3) | 0);
+        for (let i = 0; i < steps; i++) {
+          for (let y = 0; y <= i; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
+          if (rnd() < 0.8) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (GROUND_ROW - 3 - i) * TILE, taken: false });
+        }
+        for (let i = steps; i < steps + 2; i++) {
+          for (let y = 0; y < steps; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
+        }
+        tx += steps + 3;
+      } else if (r < 0.72) {
+        // floating single blocks
+        const len = 1 + ((rnd() * 2) | 0);
+        for (let i = 0; i < len; i++) set(tx + i, GROUND_ROW - 4, 4);
+        if (rnd() < 0.6) enemies.push({ type: 'drone', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, taken: false });
+        tx += len + 4;
+      } else if (r < 0.86) {
+        // low overhang: slide or jump over
+        set(tx, GROUND_ROW - 2, 5);
+        set(tx + 1, GROUND_ROW - 2, 5);
+        if (rnd() < 0.6) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+        tx += 5;
+      } else {
+        // coin arc over a gap
+        const len = 5;
+        for (let i = 0; i < len; i++) {
+          const arcY = GROUND_ROW - 2 - Math.round(Math.sin((i / (len - 1)) * Math.PI) * 2);
+          collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: arcY * TILE, taken: false });
+        }
+        tx += 7;
+      }
+      tx += 1 + ((rnd() * 3) | 0);
+    }
+
+    // Spikes are placed after platforms so they are always in the open,
+    // never under a low overhang or right next to a wall.
+    for (let sx = 20; sx < LEVEL_WIDTH_TILES - 14; sx++) {
+      if (get(sx, GROUND_ROW - 1) !== 0) continue;
+      if (get(sx, GROUND_ROW - 2) !== 0) continue;
+      if (!isFairSpikeSpot(sx)) continue;
+      if (rnd() < 0.06) set(sx, GROUND_ROW - 1, 3);
+    }
+
+    // Checkpoints every ~55 tiles, on the ground.
+    for (let cx = 52; cx < LEVEL_WIDTH_TILES - 20; cx += 52 + ((rnd() * 18) | 0)) {
+      if (ground(cx)) checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
+    }
+
+    // Finish gate.
+    const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
+    for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(LEVEL_WIDTH_TILES - 9, y, 6);
+
+    // Decorative skyline/parallax anchors.
+    for (let i = 0; i < 80; i++) {
+      decor.push({
+        x: rnd() * LEVEL_WIDTH_TILES * TILE,
+        y: 40 + rnd() * 230,
+        w: 30 + rnd() * 90,
+        h: 40 + rnd() * 150,
+        layer: i % 3,
+        antenna: rnd() > 0.65,
+        lights: rnd() > 0.4
+      });
+    }
+
+    // Intro and control signs.
+    signs.push({ x: 3 * TILE, y: (GROUND_ROW - 3) * TILE, text: '← → / A D — БЕГ' });
+    signs.push({ x: 8 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SPACE / ↑ — ПРЫЖОК ×2' });
+    signs.push({ x: 13 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SHIFT — ЦИФРОВОЙ ФОКУС' });
+
+    return {
+      tiles: tiles,
+      width: LEVEL_WIDTH_TILES,
+      rows: ROWS,
+      tile: TILE,
+      groundRow: GROUND_ROW,
+      enemies: enemies,
+      collectibles: collectibles,
+      checkpoints: checkpoints,
+      decor: decor,
+      signs: signs,
+      finishX: finishX,
+      spawnX: 3 * TILE,
+      spawnY: (GROUND_ROW - 2) * TILE
+    };
+  }
+
+  function makeEnemy(def) {
+    if (def.type === 'drone') {
+      return {
+        type: 'drone',
+        x: def.x,
+        y: def.y,
+        baseY: def.y,
+        vx: 55 * (def.dir || 1),
+        vy: 0,
+        w: 34,
+        h: 24,
+        dir: def.dir || 1,
+        hp: 1,
+        phase: Math.random() * Math.PI * 2,
+        alive: true,
+        shootTimer: 1.1 + Math.random() * 1.5,
+        telegraph: 0,
+        hurtFlash: 0
+      };
+    }
+    return {
+      type: 'walker',
+      x: def.x,
+      y: def.y,
+      vx: 48 * (def.dir || 1),
+      vy: 0,
+      w: 30,
+      h: 38,
+      dir: def.dir || 1,
+      hp: 1,
+      phase: Math.random() * Math.PI * 2,
+      alive: true,
+      onGround: false,
+      hurtFlash: 0
+    };
+  }
+
+  return {
+    TILE: TILE,
+    ROWS: ROWS,
+    GROUND_ROW: GROUND_ROW,
+    GRAVITY: GRAVITY,
+    LEVEL_WIDTH_TILES: LEVEL_WIDTH_TILES,
+    buildLevel: buildLevel,
+    makeEnemy: makeEnemy
   };
-
-  World.prototype.update = function (dt, speed) {
-    var dz = speed * dt;
-    this.distance += dz;
-    this.nextRow -= dz;
-
-    var objs = this.objects;
-    for (var i = 0; i < objs.length; i++) {
-      objs[i].z -= dz;
-    }
-    // Remove objects behind the camera and collected objects.
-    var kept = [];
-    for (var j = 0; j < objs.length; j++) {
-      if (!objs[j].dead && objs[j].z > -10) kept.push(objs[j]);
-    }
-    this.objects = kept;
-
-    while (this.nextRow <= 0) this.spawnRow();
-  };
-
-  World.LANE_W = LANE_W;
-  World.DRAW_Z = DRAW_Z;
-  World.LANES = LANES;
-  World.laneX = laneX;
-
-  global.VRWorld = World;
-})(typeof window !== 'undefined' ? window : this);
+})();

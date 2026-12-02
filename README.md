@@ -1,44 +1,66 @@
-# VAULT RUNNER
+# VAULT RUNNER: NEON PROTOCOL
 
-Неоновый аркадный раннер: три полосы, прыжки, подкаты, монеты, кристаллы, щит и магнит. Один код работает в браузере и внутри Android APK (WebView-обёртка).
+2.5D-платформер в духе Mario с видом сбоку: главный герой — гонщик из первой
+части VAULT RUNNER (куртка с янтарной полосой, зелёный визор, импульсный
+бластер). Обязательные элементы: **Цифровой Фокус** — замедление времени,
+и **Matrix-уклонение** — bullet-time с afterimage-следом.
 
-## Запуск в браузере
+Визуальный стиль и звук перенесены из `Dmirii/Gta0` (VAULT RUNNER, часть 1):
+тёмный зелёный люминофор `#39FF88`, янтарь `#FFB84D`, cyan `#38E8FF`,
+CRT/терминальная эстетика; процедурный Web Audio с тремя треками
+FM-01 RAZOR NEON / FM-02 NIGHTCALL 1986 / FM-03 MATRIX RAVE и замедлением
+музыки в фокусе. Один код работает в браузере и внутри Android APK.
 
-Открой `index.html` или раздай папку любым статическим сервером:
+**Играть:** https://dmirii.github.io/VAULT-RUNNER-2/
+
+## Запуск локально
 
 ```bash
 python3 -m http.server 8080
 # http://localhost:8080
 ```
 
-Управление:
+## Управление
 
 | Действие | Клавиатура | Телефон |
 | --- | --- | --- |
-| Сменить полосу | `←` `→` / `A` `D` | свайп влево/вправо |
-| Прыжок | `↑` / `W` / `Space` / `Enter` | свайп вверх или тап |
-| Подкат | `↓` / `S` | свайп вниз |
-| Пауза | `P` / `Esc` | кнопка в HUD |
-| Звук | `M` | кнопка в HUD |
+| Бег | `←` `→` / `A` `D` | кнопки `◀` `▶` |
+| Прыжок / двойной прыжок | `Space` / `↑` / `W` | кнопка `↑` |
+| Цифровой Фокус (замедление) | удерживать `Shift` | удерживать `◈` |
+| Matrix-уклонение | `Shift` + `↓` | кнопка `⤨` |
+| Бластер | `X` / `J` / `K` / ЛКМ | кнопка `●` |
+| Следующий трек | `N` | кнопка в HUD |
+| Пауза | `P` / `Esc` | системная пауза при сворачивании |
+| Звук / музыка | `M` | — |
+
+В углу работает CABIN CAM — анимированный портрет гонщика из первой части:
+моргание, движение в такт бегу, реакция на Matrix-уклонение. Под ним — код
+текущего трека.
 
 Пауза включается автоматически, когда вкладка/приложение сворачивается.
 
-## GitHub Pages
+## Геймплей
 
-Игра опубликована как статический сайт: **https://dmirii.github.io/VAULT-RUNNER-2/**
-
-Pages настроен на публикацию из корня ветки `arena/c03e66bf-vault-runner-2`
-(`Settings → Pages → Build and deployment → Deploy from a branch`).
-При каждом push с изменениями `index.html` или `js/**` GitHub пересобирает сайт
-автоматически — отдельный workflow не нужен.
+- Длинный side-scrolling уровень: платформы, лестницы, ямы, шипы, низкие
+  перекрытия, чекпоинты и финальный выход.
+- Враги: наземные `walker`-дроиды и летающие `drone`, которые стреляют
+  красными болтами. По ним можно прыгать сверху или стрелять.
+- Matrix-уклонение даёт короткое неуязвимое окно: пуля в этот момент
+  замедляется, засчитывается «УКЛОНЕНИЕ +50» и возвращает фокус.
+- Цифровой Фокус тратит шкалу, замедляет мир до `0.3×`, а во время
+  уклонения — до `0.16×`; музыка переключается на `slowBpm` и фильтруется.
+- Кристаллы пополняют фокус, чекпоинты лечат, за финиш начисляется бонус
+  за время и оставшееся HP. Рекорд сохраняется в `localStorage`.
 
 ## Структура
 
 ```
-index.html                 # canvas + подключение скриптов
-js/audio.js                # WebAudio: SFX, музыка, mute (VRAudio)
-js/world.js                # генератор полос и препятствий (VRWorld)
-js/game.js                 # рендер, физика, ввод, HUD, состояния
+index.html                 # canvas + CABIN CAM + подключение скриптов
+assets/driver-sheet.jpg    # спрайт-лист гонщика из первой части (13 кадров)
+favicon.svg                # Vault-шестерня из первой части
+js/audio.js                # WebAudio: 3 трека, общие шины, SFX, matrix()
+js/world.js                # тайловый уровень, враги, чекпоинты (VRWorld)
+js/game.js                 # физика, фокус/уклонение, рендер, ввод, HUD
 android/                   # нативный WebView-проект (Gradle)
   app/src/main/java/.../MainActivity.java
   app/build.gradle         # копирует index.html + js/** в assets
@@ -46,24 +68,26 @@ android/                   # нативный WebView-проект (Gradle)
 scripts/test-game.js       # headless smoke-тест игровой логики
 ```
 
-Android-сборка не хранит копию игры: задача `copyWebGame` забирает свежие `index.html` и `js/**` из корня репозитория на каждой сборке. Поэтому изменения в JS сразу попадают в APK.
+Android-сборка не хранит копию игры: задача `copyWebGame` забирает свежие
+`index.html` и `js/**` из корня репозитория на каждой сборке.
 
 ## Проверки
 
 ```bash
 npm run check   # node --check для всех JS
-npm test        # headless smoke-тест (мир, столкновения, рестарт)
+npm test        # headless smoke-тест (физика, фокус, уклонение, чекпоинты)
 ```
 
 ## Android APK / AAB
 
-Требования локально: JDK 17, Android SDK (platform 35, build-tools 35.0.0), Gradle 8.10.2.
+Требования локально: JDK 17, Android SDK (platform 35, build-tools 35.0.0),
+Gradle 8.10.2.
 
 ```bash
 cd android
 gradle assembleDebug                                  # тестовый APK
 gradle assembleRelease bundleRelease \
-  -PversionCode=2 -PversionName=1.1.0                 # release APK + AAB
+  -PversionCode=2 -PversionName=2.0.0                 # release APK + AAB
 ```
 
 Подпись release включается, если в окружении заданы:
@@ -77,7 +101,10 @@ gradle assembleRelease bundleRelease \
 
 ### GitHub Actions
 
-Workflow `.github/workflows/android-apk.yml` запускается вручную (`workflow_dispatch`) или при push в `main` / `arena/*` при изменениях в `js/**`, `index.html`, `android/**` и самом workflow.
+Workflow `.github/workflows/android-apk.yml` запускается вручную
+(`workflow_dispatch`) или при push в `main` при изменениях в `js/**`,
+`index.html`, `android/**` и самом workflow. На `arena/*` он не запускается,
+чтобы не плодить лишние сборки.
 
 Для подписанной RuStore-сборки добавь секреты репозитория:
 
@@ -88,6 +115,16 @@ Workflow `.github/workflows/android-apk.yml` запускается вручну
 | `RUSTORE_KEY_ALIAS` | alias ключа |
 | `RUSTORE_KEY_PASSWORD` | пароль ключа |
 
-Если секреты заданы, собираются подписанные APK + AAB и публикуются в релиз `v<versionName>`. Если нет — собирается debug APK и обновляется prerelease `test-apk` с файлом `vault-runner-test.apk` для установки на телефон.
+Если секреты заданы, собираются подписанные APK + AAB и публикуются в релиз
+`v<versionName>`. Если нет — собирается debug APK и обновляется prerelease
+`test-apk` с файлом `vault-runner-test.apk` для установки на телефон.
 
-Перед каждой загрузкой в RuStore увеличивай `versionCode` минимум на 1 (`versionName` — видимая версия).
+Перед каждой загрузкой в RuStore увеличивай `versionCode` минимум на 1
+(`versionName` — видимая версия).
+
+## GitHub Pages
+
+Pages настроен на публикацию из корня ветки `arena/c03e66bf-vault-runner-2`
+(`Settings → Pages → Build and deployment → Deploy from a branch`). При каждом
+push с изменениями `index.html` или `js/**` GitHub пересобирает сайт
+автоматически.

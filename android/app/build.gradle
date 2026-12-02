@@ -11,7 +11,9 @@ tasks.register('copyWebGame', Copy) {
     description = 'Copies index.html and js/ from the repository root into Android assets.'
     from(webRoot) {
         include 'index.html'
+        include 'favicon.svg'
         include 'js/**'
+        include 'assets/**'
     }
     into(generatedAssetsDir)
     doFirst {
