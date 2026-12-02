@@ -1,0 +1,23 @@
+# Android / Gradle
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+*.keystore
+*.jks
+
+# Node / tooling
+node_modules/
+.npm/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+
+# Scratch / captures
+*.log
+tmp/
