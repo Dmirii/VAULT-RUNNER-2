@@ -1,0 +1,84 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The web game lives at the repository root. Copy it into assets on every build
+// so the APK always ships the current js/audio.js, js/world.js, js/game.js.
+def webRoot = rootProject.projectDir.parentFile
+def generatedAssetsDir = new File(buildDir, 'generated/assets/game')
+
+tasks.register('copyWebGame', Copy) {
+    description = 'Copies index.html and js/ from the repository root into Android assets.'
+    from(webRoot) {
+        include 'index.html'
+        include 'favicon.svg'
+        include 'js/**'
+        include 'assets/**'
+    }
+    into(generatedAssetsDir)
+    doFirst {
+        if (!new File(webRoot, 'index.html').exists()) {
+            throw new GradleException("Web game not found at " + webRoot)
+        }
+    }
+}
+
+android {
+    namespace = 'com.vaultrunner.game'
+    compileSdk = 35
+    buildToolsVersion = '35.0.0'
+
+    defaultConfig {
+        applicationId = 'com.vaultrunner.game'
+        minSdk = 24
+        targetSdk = 35
+        versionCode = (findProperty('versionCode') ?: '2').toString().toInteger()
+        versionName = (findProperty('versionName') ?: '1.1.0').toString()
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = [generatedAssetsDir]
+        }
+    }
+
+    signingConfigs {
+        release {
+            def storePath = System.getenv('KEYSTORE_FILE')
+            if (storePath != null && !storePath.isEmpty()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv('KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('KEY_ALIAS')
+                keyPassword = System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = '.debug'
+            versionNameSuffix = '-debug'
+            debuggable = true
+        }
+        release {
+            minifyEnabled = false
+            shrinkResources = false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (System.getenv('KEYSTORE_FILE') != null && !System.getenv('KEYSTORE_FILE').isEmpty()) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+preBuild.dependsOn('copyWebGame')

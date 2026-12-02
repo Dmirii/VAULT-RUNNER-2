@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#050a06">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>VAULT RUNNER // NEON PROTOCOL</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/icon-512.png">
+  <link rel="apple-touch-icon" sizes="512x512" href="assets/icon-512.png">
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050a06;
+      overscroll-behavior: none;
+      touch-action: none;
+      position: fixed;
+      inset: 0;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      outline: none;
+      image-rendering: auto;
+    }
+    #cabin {
+      position: fixed;
+      right: calc(10px + env(safe-area-inset-right, 0px));
+      bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      width: 84px;
+      height: 84px;
+      border: 1px solid #264833;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #050a06;
+      box-shadow: 0 0 18px rgba(57, 255, 136, 0.18);
+      pointer-events: none;
+      z-index: 5;
+    }
+    #cabin-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #cabin-tag {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 2px 3px;
+      background: rgba(3, 8, 5, 0.82);
+      color: #39ff88;
+      font: 700 7px/1.2 ui-monospace, Menlo, Consolas, monospace;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    @media (max-width: 700px) {
+      #cabin { width: 64px; height: 64px; }
+      #cabin-tag { font-size: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="VAULT RUNNER: NEON PROTOCOL — 2.5D платформер"></canvas>
+  <div id="cabin" aria-hidden="true">
+    <canvas id="cabin-canvas" width="112" height="112"></canvas>
+    <span id="cabin-tag">CABIN CAM · REC</span>
+  </div>
+  <script src="js/audio.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/runner-art.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
