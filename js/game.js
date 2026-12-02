@@ -32,6 +32,18 @@
   let fogBands = [];
   const PERSPECTIVE = 920;
   const SECTORS = W.SECTORS;
+  // Targeted ASCII/pseudographic accents for terminals, signs and HUD only.
+  // Characters and world geometry remain regular Canvas artwork.
+  const ASCII_GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノ:#/\\|=+-*<>[]{}';
+  function asciiLine(seed, len) {
+    let n = (seed | 0) || 1;
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      n = (Math.imul(n, 1103515245) + 12345) & 0x7fffffff;
+      out += ASCII_GLYPHS[n % ASCII_GLYPHS.length];
+    }
+    return out;
+  }
 
   function currentSector() {
     if (!level || !player) return SECTORS[0];
@@ -1017,10 +1029,30 @@
       ctx.fillStyle = edge;
       ctx.globalAlpha *= 0.8;
       ctx.fillRect(x + 3 * s, y - h + 4 * s, w - 6 * s, h * 0.35);
-      ctx.fillStyle = 'rgba(57,255,136,0.25)';
-      for (let yy = y - h + 6 * s; yy < y - h * 0.65; yy += 3 * s) {
-        ctx.fillRect(x + 4 * s, yy, w - 8 * s, Math.max(1, s * 0.5));
+      // ASCII readout on the terminal glass, clipped to the screen area.
+      const screenH = h * 0.35;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 3 * s, y - h + 4 * s, w - 6 * s, screenH - 4 * s);
+      ctx.clip();
+      const fontSize = Math.max(5, 6.5 * s);
+      ctx.font = fontSize + 'px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = 'rgba(190,255,215,0.85)';
+      const lineH = fontSize * 1.15;
+      const lineCount = Math.max(1, Math.floor((screenH - 6 * s) / lineH));
+      const cols = Math.max(2, Math.floor((w - 8 * s) / (fontSize * 0.62)));
+      const tick = Math.floor(time * 2);
+      for (let row = 0; row < lineCount; row++) {
+        const line = asciiLine((d.seed | 0) + row * 17 + tick * (row % 3 === 0 ? 1 : 0), cols);
+        ctx.fillText(line, x + 4 * s, y - h + 5 * s + row * lineH);
       }
+      if (Math.floor(time * 2.4) % 2 === 0) {
+        ctx.fillStyle = '#d7f5e1';
+        ctx.fillRect(x + 4 * s, y - h + 5 * s + (lineCount - 1) * lineH, fontSize * 0.55, fontSize);
+      }
+      ctx.restore();
     } else if (d.kind === 'barrier') {
       ctx.fillStyle = '#1b2c21';
       ctx.fillRect(x, y - h, w, h * 0.4);
@@ -1286,6 +1318,8 @@
       ctx.fill();
       ctx.stroke();
       text(s.text, p.x, p.y, 11 * scale, '#9ce6b8', 'left', 700);
+      ctx.globalAlpha = 0.55;
+      text('> ' + asciiLine(i * 97 + 13, 16), p.x, p.y + 8 * scale, Math.max(5, 6.5 * scale), '#39ff88', 'left', 400);
       ctx.restore();
     }
   }
@@ -1607,6 +1641,9 @@
       text(sec.id === 'matrix' ? 'НЕОН · КОД · ДОЖДЬ' : sec.id === 'rad' ? 'ПЫЛЬ · РАДИАЦИЯ · РУИНЫ' : 'ГАРЬ · РЖАВЧИНА · ЯРОСТЬ', cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
       ctx.restore();
     }
+    // Tiny scrolling ASCII uplink line under the track name.
+    const uplink = '[' + asciiLine(Math.floor(time * 2) + (track.index + 1) * 31, 8) + '] NODE-' + String(currentSector().id).toUpperCase() + ' :: LINK OK';
+    text(uplink, cw - pad, top + 72, 8, 'rgba(57,255,136,0.6)', 'right', 400);
 
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
