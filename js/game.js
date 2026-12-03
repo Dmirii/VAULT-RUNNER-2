@@ -10,6 +10,19 @@
   const SAVE_KEY = 'vaultRunner.protocol.best.v1';
   const VIEW_H = 540;
 
+  // Build identity. Bumped with each release; shown in the menu (top right),
+  // in the pause screen and as data-build on <html> so a running copy can be
+  // matched against the deployed commit without opening devtools.
+  const BUILD = { version: '2.1.0', code: 4, stamp: 'b2d7e76' };
+
+  try {
+    const root = typeof document !== 'undefined' && document.documentElement;
+    if (root && typeof root.setAttribute === 'function') {
+      root.setAttribute('data-build', BUILD.version + '+' + BUILD.stamp);
+      root.setAttribute('data-build-code', String(BUILD.code));
+    }
+  } catch (e) { /* headless harnesses have a minimal document */ }
+
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d', { alpha: false });
 
@@ -1849,6 +1862,7 @@
     text('NEON PROTOCOL', titleX, y + h * 0.13 + Math.min(32, w * 0.07), Math.min(19, w * 0.043), '#ffb84d', 'center', 800);
     text('2.5D ПЛАТФОРМЕР · ЦИФРОВОЙ ФОКУС', cx, y + h * 0.29, Math.min(11, w * 0.027), '#76a686', 'center', 700);
 
+
     const lines = [
       ['← → / A D', 'БЕГ'],
       ['SPACE / ↑', 'ДВОЙНОЙ ПРЫЖОК'],
@@ -1865,6 +1879,8 @@
     const bw = w * 0.66;
     drawButton('start', 'НАЧАТЬ ЗАБЕГ', cx - bw / 2, y + h * 0.8, bw, Math.max(46, h * 0.095), true);
     text('M — ЗВУК · P / ESC — ПАУЗА', cx, y + h * 0.93, 10, '#76a686', 'center', 700);
+    // Build stamp: answers "did my update land?" without opening devtools.
+    text('v' + BUILD.version + ' · ' + BUILD.stamp.toUpperCase(), x + 12, y + h - 12, Math.min(9, w * 0.022), '#4f7460', 'left', 700);
   }
 
   function drawGameOver() {

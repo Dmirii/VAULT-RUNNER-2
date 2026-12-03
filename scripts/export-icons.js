@@ -461,14 +461,50 @@ function main() {
   };
 
   fs.writeFileSync(path.join(ROOT, 'assets/icon-512.png'), canvas.toBuffer('image/png'));
+
+  // Extra raster sizes. Some browsers (notably Android Chrome and iOS) ignore
+  // the SVG favicon and pick a PNG, and they cache whichever one they saw
+  // first. Fresh filenames plus hash URLs are the only reliable fix.
+  const rasterSizes = [32, 180, 192];
+  for (const px of rasterSizes) {
+    const small = createCanvas(px, px);
+    const sctx = small.getContext('2d');
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(canvas, 0, 0, px, px);
+    fs.writeFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png'), small.toBuffer('image/png'));
+  }
   const warn = (m) => rec.warnings.add(m);
   fs.writeFileSync(path.join(ROOT, 'favicon.svg'), buildSvg(rec.ops, SIZE, meta, warn));
   fs.writeFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), buildAndroid(rec.ops, SIZE, meta, warn));
+
+  // Cache-busting: browsers keep favicons in a cache that ignores plain
+  // reloads, and GitHub Pages caches assets for ~10 minutes. The icon URLs in
+  // index.html therefore carry a content hash, so a new icon is always a new
+  // URL and an old one can never be served again.
+  const crypto = require('crypto');
+  const hashOf = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 8);
+  const svgHash = hashOf(fs.readFileSync(path.join(ROOT, 'favicon.svg')));
+  const pngHash = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')));
+  const indexPath = path.join(ROOT, 'index.html');
+  let indexHtml = fs.readFileSync(indexPath, 'utf8');
+  const before = indexHtml;
+  const hashes = { 'favicon.svg': svgHash, 'assets/icon-512.png': pngHash };
+  for (const px of [32, 180, 192]) {
+    hashes['assets/favicon-' + px + '.png'] =
+      hashOf(fs.readFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png')));
+  }
+  for (const [file, hash] of Object.entries(hashes)) {
+    const esc = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp('(href="' + esc + ')(\\?v=[^"]*)?(")', 'g');
+    indexHtml = indexHtml.replace(re, '$1?v=' + hash + '$3');
+  }
+  if (indexHtml !== before) fs.writeFileSync(indexPath, indexHtml);
 
   const warnList = [...rec.warnings];
   const svgPaths = (fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8').match(/<path /g) || []).length;
   const androidPaths = (fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8').match(/<path /g) || []).length;
   console.log('icon ops:', rec.ops.length, '| svg paths:', svgPaths, '| android paths:', androidPaths);
+  console.log('cache keys:', Object.entries(hashes).map(([f, h]) => f.split('/').pop() + '=' + h).join(' '));
   if (warnList.length) console.log('warnings:\n  - ' + warnList.join('\n  - '));
 }
 
