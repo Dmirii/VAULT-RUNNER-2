@@ -489,9 +489,17 @@ async function main() {
       hashOf(fs.readFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png')));
   }
   hashes['assets/icon-source.png'] = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-source.png')));
-  // The wreck sprite is a normal game asset, but it is also the first thing a
-  // player sees, so it gets the same content-hashed URL treatment.
-  for (const extra of ['assets/car-wreck.png', 'assets/hero-bust.png']) {
+  // The wreck sprite and the hero sheets are normal game assets, but they are
+  // also the first things a player sees, so they get the same content-hashed
+  // URL treatment: new art can never be masked by a cached copy.
+  for (const extra of [
+    'assets/car-wreck.png',
+    'assets/hero-bust.png',
+    'assets/hero-run.png',
+    'assets/hero-air.png',
+    'assets/hero-misc.png',
+    'assets/hero-act.png'
+  ]) {
     const p2 = path.join(ROOT, extra);
     if (fs.existsSync(p2)) hashes[extra] = hashOf(fs.readFileSync(p2));
   }

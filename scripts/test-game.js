@@ -272,15 +272,30 @@ function main() {
   assert(game.score() > 0, 'win adds score');
   assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
 
-  // Shared hero animation asset: all required states render.
+  // Shared hero art: the illustrated sheets are the real look, so every state
+  // must resolve to a file, a frame and a ground line.
   assert(sandbox.RunnerArt, 'RunnerArt exposed');
-  const artFrames = sandbox.RunnerArt.FRAMES;
+  const art = sandbox.RunnerArt;
+  const artSheets = art.SHEETS;
   for (const name of ['idle', 'run', 'jump', 'fall', 'land', 'duck', 'shoot', 'dodge', 'hurt', 'win']) {
-    assert(artFrames[name] && artFrames[name].list.length > 0, 'hero animation exists: ' + name);
+    const sh = artSheets[name];
+    assert(sh, 'hero state is illustrated: ' + name);
+    assert(/^assets\/hero-[a-z]+\.png\?v=[0-9a-f]{8}$/.test(sh.src), 'state points at a hashed sheet: ' + name);
+    assert(sh.cols > 0 && sh.cell > 0 && sh.ch > 0, 'sheet cells are described: ' + name);
+    // The boots and the standing height are what pin the art to the body.
+    assert(sh.ground > 0 && sh.ground < sh.ch, 'ground line inside the cell: ' + name);
+    assert(sh.fig > 0 && sh.fig <= sh.ch + 40, 'figure height sane: ' + name);
+    if (sh.frame != null) assert(sh.frame >= 0 && sh.frame < sh.cols, 'held frame in range: ' + name);
   }
-  assert(sandbox.RunnerArt.build(), 'hero sprite sheet builds');
+  // The run cycle is the one animation that has to be a loop.
+  assert(artSheets.run.cols >= 6 && artSheets.run.frame == null, 'run is a six-frame loop');
   const artCtx = sandbox.document.createElement('canvas').getContext('2d');
-  assert.strictEqual(sandbox.RunnerArt.draw(artCtx, 'run', 0.2, 64, 64, 58, 58, false, 1), true, 'vector gameplay draw');
+  // Without a decoded PNG the drawing still answers true: the vector rig keeps
+  // the game playable rather than dropping the runner from the screen.
+  assert.strictEqual(art.draw(artCtx, 'run', 0.2, 64, 64, 58, 58, false, 1), true, 'gameplay draw is never silent');
+  assert.strictEqual(sandbox.RunnerArt.ready(), false, 'sheets report not-ready without a browser image');
+  assert.strictEqual(art.spriteInfo().sheets, 4, 'four illustrated sheets are wired');
+  assert.strictEqual(art.spriteInfo().frames, 15, 'every illustrated frame is accounted for');
   assert.strictEqual(sandbox.RunnerArt.drawGear(artCtx, 64, 64, 50, 0.2, true), true, 'menu gear medallion draws');
   // Without a decoded PNG there is deliberately no vector fallback: the icon
   // function reports false and draws a neutral placeholder instead of an old

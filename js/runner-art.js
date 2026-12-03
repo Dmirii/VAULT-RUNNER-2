@@ -2,11 +2,14 @@
 
 // VAULT RUNNER II: NEON PROTOCOL — shared hero artwork.
 //
-// The runner is a detailed procedural rig. Gameplay consumes a pre-rendered
-// sprite atlas (one high-resolution cell per animation frame) while menus and
-// branding can still render the same vectors directly. There is exactly one
-// driver in the project: the bearded veteran from part 1 is gone from the
-// codebase, so no screen can fall back to him.
+// The runner is illustrated, not procedural: his poses are drawn frames packed
+// into the sheets in assets/ (see scripts/hero-sheet.py), cut from the same
+// character design as the launcher icon and the HUD portrait, so the man in the
+// menu, in the badge and in gameplay is one person. The old vector rig survives
+// only as the emergency path for a browser that never decodes the PNGs -- it is
+// never the intended look. There is exactly one driver in the project: the
+// bearded veteran from part 1 is gone from the codebase, so no screen can fall
+// back to him.
 //
 // Visual contract: Vault Runner 1's midnight blue, oxidised brass, amber and
 // Matrix-green faceted medallion; Vault Runner 2's articulated runner. Temporal
@@ -82,24 +85,27 @@ window.RunnerArt = (function () {
     lensLight: '#b9cdc7'
   };
 
-  const CELL = 256;
-  const ATLAS_COLS = 6;
-  // Measured across all 29 frames the rig spans local x -4..131 and y -23..112
-  // (scarf tip to blaster muzzle, raised win arm to boot soles): 136x136 units.
-  // At 1.35x that is 184 px, leaving ~36 px of slack on every side of a 256 px
-  // cell. Smaller cells sheared the muzzle and flattened the raised arm. The
-  // pivot below is the centre of that ink box, so every frame sits mid-cell.
+  // ---- illustrated sprite sheets -----------------------------------------
+  // The runner is drawn art, packed one animation per sheet: a single row of
+  // equal cells. `ground` and `fig` come from scripts/hero-sheet.py and say
+  // where his boots sit in a cell and how tall the standing figure is, so a
+  // frame can be pinned to the physics body without per-frame guessing.
   //
-  // Packing constants never affect gameplay: draw() maps local (50,108) to the
-  // runner's feet and one world unit to h/100, exactly like the original
-  // direct-vector path, so sprite resolution cannot change collision or scale.
-  const SPRITE_SCALE = 1.35;
-  const SPRITE_GROUND = 215;
-  const SPRITE_CENTER_X = 109;
-  const SPRITE_WORLD_GROUND = 108;
+  // `frame` repeats a frame index when a pose should be held (the shoot and
+  // dash poses are single drawings, not loops).
+  const SHEETS = {
+    idle: { src: 'assets/hero-misc.png?v=73f80da3', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 0 },
+    run: { src: 'assets/hero-run.png?v=f81128f9', cols: 6, cell: 232, ch: 255, ground: 252, fig: 248 },
+    jump: { src: 'assets/hero-air.png?v=a3c5a10c', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 0 },
+    fall: { src: 'assets/hero-air.png?v=a3c5a10c', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 1 },
+    shoot: { src: 'assets/hero-air.png?v=a3c5a10c', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 3 },
+    land: { src: 'assets/hero-misc.png?v=73f80da3', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 1 },
+    hurt: { src: 'assets/hero-misc.png?v=73f80da3', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 2 },
+    win: { src: 'assets/hero-misc.png?v=73f80da3', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 3 },
+    duck: { src: 'assets/hero-act.png?v=06a868c6', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 3 },
+    dodge: { src: 'assets/hero-act.png?v=06a868c6', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 2 }
+  };
 
-  let sheet = null;
-  let sheetIndex = {};
   let tintCache = Object.create(null);
 
   function rr(ctx, x, y, w, h, r) {
@@ -932,13 +938,21 @@ window.RunnerArt = (function () {
     ctx.restore();
   }
 
-  function frameFor(name, tick) {
-    const f = FRAMES[name] || FRAMES.idle;
-    const n = Math.floor((tick / 60) * f.fps);
-    const idx = ((n % f.list.length) + f.list.length) % f.list.length;
-    return { index: idx, value: f.list[idx] };
+  // ---- sheet playback ------------------------------------------------------
+  // fps is how fast a looping animation advances; one-shot poses use a single
+  // drawing and let the game's state machine decide when to leave them.
+  const FPS = { run: 13 };
+
+  function frameAt(anim, tick) {
+    const s = SHEETS[anim] || SHEETS.idle;
+    if (s.frame != null) return s.frame;
+    const fps = FPS[anim] || 10;
+    const n = Math.floor(((tick || 0) / 60) * fps);
+    return ((n % s.cols) + s.cols) % s.cols;
   }
 
+  // The old vector rig, kept only as the last-resort path for a browser that
+  // never decodes the PNGs. It mirrors the same API and the same anchor.
   function drawVector(ctx, name, tick, x, y, w, h, flip, alpha) {
     const s = h / 100;
     ctx.save();
@@ -951,48 +965,60 @@ window.RunnerArt = (function () {
     return true;
   }
 
-  function tintedSheet(tint) {
-    if (!sheet) return null;
-    if (tintCache[tint]) return tintCache[tint];
-    if (typeof document === 'undefined' || !document.createElement) return null;
+  function tintedSheet(img, tint) {
+    const key = (img._vrSrc || 'sheet') + '|' + tint;
+    if (tintCache[key]) return tintCache[key];
+    if (typeof document === 'undefined' || !document.createElement) return img;
     const c = document.createElement('canvas');
-    c.width = sheet.width;
-    c.height = sheet.height;
+    c.width = img.naturalWidth || img.width;
+    c.height = img.naturalHeight || img.height;
     const g = c.getContext('2d');
-    if (!g) return null;
-    g.drawImage(sheet, 0, 0);
+    if (!g) return img;
+    g.drawImage(img, 0, 0);
     g.globalCompositeOperation = 'source-in';
     g.fillStyle = tint;
     g.fillRect(0, 0, c.width, c.height);
-    tintCache[tint] = c;
+    tintCache[key] = c;
     return c;
   }
 
+  // ctx: 2d context, name: animation, tick: ms-ish clock, x/y: where the body's
+  // local (50, 50) sits -- the same contract the vector rig had, so gameplay
+  // collision and camera work are untouched. h: height of the drawing, with the
+  // boots landing at y + 0.58h exactly as before.
   function draw(ctx, name, tick, x, y, w, h, flip, alpha, tint) {
     if (!ctx) return false;
-    const anim = FRAMES[name] ? name : 'idle';
+    const anim = (SHEETS[name] || FRAMES[name]) ? name : 'idle';
+    const s = SHEETS[anim] || SHEETS.idle;
+    const img = images[s.src];
     const t = tick || 0;
-    const entry = sheetIndex[anim];
-    if (!sheet || !entry) return drawVector(ctx, anim, t, x, y, w, h, flip, alpha);
-    const f = frameFor(anim, t);
-    const cell = entry[f.index];
-    const source = tint ? tintedSheet(tint) : sheet;
-    if (!source) return drawVector(ctx, anim, t, x, y, w, h, flip, alpha);
-    // Preserve the original API's local-space anchoring: (x,y) is local
-    // (50,50), and the boots sit at y + 0.58h.
-    const ratio = (h / 100) / SPRITE_SCALE;
-    const dw = CELL * ratio;
-    const dh = CELL * ratio;
-    const dx = x - SPRITE_CENTER_X * ratio;
-    const dy = y - (SPRITE_GROUND - (SPRITE_WORLD_GROUND - 50) * SPRITE_SCALE) * ratio;
+    if (!img || !img.complete || !img.naturalWidth) {
+      return drawVector(ctx, anim, t, x, y, w, h, flip, alpha);
+    }
+    const source = tint ? tintedSheet(img, tint) : img;
+    // One drawing height for every state: the figure inside a cell is scaled to
+    // h, so the run cycle, the jump and the win pose are the same man at the
+    // same size.
+    const k = h / s.fig;
+    const dw = s.cell * k;
+    const dh = s.ch * k;
+    // A single drawn pose is enough for most states, but a motionless idle
+    // looks like a pasted sticker. A sub-pixel breath keeps him alive without
+    // inventing frames the art does not have.
+    const breathe = anim === 'idle' ? Math.sin(t / 60 * 2.1) * h * 0.005 : 0;
+    const feet = y + h * 0.58 + breathe;
+    const idx = frameAt(anim, t);
     ctx.save();
     ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (flip) {
       ctx.translate(x, 0);
       ctx.scale(-1, 1);
       ctx.translate(-x, 0);
     }
-    ctx.drawImage(source, cell.col * CELL, cell.row * CELL, CELL, CELL, dx, dy, dw, dh);
+    ctx.drawImage(source, idx * s.cell, 0, s.cell, s.ch,
+      x - dw / 2, feet - s.ground * k, dw, dh);
     ctx.restore();
     return true;
   }
@@ -1185,37 +1211,35 @@ window.RunnerArt = (function () {
     ctx.fillRect(x, y, size, size);
   }
 
-  function build() {
-    if (sheet) return sheet;
-    if (typeof document === 'undefined' || !document.createElement) return null;
-    const names = Object.keys(FRAMES);
-    let total = 0;
-    for (let i = 0; i < names.length; i++) total += FRAMES[names[i]].list.length;
-    const rows = Math.ceil(total / ATLAS_COLS);
-    const c = document.createElement('canvas');
-    c.width = CELL * ATLAS_COLS;
-    c.height = CELL * rows;
-    const g = c.getContext('2d');
-    if (!g) return null;
-    let n = 0;
-    names.forEach(function (name) {
-      const f = FRAMES[name];
-      sheetIndex[name] = [];
-      for (let i = 0; i < f.list.length; i++) {
-        const col = n % ATLAS_COLS;
-        const row = Math.floor(n / ATLAS_COLS);
-        g.save();
-        g.translate(col * CELL + SPRITE_CENTER_X, row * CELL + SPRITE_GROUND);
-        g.scale(SPRITE_SCALE, SPRITE_SCALE);
-        g.translate(-50, -SPRITE_WORLD_GROUND);
-        drawHero(g, name, (i * 60) / f.fps);
-        g.restore();
-        sheetIndex[name].push({ col: col, row: row, sample: f.list[i] });
-        n++;
-      }
-    });
-    sheet = c;
-    return sheet;
+  // Decode every sheet once, before the first gameplay frame. Each entry is
+  // resolved independently, so a slow or blocked file degrades that one state
+  // to the vector fallback instead of stopping the game.
+  const images = Object.create(null);
+  const loaded = Object.create(null);
+
+  function loadSheets() {
+    if (typeof Image === 'undefined') return false;
+    let ok = true;
+    for (const anim in SHEETS) {
+      const src = SHEETS[anim].src;
+      if (images[src]) continue;
+      try {
+        const img = new Image();
+        img.decoding = 'async';
+        img._vrSrc = src;
+        img.onload = function () { loaded[src] = true; };
+        img.src = src;
+        images[src] = img;
+      } catch (e) { ok = false; }
+    }
+    return ok;
+  }
+
+  // True once at least the run sheet is decoded: gameplay can start drawing him
+  // as art instead of the placeholder rig.
+  function ready() {
+    const img = images[SHEETS.run.src];
+    return !!(img && img.complete && img.naturalWidth);
   }
 
   let iconImage = null;
@@ -1238,13 +1262,22 @@ window.RunnerArt = (function () {
 
   function spriteInfo() {
     let frames = 0;
-    const names = Object.keys(FRAMES);
-    for (let i = 0; i < names.length; i++) frames += FRAMES[names[i]].list.length;
+    let decoded = 0;
+    const sources = {};
+    for (const anim in SHEETS) {
+      const sh = SHEETS[anim];
+      sources[sh.src] = true;
+      frames += sh.frame != null ? 1 : sh.cols;
+    }
+    for (const src in sources) {
+      if (images[src] && images[src].complete && images[src].naturalWidth) decoded++;
+    }
     return {
-      cell: CELL,
-      columns: ATLAS_COLS,
+      sheets: Object.keys(sources).length,
+      decoded: decoded,
       frames: frames,
-      built: !!sheet
+      cell: SHEETS.run.cell,
+      built: ready()
     };
   }
 
@@ -1333,9 +1366,10 @@ window.RunnerArt = (function () {
   }
 
   return {
-    CELL: CELL,
+    SHEETS: SHEETS,
     FRAMES: FRAMES,
-    build: build,
+    build: loadSheets,
+    ready: ready,
     draw: draw,
     drawGear: drawGear,
     drawIcon: drawIcon,
