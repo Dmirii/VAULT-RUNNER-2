@@ -16,8 +16,8 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.5.0',
-      code: gen ? gen.code : 8,
+      version: gen ? gen.version : '2.6.0',
+      code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
   })();
@@ -93,14 +93,37 @@
   let legendTime = 0;
   // The legend can be re-read from the pause screen; a small button toggles it.
   let showLegendPaused = false;
+  // Portrait blinking: a slow, irregular rhythm reads as alive; a fixed timer
+  // reads as a robot.
+  let heroBlink = 0;
+  let heroNextBlink = 2.6;
+  // The runner talks to himself in the HUD corner. Lines are picked by what is
+  // happening, not on a timer, so they never feel random.
+  let heroLine = '';
+  let heroLineTime = 0;
+  let heroLineKind = '';
+  const LINES = {
+    start: ['Машина встала. Дальше — на своих.', 'Порт близко. Надо прорываться.'],
+    hurt: ['Я ещё иду.', 'Не сейчас. Не здесь.', 'Ещё раз — и всё.'],
+    shard: ['Ещё один.', 'В копилку.'],
+    dodge: ['Вот так.', 'Мимо.'],
+    finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.']
+  };
+  function say(kind) {
+    const pool = LINES[kind];
+    if (!pool) return;
+    heroLine = pool[(Math.random() * pool.length) | 0];
+    heroLineKind = kind;
+    heroLineTime = 3.4;
+  }
   const LEGEND_SECONDS = 9;
   const LEGEND = {
-    kicker: 'ПРОТОКОЛ ЗАВЕРШЁН',
-    title: 'ЧАСТЬ I · ARGON — ЗАВЕРШЕНА',
+    kicker: 'ПРОТОКОЛ ARGON ЗАВЕРШЁН',
+    title: 'ЧАСТЬ I · ARGON',
     body: [
-      'Последний заряд кончился у самых ворот убежища.',
-      'Машина ещё цела — но больше не едет.',
-      'Его путь лежит к порту: у причала ждёт катер «Прорыв».'
+      'Машина ещё цела — но дальше не проехать.',
+      'Придётся прорываться до порта.',
+      'У причала ждёт катер «Прорыв».'
     ],
     foot: 'ЧАСТЬ II · NEON'
   };
@@ -273,6 +296,7 @@
     deaths = 0;
     newBest = false;
     levelTime = 0;
+    say('start');
     loadLevel(0xC0FFEE);
     state = 'playing';
     A.startMusic();
@@ -319,6 +343,7 @@
   function killPlayer(reason) {
     if (state !== 'playing' || player.invuln > 0) return;
     player.hp--;
+    say('hurt');
     player.hurtTimer = 0.36;
     player.anim = '';
     player.animTime = 0;
@@ -582,6 +607,13 @@
     if (state !== 'playing') return;
     levelTime += dt;
     if (legendTime < LEGEND_SECONDS) legendTime += dt;
+    if (heroLineTime > 0) heroLineTime = Math.max(0, heroLineTime - dt);
+    heroNextBlink -= dt;
+    if (heroNextBlink <= 0) {
+      heroBlink = 1;
+      heroNextBlink = 2.2 + Math.random() * 3.4;
+    }
+    if (heroBlink > 0) heroBlink = Math.max(0, heroBlink - dt * 6.5);
 
     const p = player;
     const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
@@ -1246,8 +1278,8 @@
   }
 
   function drawLegendCard(alpha, cx, cy) {
-    const w = Math.min(cw * 0.62, 560);
-    const h = 190;
+    const w = Math.min(cw * 0.70, 640);
+    const h = 214;
     const x = cx - w / 2;
     const y = cy - h / 2;
     ctx.save();
@@ -1270,19 +1302,57 @@
       ctx.lineTo(px, py + dy * tick);
       ctx.stroke();
     }
-    const pad = 18;
-    text(LEGEND.kicker, x + pad, y + 26, 11, '#ffb84d', 'left', 800);
-    text(LEGEND.title, cx, y + 52, 15, '#39ff88', 'center', 900);
+    // The hero himself delivers the hand-off, drawn live: he breathes, blinks
+    // and glances away while the card is up.
+    const faceH = h * 1.06;
+    const faceX = x + w * 0.185;
+    const faceY = y + h * 0.5;
+    let alive = false;
+    if (window.RunnerArt && window.RunnerArt.drawCompanion) {
+      const tickMs = (legendTime > 0 ? legendTime : time) * 60;
+      alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
+        blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
+        glance: Math.sin(tickMs / 90) * 0.8
+      });
+    }
+    if (!alive) {
+      // no portrait yet: keep the frame honest instead of leaving a hole
+      ctx.strokeStyle = 'rgba(57,255,136,0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(faceX, faceY, faceH * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // a phosphor floor line under his boots ties him to the vault palette
+    ctx.strokeStyle = 'rgba(57,255,136,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(faceX - w * 0.11, y + h * 0.93);
+    ctx.lineTo(faceX + w * 0.11, y + h * 0.93);
+    ctx.stroke();
+    // vertical rule between portrait and text
+    const colX = x + w * 0.36;
+    ctx.strokeStyle = 'rgba(255,184,77,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(colX, y + 22);
+    ctx.lineTo(colX, y + h - 22);
+    ctx.stroke();
+
+    const pad = 16;
+    const tx = colX + 18;
+    text(LEGEND.kicker, tx, y + 30, 10, '#ffb84d', 'left', 800);
+    text(LEGEND.title, tx, y + 54, 16, '#39ff88', 'left', 900);
     ctx.strokeStyle = 'rgba(57,255,136,0.25)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x + pad, y + 64);
-    ctx.lineTo(x + w - pad, y + 64);
+    ctx.moveTo(tx, y + 66);
+    ctx.lineTo(x + w - pad, y + 66);
     ctx.stroke();
     for (let i = 0; i < LEGEND.body.length; i++) {
-      text(LEGEND.body[i], x + pad, y + 84 + i * 21, 11, '#cfe9d8', 'left', 600);
+      text(LEGEND.body[i], tx, y + 88 + i * 24, 12, '#cfe9d8', 'left', 600);
     }
-    text(LEGEND.foot, x + w - pad, y + h - 16, 10, '#76a686', 'right', 800);
+    text(LEGEND.foot, x + w - pad, y + h - 18, 10, '#76a686', 'right', 800);
     ctx.restore();
   }
 
@@ -1295,9 +1365,9 @@
     // The dead machine from part 1, as a generated sprite (transparent PNG).
     // Its art faces LEFT by default, so it is mirrored to face down the runway.
     const groundY = (level.groundRow || 10) * TILE;
-    const p = worldToScreen(level.spawnX - 4.35 * TILE, groundY);
+    const p = worldToScreen(level.spawnX - 3.75 * TILE, groundY);
     const s = TILE * scale;
-    const dw = s * 5.2;
+    const dw = s * 4.35;
     const dh = dw * (wreckSprite.naturalHeight / wreckSprite.naturalWidth);
     if (p.x > cw + 60 || p.x + dw < -60) return;
     const t = time;
@@ -1921,6 +1991,64 @@
     ctx.restore();
   }
 
+  // Small live portrait in the corner of the HUD: the same illustrated hero,
+  // breathing and blinking, with a one-line remark when something happens.
+  function drawHeroChip() {
+    if (!window.RunnerArt || !window.RunnerArt.heroBustReady) return false;
+    // The touch HUD owns the bottom of the screen on phones, so the chip is a
+    // wide-screen companion; the opening card introduces him everywhere.
+    if (touch.enabled && cw < 700) return false;
+    const pad = Math.max(12, cw * 0.02);
+    const wide = ch >= 480;
+    const chipH = wide ? 118 : 84;
+    const chipW = wide ? 96 : 70;
+    const x = pad;
+    const y = ch - pad - chipH;
+    ctx.save();
+    // frame
+    ctx.fillStyle = 'rgba(4,11,8,0.72)';
+    ctx.strokeStyle = heroLineTime > 0 ? 'rgba(255,184,77,0.75)' : 'rgba(38,72,51,0.9)';
+    ctx.lineWidth = 1.2;
+    roundRect(x, y, chipW, chipH, 5);
+    ctx.fill();
+    ctx.stroke();
+    const blink = heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0);
+    const hurt = player && player.hurtTimer > 0;
+    const ok = window.RunnerArt.drawCompanion(ctx, x + chipW / 2, y + chipH * 0.5,
+      chipH * 0.98, time * 60, {
+        blink: blink,
+        hurt: hurt,
+        glance: Math.sin(time * 0.7) * 0.6
+      });
+    if (!ok) { ctx.restore(); return false; }
+    // scanline wash so he belongs to the HUD, not a sticker
+    ctx.globalAlpha = 0.10;
+    for (let yy = y; yy < y + chipH; yy += 3) {
+      ctx.fillStyle = '#39ff88';
+      ctx.fillRect(x, yy, chipW, 1);
+    }
+    ctx.globalAlpha = 1;
+    // his line, in a box to the right of the chip
+    if (heroLineTime > 0 && heroLine) {
+      const a = Math.min(1, heroLineTime, 0.6 + (3.4 - heroLineTime) * 2);
+      ctx.globalAlpha = Math.max(0, Math.min(1, a));
+      const size = wide ? 12 : 10;
+      ctx.font = '700 ' + size + 'px ui-monospace, Menlo, Consolas, monospace';
+      const tw = ctx.measureText(heroLine).width;
+      const bx = x + chipW + 8;
+      const by = y + chipH - size - 10;
+      ctx.fillStyle = 'rgba(4,11,8,0.85)';
+      ctx.fillRect(bx, by - size, tw + 14, size * 2.1);
+      ctx.strokeStyle = 'rgba(57,255,136,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by - size, tw + 14, size * 2.1);
+      text(heroLine, bx + 7, by, size, '#cfe9d8', 'left', 700);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    return true;
+  }
+
   function drawHUD() {
     const pad = Math.max(14, cw * 0.025);
     const top = pad;
@@ -2184,7 +2312,10 @@
       const a = legendAlpha();
       if (a > 0.01) drawLegendCard(a, cw / 2, ch * 0.42);
     }
-    if (state !== 'menu') drawHUD();
+    if (state !== 'menu') {
+      drawHUD();
+      if (state === 'playing' && legendTime >= LEGEND_SECONDS) drawHeroChip();
+    }
     if (state === 'menu') drawMenu();
     else if (state === 'gameover') drawGameOver();
     else if (state === 'won') drawWon();
@@ -2353,6 +2484,7 @@
         return true;
       },
       anim: function () { return player ? { name: player.anim, time: player.animTime } : null; },
+      say: say,
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       screenPos: function () {

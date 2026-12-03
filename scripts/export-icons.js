@@ -491,9 +491,9 @@ async function main() {
   hashes['assets/icon-source.png'] = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-source.png')));
   // The wreck sprite is a normal game asset, but it is also the first thing a
   // player sees, so it gets the same content-hashed URL treatment.
-  const wreckPath = path.join(ROOT, 'assets/car-wreck.png');
-  if (fs.existsSync(wreckPath)) {
-    hashes['assets/car-wreck.png'] = hashOf(fs.readFileSync(wreckPath));
+  for (const extra of ['assets/car-wreck.png', 'assets/hero-bust.png']) {
+    const p2 = path.join(ROOT, extra);
+    if (fs.existsSync(p2)) hashes[extra] = hashOf(fs.readFileSync(p2));
   }
   const indexPath = path.join(ROOT, 'index.html');
   let indexHtml = fs.readFileSync(indexPath, 'utf8');
@@ -505,12 +505,17 @@ async function main() {
   }
   if (indexHtml !== before) fs.writeFileSync(indexPath, indexHtml);
   // and bake the wreck hash into the game code that loads it
-  const gamePath = path.join(ROOT, 'js/game.js');
-  if (hashes['assets/car-wreck.png'] && fs.existsSync(gamePath)) {
-    const src = fs.readFileSync(gamePath, 'utf8');
-    const next = src.replace(/assets\/car-wreck\.png(\?v=[0-9a-f]*)?/g,
-      'assets/car-wreck.png?v=' + hashes['assets/car-wreck.png']);
-    if (next !== src) fs.writeFileSync(gamePath, next);
+  for (const jsFile of ['js/game.js', 'js/runner-art.js']) {
+    const jsPath = path.join(ROOT, jsFile);
+    if (!fs.existsSync(jsPath)) continue;
+    const src = fs.readFileSync(jsPath, 'utf8');
+    let next = src;
+    for (const asset of Object.keys(hashes)) {
+      if (!/\.(png|jpg)$/.test(asset)) continue;
+      const pattern = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\?v=[0-9a-f]*)?';
+      next = next.replace(new RegExp(pattern, 'g'), asset + '?v=' + hashes[asset]);
+    }
+    if (next !== src) fs.writeFileSync(jsPath, next);
   }
 
   // Generated build info: the menu shows the same icon hash that appears in

@@ -287,6 +287,11 @@ function main() {
   // look-alike, so the menu never flashes the previous art.
   assert.strictEqual(sandbox.RunnerArt.drawIcon(artCtx, 64, 64, 50, 0.2), false, 'icon waits for the real file');
   assert.strictEqual(sandbox.RunnerArt.iconReady(), false, 'icon is not ready without a browser image');
+  // The live portrait degrades to a plain "no" instead of throwing when the
+  // PNG has not decoded yet, so the HUD can fall back cleanly.
+  assert.strictEqual(sandbox.RunnerArt.drawCompanion(artCtx, 32, 32, 64, 0, {}), false,
+    'companion reports not-ready instead of drawing a stand-in');
+  assert.strictEqual(sandbox.RunnerArt.heroBustReady(), false, 'portrait waits for its file');
   assert.strictEqual(typeof sandbox.RunnerArt.portrait, 'undefined', 'the part-1 portrait API is gone');
   assert.strictEqual(game.setAnim('run', 0.2), true, 'debug animation hook');
   assert.strictEqual(game.anim().name, 'run', 'animation state set');

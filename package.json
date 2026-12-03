@@ -1,6 +1,6 @@
 {
   "name": "vault-runner",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "VAULT RUNNER II — neon arcade runner (HTML5 canvas + Android WebView shell)",
   "scripts": {

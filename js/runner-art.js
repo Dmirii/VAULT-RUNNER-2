@@ -1228,7 +1228,7 @@ window.RunnerArt = (function () {
     try {
       iconImage = new Image();
       iconImage.decoding = 'async';
-      iconImage.src = 'assets/icon-512.png';
+      iconImage.src = 'assets/icon-512.png?v=f2c32e56';
     } catch (e) { iconImage = null; }
   }
 
@@ -1248,6 +1248,90 @@ window.RunnerArt = (function () {
     };
   }
 
+  // ---- live portrait -------------------------------------------------------
+  // The illustrated hero from the icon, brought into the UI as a talking head.
+  // One transparent PNG is enough for a convincing "alive" read: he breathes,
+  // blinks, glances down at the road, and reacts when he takes damage.
+  let heroBust = null;
+  let heroBustRequested = false;
+
+  function ensureHeroBust() {
+    if (heroBustRequested) return;
+    heroBustRequested = true;
+    if (typeof Image === 'undefined') return;
+    try {
+      heroBust = new Image();
+      heroBust.decoding = 'async';
+      heroBust.src = 'assets/hero-bust.png?v=9508968e';
+    } catch (e) { heroBust = null; }
+  }
+
+  function heroBustReady() {
+    return !!(heroBust && heroBust.complete && heroBust.naturalWidth > 0);
+  }
+
+  // ctx: 2d context, cx/cy: centre of the head area, size: portrait height,
+  // tick: ms-ish clock, opts: { blink, hurt, glance, dim }
+  function drawCompanion(ctx, cx, cy, size, tick, opts) {
+    ensureHeroBust();
+    if (!heroBustReady()) return false;
+    opts = opts || {};
+    const t = (tick || 0) / 60;
+    const aspect = heroBust.naturalHeight / heroBust.naturalWidth;
+    const h = size;
+    const w = size / aspect;
+    const breathe = Math.sin(t * 1.6) * size * 0.006;
+    const glance = (opts.glance || 0) * size * 0.012;
+    const lean = (opts.hurt ? Math.sin(t * 22) * size * 0.008 : 0);
+    ctx.save();
+    ctx.translate(cx + glance + lean, cy + breathe);
+    // squash a hair on the exhale so the chest reads as breathing
+    ctx.scale(1 + breathe / size * 0.5, 1 - breathe / size * 0.5);
+    ctx.globalAlpha = opts.dim ? 0.55 : 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(heroBust, -w / 2, -h / 2, w, h);
+    ctx.restore();
+
+    // ---- eyelids ----
+    // The whites and the iris are found from the art's own geometry, so the
+    // blink lands on his actual eyes instead of an eyeballed offset.
+    const eyeY = cy - h * 0.155 + breathe;
+    const eyeDX = w * 0.108;
+    const lid = opts.blink || 0;
+    if (lid > 0.02) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(58,32,24,0.92)';
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(cx + glance + sx * eyeDX, eyeY, w * 0.055, h * 0.016 * lid, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // lash line
+      ctx.strokeStyle = 'rgba(24,14,10,0.85)';
+      ctx.lineWidth = Math.max(1, h * 0.004);
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + glance + sx * eyeDX - w * 0.05, eyeY + h * 0.008 * lid);
+        ctx.quadraticCurveTo(cx + glance + sx * eyeDX, eyeY + h * 0.02 * lid, cx + glance + sx * eyeDX + w * 0.05, eyeY + h * 0.006 * lid);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // ---- hit flash ----
+    if (opts.hurt) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.18 + 0.12 * Math.sin(t * 18);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, w * 0.5, h * 0.46, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff5a4a';
+      ctx.fill();
+      ctx.restore();
+    }
+    return true;
+  }
+
   return {
     CELL: CELL,
     FRAMES: FRAMES,
@@ -1255,6 +1339,8 @@ window.RunnerArt = (function () {
     draw: draw,
     drawGear: drawGear,
     drawIcon: drawIcon,
+    drawCompanion: drawCompanion,
+    heroBustReady: heroBustReady,
     iconReady: iconReady,
     preloadIcon: ensureIcon,
     spriteInfo: spriteInfo
