@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.8.1',
+      version: gen ? gen.version : '2.9.0',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -96,6 +96,15 @@
   let boat = null;             // {left, started, collapsed}
   let fork = null;             // the one choice in the game
   let missedBoat = false;
+  // --- god mode ------------------------------------------------------------
+  // Typed, not pressed: "iddqd" anywhere in the run. It exists so the author
+  // (and anyone checking a build) can walk the whole level without spending a
+  // life on every spike. It is deliberately not a button: no UI advertises it,
+  // and the save file records the run as unclean.
+  const GOD_WORD = 'iddqd';
+  let god = false;
+  let godTyped = '';
+  let godFlash = 0;
   let deaths = 0;
   let best = 0;
   let newBest = false;
@@ -155,6 +164,73 @@
       'Мы с ним одинаково устали.'
     ]
   };
+  // Letters only. Keyboard layout does not matter: e.key is already the letter
+  // the player typed, so "iddqd" works on a Russian layout too ("iddqd" на
+  // русской раскладке даёт те же буквы в e.key).
+  function typeGodLetter(ch) {
+    if (!ch || ch.length !== 1) return;
+    const c = ch.toLowerCase();
+    if (c < 'a' || c > 'z') return;
+    godTyped = (godTyped + c).slice(-GOD_WORD.length);
+    if (godTyped !== GOD_WORD) return;
+    godTyped = '';
+    toggleGod();
+  }
+
+  function toggleGod() {
+    god = !god;
+    godFlash = 1;
+    if (god && player) {
+      player.hp = player.maxHp;
+      player.invuln = Math.max(player.invuln, 1.2);
+    }
+    addFloater(god ? 'РЕЖИМ БОГА' : 'РЕЖИМ БОГА ВЫКЛ', player.x, player.y - 64,
+      god ? '#39ff88' : '#76a686');
+    burst(player.x, player.y, god ? '#39ff88' : '#76a686', god ? 34 : 12, 260);
+    camera.flash = god ? 0.8 : 0.3;
+    A.checkpoint();
+  }
+
+  // A fall in god mode is not a death: it is a step. The runner is put down just
+  // past the pit he fell into, on the first floor tile that is high enough to
+  // stand on -- "за провалом", not "у чекпоинта".
+  function rescueFromFall() {
+    const px = player.x;
+    const tx = Math.floor(px / TILE);
+    const laneY = level.cameo ? level.cameo.y : (W.GROUND_ROW - 1) * TILE;
+    for (let ahead = 1; ahead <= 10; ahead++) {
+      const cx = tx + ahead;
+      for (let ty = W.GROUND_ROW; ty >= 1; ty--) {
+        if (!solidAt(cx, ty)) continue;
+        // Standing room: the tile he occupies and the one above must be empty.
+        let clear = true;
+        for (let up = 1; up <= 2; up++) {
+          if (solidAt(cx, ty - up)) { clear = false; break; }
+        }
+        if (!clear) continue;
+        player.x = (cx + 0.5) * TILE;
+        player.y = (ty - 1) * TILE;
+        player.vx = 0;
+        player.vy = 0;
+        player.jumps = 0;
+        player.invuln = Math.max(player.invuln, 1.2);
+        camera.x = Math.max(0, Math.min(level.width * TILE - viewW, player.x - viewW * 0.38));
+        addFloater('ВЫТАЩИЛ', player.x, player.y - 56, '#39ff88');
+        burst(player.x, player.y, '#39ff88', 18, 200);
+        camera.shake = Math.max(camera.shake, 5);
+        A.checkpoint();
+        return;
+      }
+    }
+    // Nothing solid within ten tiles (a long bridge of pits): stand him on the
+    // lane row rather than drop him again.
+    player.x = px;
+    player.y = laneY;
+    player.vx = 0;
+    player.vy = 0;
+    player.invuln = Math.max(player.invuln, 1.2);
+  }
+
   function say(kind) {
     const pool = LINES[kind];
     if (!pool) return;
@@ -249,6 +325,8 @@
     } catch (e) { return 0; }
   }
   function saveBest(v) {
+    // A god run is a walkthrough, not a score run: it never touches the record.
+    if (god) return;
     try { localStorage.setItem(SAVE_KEY, String(v)); } catch (e) { /* ignore */ }
   }
   best = loadBest();
@@ -439,7 +517,7 @@
     // A boat you caught is worth more than a boat that waited: the countdown
     // that is left on the clock is the margin you brought.
     score += 5000 + Math.floor((boat ? boat.left : 0) * 40) + player.hp * 500;
-    if (score > best) { best = score; saveBest(best); newBest = true; }
+    if (score > best) { best = score; saveBest(best); newBest = !god; }
     A.setGameState(false);
     A.win();
   }
@@ -448,7 +526,7 @@
     if (state !== 'playing') return;
     missedBoat = true;
     if (player.matrix) matrixOff();
-    if (score > best) { best = score; saveBest(best); newBest = true; }
+    if (score > best) { best = score; saveBest(best); newBest = !god; }
     state = 'lost';
     A.setGameState(false);
     A.gameOver();
@@ -481,7 +559,7 @@
       say('agentWin');
       state = 'won';
       score += 4000;
-      if (score > best) { best = score; saveBest(best); newBest = true; }
+      if (score > best) { best = score; saveBest(best); newBest = !god; }
       A.win();
       return true;
     }
@@ -489,7 +567,7 @@
     echoes = 0;
     state = 'won';
     score += 5000 + player.hp * 500;
-    if (score > best) { best = score; saveBest(best); newBest = true; }
+    if (score > best) { best = score; saveBest(best); newBest = !god; }
     A.win();
     return true;
   }
@@ -502,7 +580,7 @@
     if (score > best) {
       best = score;
       saveBest(best);
-      newBest = true;
+      newBest = !god;
     }
     A.setGameState(false);
     A.win();
@@ -510,6 +588,12 @@
 
   function killPlayer(reason) {
     if (state !== 'playing' || player.invuln > 0) return;
+    // God mode: nothing takes a life. Contact still costs nothing, spikes still
+    // hurt the screen a little, but the HP bar does not move.
+    if (god) {
+      if (reason !== 'fall') player.invuln = 0.6;
+      return;
+    }
     player.hp--;
     say('hurt');
     player.hurtTimer = 0.36;
@@ -554,7 +638,7 @@
       }
       deaths++;
       if (player.matrix) matrixOff();
-      if (score > best) { best = score; saveBest(best); newBest = true; }
+      if (score > best) { best = score; saveBest(best); newBest = !god; }
       state = 'gameover';
       A.setGameState(false);
       A.gameOver();
@@ -1302,7 +1386,10 @@
       p.animTime = 0;
     }
 
-    if (p.y > W.ROWS * TILE + 120) killPlayer('fall');
+    if (p.y > W.ROWS * TILE + 120) {
+      if (god) rescueFromFall();
+      else killPlayer('fall');
+    }
     if (hazardAt(p.x, p.y, p.w * 0.7, p.h * 0.7)) killPlayer('spikes');
 
     // Pickups
@@ -1380,8 +1467,9 @@
     // While he is alive the arena is shut: he raises a wall of code at the far
     // edge, and you finish the conversation before you leave the room. Without
     // this a runner can simply sprint past both bosses, which makes them
-    // decoration instead of an exam.
-    if (agentFight && player.x > agentFight.to - 18) {
+    // decoration instead of an exam. God mode is a walkthrough, so it walks
+    // through the wall too -- the boss still stands there and still shoots.
+    if (agentFight && !god && player.x > agentFight.to - 18) {
       player.x = agentFight.to - 18;
       if (player.vx > 0) player.vx = 0;
       if (!agentFight.walled) {
@@ -1413,7 +1501,11 @@
       say('boat');
     }
     if (boat && boat.left > 0) {
-      boat.left = Math.max(0, boat.left - dt);
+      // A walkthrough needs the ending, and the ending is a clock. God mode
+      // freezes the departure on the pier instead of sailing without you: the
+      // chase, the deck and the fork all stay, only the "too late" branch goes.
+      const boatDt = god ? 0 : dt;
+      boat.left = Math.max(0, boat.left - boatDt);
       if (!boat.announced && boat.left < CHASE_SECONDS) {
         boat.announced = true;
         say('chase');
@@ -1426,7 +1518,7 @@
     // Over the last stretch the deck gives way behind the runner. It is not a
     // timed hazard: it only ever removes floor he has already left, so a runner
     // who keeps moving is never trapped by it.
-    if (boat && boat.left < CHASE_SECONDS) {
+    if (boat && boat.left < CHASE_SECONDS && !god) {
       const behind = Math.floor((p.x - 150) / TILE);
       for (let tx = Math.max(1, behind - 2); tx <= behind; tx++) {
         if (tx < 2) continue;
@@ -2696,7 +2788,7 @@
   // Five columns of falling glyphs, scrolling at different speeds -- a buffer he
   // refuses to flush, not a fence.
   function drawArenaWall() {
-    if (!agentFight) return;
+    if (!agentFight || god) return;
     const wx = agentFight.to - 18;
     if (wx < camera.x - 60 || wx > camera.x + viewW + 60) return;
     const bottom = (level.groundRow - 1) * TILE;
@@ -3329,7 +3421,20 @@
     }
     text('СЧЁТ ' + score, pad, top + 108, 13, '#d7f5e1', 'left', 800);
     text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 128, 12, '#ffb84d', 'left', 700);
-    text('РЕКОРД ' + Math.max(best, score), pad, top + 146, 10, '#76a686', 'left', 700);
+    text('РЕКОРД ' + Math.max(best, score) + (god ? '' : ''), pad, top + 146, 10, '#76a686', 'left', 700);
+    // God mode says so, quietly, and it says the run does not count: a debug
+    // switch that silently inflates the record is a bug, not a feature.
+    if (god) {
+      const gy = top + 162;
+      ctx.fillStyle = 'rgba(57,255,136,0.12)';
+      roundRect(pad, gy - 11, 128, 18, 3);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(57,255,136,' + (0.35 + 0.35 * Math.abs(Math.sin(time * 3))).toFixed(2) + ')';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      text('РЕЖИМ БОГА · IDDQD', pad + 7, gy, 8, '#39ff88', 'left', 800);
+      text('рекорд не пишется', pad + 7, gy + 12, 7, '#5f8a70', 'left', 600);
+    }
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
     const sector = currentSector();
@@ -3620,6 +3725,10 @@
     drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.79, bw, Math.max(34, h * 0.09), false);
     // the story stays readable for the whole run
     text(showLegendPaused ? 'L — СКРЫТЬ ИСТОРИЮ' : 'L — ИСТОРИЯ', cx, y + h + 14, 10, '#76a686', 'center', 700);
+    // The one place god mode is written down. Not in the menu, not in the HUD of
+    // a normal run: a cheat that advertises itself stops being a test tool.
+    text(god ? 'IDDQD — РЕЖИМ БОГА ВКЛ' : 'набери iddqd — режим бога',
+      cx, y + h + 28, god ? 9 : 8, god ? '#39ff88' : 'rgba(118,166,134,0.45)', 'center', god ? 800 : 600);
   }
 
   function draw() {
@@ -3652,6 +3761,21 @@
       ctx.restore();
     }
     if (state !== 'menu' && player) {
+      // God mode is visible on the body itself: a slow green halo under the
+      // runner. It cannot be faked by the invulnerability blink, which is fast
+      // and white.
+      if (god) {
+        const gp = worldToScreen(player.x, player.y);
+        const r = (30 + 4 * Math.sin(time * 2.2)) * scale;
+        const gr = ctx.createRadialGradient(gp.x, gp.y - 6 * scale, 2, gp.x, gp.y - 6 * scale, r);
+        gr.addColorStop(0, 'rgba(57,255,136,0.16)');
+        gr.addColorStop(0.6, 'rgba(57,255,136,0.07)');
+        gr.addColorStop(1, 'rgba(57,255,136,0)');
+        ctx.fillStyle = gr;
+        ctx.beginPath();
+        ctx.arc(gp.x, gp.y - 6 * scale, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
       const blink = player.invuln > 0 && Math.floor(player.invuln * 14) % 2 === 0;
       const lean = player.dodge > 0 ? -0.42 * Math.sin((0.34 - player.dodge) / 0.34 * Math.PI) : 0;
       drawRunner(player.x, player.y, player.dir, player.ducking, blink ? 0.35 : 1, false, lean);
@@ -3752,6 +3876,9 @@
   function onKeyDown(e) {
     const c = e.code;
     keys[c] = true;
+    // The god word is typed, so it is read from e.key: it survives keyboard
+    // layout, and it never fires from a bare modifier or a held repeat.
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) typeGodLetter(e.key);
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
     if (c === 'Enter') {
       if (state === 'menu' || state === 'gameover' || state === 'won' || state === 'lost') startGame();
@@ -3867,6 +3994,11 @@
       resolveFork: resolveFork,
       missedBoat: function () { return missedBoat; },
       agentStats: function () { return AGENT; },
+      // God mode for walkthroughs: the same path the keyboard takes, so a test
+      // exercises the real typed word rather than a back door.
+      typeWord: typeGodLetter,
+      god: function () { return god; },
+      toggleGod: toggleGod,
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       camera: function () { return { x: camera.x, y: camera.y, scale: scale, viewW: viewW }; },

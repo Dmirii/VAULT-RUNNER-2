@@ -687,6 +687,60 @@ function main() {
     assert(game.pursuit(), 'the pursuit is tracked');
   }
 
+  // --- god mode ------------------------------------------------------------
+  // Typed, not pressed: i-d-d-q-d. It has to work from the real keyboard handler,
+  // it has to survive a fall without taking a life, and it must not touch the
+  // record.
+  game.start();
+  const godRun = game.player();
+  godRun.x = 500;
+  assert.strictEqual(game.god(), false, 'god mode is off by default');
+  // a wrong word does nothing
+  for (const ch of 'iddq') game.typeWord(ch);
+  assert.strictEqual(game.god(), false, 'a partial word does not switch it on');
+  game.typeWord('d');
+  assert.strictEqual(game.god(), true, 'iddqd switches god mode on');
+
+  // falls no longer kill: the runner is placed past the pit he fell into
+  const beforeHp = game.player().hp;
+  const beforeDeaths = game.score();
+  const pitX = game.player().x;
+  game.player().y = 4000;
+  for (let f = 0; f < 3; f++) game.tick(1 / 60);
+  assert.strictEqual(game.state(), 'playing', 'a fall does not end the run in god mode');
+  assert.strictEqual(game.player().hp, beforeHp, 'a fall costs no HP in god mode');
+  assert(game.player().y < 4000, 'the runner is pulled out of the pit');
+  assert(game.player().x > pitX - 1, 'he lands at or after the edge he fell from');
+
+  // and nothing else can kill him either
+  game.player().hp = 1;
+  for (let f = 0; f < 30; f++) {
+    game.player().y = 4000;
+    game.tick(1 / 60);
+  }
+  assert.strictEqual(game.state(), 'playing', 'god mode survives repeated falls');
+  // HP may go up (he may land on a cell) but a fall can never take it down.
+  assert(game.player().hp >= 1, 'god mode never spends HP on a fall');
+
+  // The boat keeps its schedule, or a walkthrough has no ending to reach: the
+  // departure is frozen in god mode, so "too late" is unreachable for a tester
+  // but the fork and the boarding still work.
+  game.start();
+  const gp = game.player();
+  gp.invuln = 1e9;
+  gp.x = game.level().finishX - 30 * 48;
+  gp.y = (game.level().groundRow - 1) * 48;
+  for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
+  const clock = game.boat().left;
+  for (let f = 0; f < 600; f++) { gp.invuln = 1e9; game.tick(1 / 60); }
+  assert(game.boat(), 'the boat exists in god mode');
+  assert(Math.abs(game.boat().left - clock) < 0.01, 'god mode freezes the boat clock');
+  assert.strictEqual(game.state(), 'playing', 'god mode cannot miss the boat');
+
+  // the word is a toggle, not a one-way door
+  for (const ch of 'iddqd') game.typeWord(ch);
+  assert.strictEqual(game.god(), false, 'iddqd again switches it off');
+
   // --- the arena is shut ---------------------------------------------------
   // He raises a wall of code at the far edge while he lives: a boss you can
   // sprint past is a decoration.
@@ -705,6 +759,19 @@ function main() {
   }
   assert(runner.x <= arena.to - 17, 'the wall holds the runner inside the arena');
   assert(game.agents().some(a => a.alive), 'and he is still standing there');
+
+  // God mode is a walkthrough: the wall is a rule for players, not for the
+  // person checking the build.
+  for (const ch of 'iddqd') game.typeWord(ch);
+  assert.strictEqual(game.god(), true, 'god mode is on for the walkthrough');
+  for (let f = 0; f < 120; f++) {
+    runner.invuln = 1e9;
+    runner.vx = 400;
+    game.tick(1 / 60);
+  }
+  assert(runner.x > arena.to, 'god mode walks through the arena wall');
+  for (const ch of 'iddqd') game.typeWord(ch);
+  assert.strictEqual(game.god(), false, 'and it is off again');
 
   // --- the choice ---------------------------------------------------------
   // At the lift, with a spare body and the boat still there, the game stops and
