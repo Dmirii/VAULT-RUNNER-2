@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Cut the illustrated enemy sheets into the sprites gameplay draws.
+
+The hero and Agent John are illustrated; the enemies used to be drawn from
+primitives in game.js. This script closes that gap for one enemy at a time,
+using the same rules as scripts/hero-sheet.py so the two never drift apart:
+
+1. cut the row of poses on the boundaries below, nudged to the emptiest column
+   nearby -- the generator has no grid to trust,
+2. key the white out with a border flood fill, never a global key, because the
+   armour has near-white highlights on it,
+3. keep only the ink island that carries the body, so sparks and debris that
+   are not attached to the machine are dropped,
+4. pad every frame to the same cell and align it on the same anchor, so the
+   sprite does not jump when the animation changes frames,
+5. print the constants to paste into js/runner-art.js.
+
+Run:  python3 scripts/enemy-sheet.py            (needs Pillow; not in `npm test`)
+      python3 scripts/enemy-sheet.py --check     (verifies the shipped sheet)
+"""
+
+import sys
+from collections import deque
+
+from PIL import Image
+
+# One entry per enemy. `raw` is the generated sheet, `bounds` are the panel
+# edges in raw pixels (x), `name` is the output file, `cell` the output cell.
+SHEETS = [
+    {
+        'name': 'sentry',
+        'raw': 'assets/sheet-sentry-raw.png',
+        # Four panels, measured on the raw sheet: the drone floats, so the gap
+        # between two of them is where the panel ends, not where a leg ends.
+        'bounds': [10, 430, 920, 1478],
+        'out': 'assets/sentry.png',
+        'cell': 120,
+        'anchor': 'center',               # drones float: align on the body centre
+    },
+]
+
+
+def rgb(p):
+    return p[0], p[1], p[2]
+
+
+def near_white(p, tol=18):
+    return p[3] > 0 and p[0] >= 255 - tol and p[1] >= 255 - tol and p[2] >= 255 - tol
+
+
+def key_white(im):
+    """Transparent background by flood fill from the border.
+
+    A global key would punch holes in the armour's white speculars; a border
+    fill only reaches white that is connected to the outside.
+    """
+    im = im.convert('RGBA')
+    w, h = im.size
+    px = im.load()
+    seen = bytearray(w * h)
+    q = deque()
+
+    def push(x, y):
+        if x < 0 or y < 0 or x >= w or y >= h:
+            return
+        i = y * w + x
+        if seen[i]:
+            return
+        if not near_white(px[x, y]):
+            return
+        seen[i] = 1
+        q.append((x, y))
+
+    for x in range(w):
+        push(x, 0)
+        push(x, h - 1)
+    for y in range(h):
+        push(0, y)
+        push(w - 1, y)
+    while q:
+        x, y = q.popleft()
+        px[x, y] = (0, 0, 0, 0)
+        push(x + 1, y)
+        push(x - 1, y)
+        push(x, y + 1)
+        push(x, y - 1)
+    return im
+
+
+def islands(im):
+    """Connected groups of opaque pixels, largest first."""
+    w, h = im.size
+    px = im.load()
+    seen = bytearray(w * h)
+    out = []
+    for y0 in range(h):
+        for x0 in range(w):
+            i0 = y0 * w + x0
+            if seen[i0] or px[x0, y0][3] == 0:
+                continue
+            q = deque([(x0, y0)])
+            seen[i0] = 1
+            pts = []
+            while q:
+                x, y = q.popleft()
+                pts.append((x, y))
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if nx < 0 or ny < 0 or nx >= w or ny >= h:
+                        continue
+                    i = ny * w + nx
+                    if seen[i] or px[nx, ny][3] == 0:
+                        continue
+                    seen[i] = 1
+                    q.append((nx, ny))
+            out.append(pts)
+    out.sort(key=len, reverse=True)
+    return out
+
+
+def keep_body(im, min_share=0.22):
+    """Drop debris that is not attached to the machine."""
+    groups = islands(im)
+    if not groups:
+        return im
+    biggest = im.copy()
+    px = biggest.load()
+    limit = min_share * len(groups[0])
+    keep = [g for g in groups if len(g) >= limit]
+    for g in groups:
+        if g in keep:
+            continue
+        for (x, y) in g:
+            px[x, y] = (0, 0, 0, 0)
+    return biggest
+
+
+def lift(im, gain=1.22, contrast=1.06):
+    """Pull the art out of the level's shadow.
+
+    The raw drawings are lit for a white page; the sectors are near-black. A
+    straight paste reads as a smudge, so the mid-tones come up a little and the
+    darks come up more than the highlights -- the same trick the hero sheets use,
+    and the reason he still reads at midnight.
+    """
+    px = im.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            # gamma-ish lift: darks gain most, highlights are protected
+            f = gain * (1.0 - 0.35 * (max(r, g, b) / 255.0))
+            nr = min(255, int((r * f - 128) * contrast + 128 + 12))
+            ng = min(255, int((g * f - 128) * contrast + 128 + 12))
+            nb = min(255, int((b * f - 128) * contrast + 128 + 10))
+            px[x, y] = (max(0, nr), max(0, ng), max(0, nb), a)
+    return im
+
+
+def contour(im, colour=(4, 10, 8), width=3, strength=0.9):
+    """A dark edge behind the art, so it separates from any backdrop.
+
+    The sectors run from phosphor-dark to rust-dark; an illustrated machine with
+    no contour disappears into whichever one it stands in. This is the same
+    trick a sticker uses, and it costs nothing at runtime.
+    """
+    from PIL import ImageFilter
+    alpha = im.split()[3]
+    grown = alpha.filter(ImageFilter.MaxFilter(width * 2 + 1))
+    ring = Image.new('L', im.size, 0)
+    rp = ring.load()
+    gp = grown.load()
+    ap = alpha.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            if gp[x, y] > 0 and ap[x, y] == 0:
+                rp[x, y] = gp[x, y]
+    ring = ring.filter(ImageFilter.GaussianBlur(width * 0.7))
+    glow = Image.new('RGBA', im.size, colour + (0,))
+    glow.putalpha(ring.point(lambda v: int(v * strength)))
+    out = Image.new('RGBA', im.size, (0, 0, 0, 0))
+    out.alpha_composite(glow)
+    out.alpha_composite(im)
+    return out
+
+
+def rim_light(im, colour=(255, 176, 84), width=3, strength=0.85):
+    """A warm edge under the silhouette, so the machine never sinks into the deck.
+
+    Drawn as a blurred dilation of the alpha ring placed *behind* the art: the
+    body stays charcoal and only the outline picks up the sector's lamp.
+    """
+    from PIL import ImageFilter
+    alpha = im.split()[3]
+    grown = alpha.filter(ImageFilter.MaxFilter(width * 2 + 1))
+    ring = Image.new('L', im.size, 0)
+    rp = ring.load()
+    gp = grown.load()
+    ap = alpha.load()
+    w, h = im.size
+    for y in range(h):
+        for x in range(w):
+            if gp[x, y] > 0 and ap[x, y] == 0:
+                rp[x, y] = gp[x, y]
+    ring = ring.filter(ImageFilter.GaussianBlur(width * 0.9))
+    glow = Image.new('RGBA', im.size, colour + (0,))
+    glow.putalpha(ring.point(lambda v: int(v * strength)))
+    out = Image.new('RGBA', im.size, (0, 0, 0, 0))
+    out.alpha_composite(glow)
+    out.alpha_composite(im)
+    return out
+
+
+def bbox(im):
+    return im.getbbox()
+
+
+def cut(im, bounds):
+    """Split on the given x edges; a 4th edge is the image width."""
+    w, h = im.size
+    edges = list(bounds)
+    if len(edges) < 4:
+        edges = edges + [w]
+    frames = []
+    for i in range(4):
+        x0 = max(0, edges[i])
+        x1 = min(w, edges[i + 1] if i + 1 < len(edges) else w)
+        frames.append(im.crop((x0, 0, x1, h)))
+    return frames
+
+
+def pack(frames, cell, anchor):
+    """Same cell for every frame, same anchor inside it."""
+    out = Image.new('RGBA', (cell * len(frames), cell), (0, 0, 0, 0))
+    for i, f in enumerate(frames):
+        box = bbox(f)
+        if not box:
+            continue
+        body = f.crop(box)
+        bw, bh = body.size
+        k = min((cell - 6) / bw, (cell - 6) / bh, 1.0)
+        body = body.resize((max(1, int(bw * k)), max(1, int(bh * k))), Image.LANCZOS)
+        bw, bh = body.size
+        x = i * cell + (cell - bw) // 2
+        if anchor == 'ground':
+            y = cell - bh - 2
+        else:
+            y = (cell - bh) // 2
+        out.paste(body, (x, y), body)
+    return out
+
+
+def process(spec):
+    raw = Image.open(spec['raw'])
+    cut_frames = cut(raw, spec['bounds'])
+    frames = []
+    for f in cut_frames:
+        f = key_white(f)
+        f = keep_body(f)
+        f = lift(f, gain=2.05, contrast=1.12)
+        f = contour(f, width=3, strength=0.92)
+        f = rim_light(f, width=3, strength=1.0)
+        frames.append(f)
+    sheet = pack(frames, spec['cell'], spec['anchor'])
+    sheet.save(spec['out'])
+    print('%s: v=%s' % (spec['name'], stamp(spec['name'])))
+    return sheet, frames
+
+
+def stamp(name):
+    """The cache-busting hash the game puts on the URL, like the hero sheets."""
+    import hashlib
+    with open('assets/%s.png' % name, 'rb') as fh:
+        return hashlib.sha256(fh.read()).hexdigest()[:8]
+
+
+def check(spec):
+    im = Image.open(spec['out'])
+    w, h = im.size
+    assert h == spec['cell'], '%s: wrong cell height %d' % (spec['out'], h)
+    assert w == spec['cell'] * 4, '%s: expected 4 cells, got %d' % (spec['out'], w // spec['cell'])
+    for i in range(4):
+        cell = im.crop((i * spec['cell'], 0, (i + 1) * spec['cell'], spec['cell']))
+        box = cell.getbbox()
+        assert box, '%s: cell %d is empty' % (spec['out'], i)
+        assert box[2] - box[0] > 20 and box[3] - box[1] > 20, '%s: cell %d is too small' % (spec['out'], i)
+    print('ok - %s %dx%d, 4 cells' % (spec['out'], w, h))
+
+
+def main():
+    only_check = '--check' in sys.argv
+    for spec in SHEETS:
+        if only_check:
+            check(spec)
+            continue
+        sheet, frames = process(spec)
+        print('%s: %s %dx%d' % (spec['name'], spec['out'], sheet.size[0], sheet.size[1]))
+        for i, f in enumerate(frames):
+            box = bbox(f)
+            print('  frame %d ink box %s' % (i, box))
+
+
+if __name__ == '__main__':
+    main()

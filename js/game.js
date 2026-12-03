@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.9.2',
+      version: gen ? gen.version : '3.0.0',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -2422,6 +2422,109 @@
     }
   }
 
+  // ---- pickups: objects of the world, not abstract tokens --------------------
+  // The money in this world is not a coin: it is a data shard in the ruins, a
+  // bottle cap in the wasteland and a fuel cell on the road. Same pickup, three
+  // looks, chosen by the sector the object stands in -- which is why the draw
+  // call reads the tile, not the level.
+  function pickupSector(x) {
+    return SECTORS[W.sectorIndexAtTile(Math.floor(x / TILE))] || SECTORS[0];
+  }
+
+  // A data shard: a sliver of green glass with a lit edge, turning slowly.
+  function drawShard(px, py, r, tint, seed) {
+    const spin = 0.55 + 0.45 * Math.abs(Math.cos(time * 2.6 + seed));
+    ctx.fullWidth = 0;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(spin, 1);
+    ctx.shadowColor = tint;
+    ctx.shadowBlur = 12 * scale;
+    ctx.fillStyle = 'rgba(12,34,22,0.9)';
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = 1.3 * scale;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.25);
+    ctx.lineTo(r * 0.72, -r * 0.1);
+    ctx.lineTo(r * 0.34, r * 1.2);
+    ctx.lineTo(-r * 0.34, r * 1.2);
+    ctx.lineTo(-r * 0.72, -r * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // the lit facet: it is a piece of a running program
+    ctx.globalAlpha = 0.55 + 0.35 * Math.abs(Math.sin(time * 4 + seed));
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.1);
+    ctx.lineTo(r * 0.3, -r * 0.15);
+    ctx.lineTo(0, r * 0.9);
+    ctx.lineTo(-r * 0.24, -r * 0.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Bottle caps: money you can hear in a pocket. Struck, notched, brass.
+  function drawCap(px, py, r, tint, seed) {
+    const spin = 0.32 + 0.68 * Math.abs(Math.cos(time * 3.4 + seed));
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(spin, 1);
+    ctx.shadowColor = tint;
+    ctx.shadowBlur = 9 * scale;
+    ctx.fillStyle = '#5d3f16';
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = 1.2 * scale;
+    ctx.beginPath();
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const rr2 = i % 2 === 0 ? r : r * 0.84;
+      const x = Math.cos(a) * rr2;
+      const y = Math.sin(a) * rr2;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = tint;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2a1b08';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // A fuel cell: a capped cylinder with a lit window. Rotates a little, never
+  // spins -- it is heavy, and the road is not a cartoon.
+  function drawFuelCell(px, py, r, tint, seed) {
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.sin(time * 1.6 + seed) * 0.18);
+    ctx.shadowColor = tint;
+    ctx.shadowBlur = 12 * scale;
+    ctx.fillStyle = '#2a1410';
+    roundRect(-r * 0.62, -r * 1.1, r * 1.24, r * 2.2, r * 0.3);
+    ctx.fill();
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = 1.3 * scale;
+    ctx.stroke();
+    // the window: fuel sloshing, because a lit window is what makes it loot
+    ctx.fillStyle = tint;
+    ctx.globalAlpha = 0.75;
+    const fill = 0.55 + 0.12 * Math.sin(time * 2.2 + seed);
+    ctx.fillRect(-r * 0.3, -r * 0.75 + (1 - fill) * r * 1.3, r * 0.6, fill * r * 1.3);
+    ctx.globalAlpha = 1;
+    // caps
+    ctx.fillStyle = '#c9c2b4';
+    ctx.fillRect(-r * 0.72, -r * 1.18, r * 1.44, r * 0.22);
+    ctx.fillRect(-r * 0.72, r * 0.98, r * 1.44, r * 0.22);
+    ctx.restore();
+  }
+
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
   // can never exist in the world without a look.
   function drawCollectibles() {
@@ -2437,41 +2540,17 @@
       const r = 9 * scale;
       ctx.save();
       if (def.kind === 'credits') {
-        // bottle-cap money: a brass disc with a notched rim
-        const spin = 0.3 + 0.7 * Math.abs(Math.cos(time * 5 + i));
-        ctx.shadowColor = def.color;
-        ctx.shadowBlur = 10 * scale;
-        ctx.fillStyle = def.color;
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r * spin, r, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#3a2a0d';
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r * 0.52 * spin, r * 0.52, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = def.color;
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r * 0.3 * spin, r * 0.3, 0, 0, Math.PI * 2);
-        ctx.fill();
+        // Money looks like where you found it: a shard in the ruins, a bottle
+        // cap in the wasteland, a fuel cell on the fury road. One pickup, three
+        // objects -- the sector decides, so the loot always belongs to the place.
+        const sec = pickupSector(c.x);
+        if (sec.id === 'matrix') drawShard(p.x, p.y, r, '#39ff88', i);
+        else if (sec.id === 'rad') drawCap(p.x, p.y, r, def.color, i);
+        else drawFuelCell(p.x, p.y, r, '#ff8e3c', i);
       } else if (def.kind === 'focus') {
-        ctx.shadowColor = def.color;
-        ctx.shadowBlur = 14 * scale;
-        ctx.fillStyle = def.color;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r * 1.15);
-        ctx.lineTo(p.x + r * 0.85, p.y);
-        ctx.lineTo(p.x, p.y + r * 1.15);
-        ctx.lineTo(p.x - r * 0.85, p.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r * 0.7);
-        ctx.lineTo(p.x + r * 0.3, p.y);
-        ctx.lineTo(p.x, p.y + r * 0.3);
-        ctx.lineTo(p.x - r * 0.3, p.y);
-        ctx.closePath();
-        ctx.fill();
+        // Focus is the same glass as the money, only bigger and cyan: a whole
+        // block of program instead of a sliver of it.
+        drawShard(p.x, p.y, r * 1.25, '#38e8ff', i * 1.7);
       } else if (def.kind === 'health') {
         // a med cell: red cross on a dark capsule, readable at 12 px
         const w = r * 1.5;
@@ -3052,8 +3131,79 @@
         ctx.fillRect(-w * 0.36, h * 0.36, w * 0.22, 4 * s);
         ctx.fillRect(w * 0.14, h * 0.36, w * 0.22, 4 * s);
       } else if (e.type === 'turret') {
-        // Sentry: a squat tripod with a single lens that brightens before the
-        // burst, so the telegraph is visible without reading the code.
+        // Sentry: illustrated, four frames. The frame is chosen by state rather
+        // than by a clock, because the tell has to be the drawing -- a player
+        // must be able to read "it is about to fire" without watching a timer.
+        // The vector tripod below is only the fallback for a browser that never
+        // decoded the PNG.
+        const warming = (e.telegraph || 0) > 0;
+        const firing = (e.burst || 0) > 0;
+        const frame = warming ? 1 : (firing ? 2 : (e.hurtFlash > 0 ? 3 : 0));
+        const art = window.RunnerArt;
+        const float = Math.sin(time * 2.2 + (e.phase || 0)) * 2.4 * s;
+        // Enemy bodies in this codebase do not all carry w/h (the turret never
+        // did -- the vector path used fixed offsets). Fall back to the sentry's
+        // own silhouette instead of drawing a NaN-sized sprite.
+        const bodyH = e.h || 34;
+        const bodyW = e.w || 28;
+        const artH = (bodyH + 66) * s;
+        // The machine is charcoal on a dark sector, so it carries its own light:
+        // the eye's amber spills onto the deck under it, and a cool rim keeps the
+        // silhouette off the background. Without this it reads as a smudge.
+        if (art && art.enemyReady && art.enemyReady('sentry')) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const glowR = artH * 0.62;
+          const gg = ctx.createRadialGradient(0, float * 0.4, 2, 0, float * 0.4, glowR);
+          gg.addColorStop(0, warming ? 'rgba(255,196,96,0.30)' : 'rgba(255,150,60,0.13)');
+          gg.addColorStop(1, 'rgba(255,150,60,0)');
+          ctx.fillStyle = gg;
+          ctx.beginPath();
+          ctx.arc(0, float * 0.4, glowR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        if (art && art.drawEnemy &&
+            art.drawEnemy(ctx, 'sentry', time * 60, 0, float, artH, e.dir < 0, 1, frame)) {
+          // The lens is the read. At 40 px on a near-black deck the armour is
+          // detail nobody can see, but a burning amber eye tells you exactly
+          // where the machine is looking and when it is about to fire. It is
+          // drawn on top of the sprite, never baked in, so the telegraph can
+          // change without another sheet.
+          const lensX = e.dir * artH * 0.19;
+          const lensY = float - artH * 0.10;
+          const heat = warming ? 1 : (firing ? 0.85 : 0.42);
+          const pulse = warming ? (0.75 + 0.25 * Math.sin(time * 26)) : 1;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const lr = artH * (0.15 + 0.10 * heat) * pulse;
+          const lg = ctx.createRadialGradient(lensX, lensY, 1, lensX, lensY, lr);
+          lg.addColorStop(0, 'rgba(255,238,190,' + (0.75 * heat).toFixed(2) + ')');
+          lg.addColorStop(0.35, 'rgba(255,180,70,' + (0.42 * heat).toFixed(2) + ')');
+          lg.addColorStop(1, 'rgba(255,140,40,0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.arc(lensX, lensY, lr, 0, Math.PI * 2);
+          ctx.fill();
+          // the thin beam it aims with, only while charging
+          if (warming) {
+            ctx.strokeStyle = 'rgba(255,200,110,0.20)';
+            ctx.lineWidth = 1.2 * s;
+            ctx.beginPath();
+            ctx.moveTo(lensX + e.dir * artH * 0.1, lensY);
+            ctx.lineTo(e.dir * artH * 1.5, lensY + 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+          // A dim ground shadow tells the eye where it hangs above the deck.
+          ctx.restore();
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.34)';
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y + (bodyH * 0.5 + 12) * s, bodyW * 0.5 * s, 3.4 * s, 0, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
         const w = e.w * s;
         const h = e.h * s;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';

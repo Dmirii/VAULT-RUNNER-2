@@ -322,6 +322,25 @@ function main() {
   assert(game.score() > 0, 'win adds score');
   assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
 
+  // Enemy art: illustrated, but simpler than the hero -- fewer frames, no ground
+  // line (it floats). The contract is the same: a sheet, cells, and a draw call
+  // that reports failure instead of drawing nothing.
+  {
+    const art = sandbox.RunnerArt;
+    assert(art.ENEMY_SHEETS, 'enemy sheets exposed');
+    const sentry = art.ENEMY_SHEETS.sentry;
+    assert(sentry, 'sentry has a sheet');
+    assert.strictEqual(sentry.cols, 4, 'sentry sheet has four frames');
+    assert(sentry.src.indexOf('assets/sentry.png') === 0, 'sentry sheet is a real asset');
+    assert.strictEqual(typeof art.drawEnemy, 'function', 'drawEnemy exposed');
+    assert.strictEqual(typeof art.enemyReady, 'function', 'enemyReady exposed');
+    // not decoded in the headless sandbox: the call must refuse, so the game can
+    // fall back to the vector body instead of drawing an empty rectangle
+    assert.strictEqual(art.enemyReady('sentry'), false, 'enemy art reports not-ready in a headless run');
+    assert.strictEqual(art.drawEnemy({}, 'sentry', 0, 0, 0, 80, false, 1, 0), false, 'drawEnemy refuses when undecoded');
+    assert.strictEqual(art.drawEnemy({}, 'nope', 0, 0, 0, 80, false, 1, 0), false, 'unknown enemy is not drawn');
+  }
+
   // Shared hero art: the illustrated sheets are the real look, so every state
   // must resolve to a file, a frame and a ground line.
   assert(sandbox.RunnerArt, 'RunnerArt exposed');
@@ -870,6 +889,21 @@ function main() {
   assert.strictEqual(game.state(), 'won', 'burning it also ends the chapter');
   assert.strictEqual(game.lives(), 0, 'burning spends every body');
   assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
+
+  // --- pickups are objects, not tokens --------------------------------------
+  // The same pickup draws differently per sector: a shard in the ruins, a cap in
+  // the wasteland, a fuel cell on the road. The rule lives in drawCollectibles,
+  // but the data has to exist for all three, or one sector would have no loot.
+  {
+    const counts = [0, 0, 0];
+    for (const c of level.collectibles) {
+      counts[sandbox.VRWorld.sectorIndexAtTile(Math.floor(c.x / 48))]++;
+    }
+    assert(counts[0] > 0 && counts[1] > 0 && counts[2] > 0,
+      'every sector has loot to draw: ' + counts.join('/'));
+    assert(level.collectibles.some(c => c.type === 'coin'), 'money exists');
+    assert(level.collectibles.some(c => c.type === 'gem'), 'focus shards exist');
+  }
 
   // --- the boat -----------------------------------------------------------
   game.start();

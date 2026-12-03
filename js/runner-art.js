@@ -123,6 +123,14 @@ window.RunnerArt = (function () {
     dodge: { src: 'assets/john-act.png?v=cd63e869', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 1 }
   };
 
+  // Enemies are illustrated too, but at a smaller size and with fewer frames
+  // than the hero: the drone is a machine, and a machine that loops three
+  // drawings reads as a machine. Cells are square and the body is centred,
+  // because a floating enemy has no ground line to pin.
+  const ENEMY_SHEETS = {
+    sentry: { src: 'assets/sentry.png?v=6d08348a', cols: 4, cell: 120, fig: 108, fps: 7 }
+  };
+
   let tintCache = Object.create(null);
 
   function rr(ctx, x, y, w, h, r) {
@@ -1073,6 +1081,44 @@ window.RunnerArt = (function () {
     return true;
   }
 
+  // Enemy sprite. `frame` can be forced (idle / charge / fire / hurt), otherwise
+  // the sheet loops on its own clock. Returns false when the sheet is not
+  // decoded yet, so the caller can fall back to the vector body instead of
+  // drawing nothing.
+  function drawEnemy(ctx, kind, tick, x, y, hpx, flip, alpha, frame) {
+    if (!ctx) return false;
+    const sh = ENEMY_SHEETS[kind];
+    if (!sh) return false;
+    const img = images[sh.src];
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const t = tick || 0;
+    const k = hpx / sh.fig;
+    const dw = sh.cell * k;
+    const dh = sh.cell * k;
+    let idx;
+    if (frame != null) idx = Math.max(0, Math.min(sh.cols - 1, frame | 0));
+    else idx = ((Math.floor((t / 60) * sh.fps) % sh.cols) + sh.cols) % sh.cols;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (flip) {
+      ctx.translate(x, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-x, 0);
+    }
+    ctx.drawImage(img, idx * sh.cell, 0, sh.cell, sh.cell, x - dw / 2, y - dh / 2, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  function enemyReady(kind) {
+    const sh = ENEMY_SHEETS[kind];
+    if (!sh) return false;
+    const img = images[sh.src];
+    return !!(img && img.complete && img.naturalWidth);
+  }
+
   function agentReady() {
     const img = images[AGENT_SHEETS.run.src];
     return !!(img && img.complete && img.naturalWidth);
@@ -1275,7 +1321,7 @@ window.RunnerArt = (function () {
   function loadSheets() {
     if (typeof Image === 'undefined') return false;
     let ok = true;
-    const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'));
+    const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'), prefix(ENEMY_SHEETS, 'enemy:'));
     for (const anim in all) {
       const src = all[anim].src;
       if (images[src]) continue;
@@ -1439,6 +1485,9 @@ window.RunnerArt = (function () {
     drawAgent: drawAgent,
     agentReady: agentReady,
     AGENT_SHEETS: AGENT_SHEETS,
+    drawEnemy: drawEnemy,
+    enemyReady: enemyReady,
+    ENEMY_SHEETS: ENEMY_SHEETS,
     heroBustReady: heroBustReady,
     iconReady: iconReady,
     preloadIcon: ensureIcon,
