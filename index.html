@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#050a06">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>VAULT RUNNER II // NEON PROTOCOL</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png?v=48359bef">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png?v=8209d6fd">
+  <link rel="icon" type="image/png" sizes="512x512" href="assets/icon-512.png?v=f2c32e56">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/favicon-180.png?v=bc2a0fbb">
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+    }
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050a06;
+      overscroll-behavior: none;
+      touch-action: none;
+      position: fixed;
+      inset: 0;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      outline: none;
+      image-rendering: auto;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="VAULT RUNNER II: NEON PROTOCOL — 2.5D платформер"></canvas>
+  <script src="js/audio.js?v=210"></script>
+  <script src="js/world.js?v=210"></script>
+  <script src="js/build-info.js"></script>
+  <script src="js/runner-art.js?v=210"></script>
+  <script src="js/game.js?v=210"></script>
+</body>
+</html>

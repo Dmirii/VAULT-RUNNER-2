@@ -1,0 +1,395 @@
+'use strict';
+
+// VAULT RUNNER II: NEON PROTOCOL — side-scrolling 2.5D platformer world.
+// Tile-based level with a visual depth lane for Matrix dodges.
+window.VRWorld = (function () {
+  const TILE = 48;
+  const ROWS = 13;
+  const GROUND_ROW = 10;
+  const GRAVITY = 2600;
+  const LEVEL_WIDTH_TILES = 236;
+
+  // Three atmospheric sectors: Matrix ruins, Fallout wasteland, Mad Max fury road.
+  const SECTORS = [
+    {
+      id: 'matrix',
+      name: 'СЕКТОР 01 · НЕОН · РУИНЫ',
+      gas: 'NEON',
+      from: 0,
+      to: 78,
+      skyTop: '#020604',
+      skyBottom: '#0a160d',
+      fog: '#07110a',
+      accent: '#39ff88',
+      accent2: '#38e8ff',
+      ground: '#0b160f',
+      groundTop: '#1e3d28',
+      dust: '57,255,136',
+      tint: 'rgba(57,255,136,0.035)'
+    },
+    {
+      id: 'rad',
+      name: 'СЕКТОР 02 · КРИПТОН · ПУСТОШЬ',
+      gas: 'KRYPTON',
+      from: 78,
+      to: 158,
+      skyTop: '#0b0703',
+      skyBottom: '#1b1006',
+      fog: '#150e05',
+      accent: '#ffb84d',
+      accent2: '#ff8e3c',
+      ground: '#161008',
+      groundTop: '#3a2a12',
+      dust: '255,184,77',
+      tint: 'rgba(255,160,60,0.05)'
+    },
+    {
+      id: 'fury',
+      name: 'СЕКТОР 03 · АРГОН · ШОССЕ ЯРОСТИ',
+      gas: 'ARGON',
+      from: 158,
+      to: LEVEL_WIDTH_TILES,
+      skyTop: '#0b0303',
+      skyBottom: '#1c0805',
+      fog: '#160705',
+      accent: '#ff6b4a',
+      accent2: '#ff4d5a',
+      ground: '#170b08',
+      groundTop: '#3a1612',
+      dust: '255,110,70',
+      tint: 'rgba(255,70,40,0.05)'
+    }
+  ];
+
+  function sectorIndexAtTile(tx) {
+    for (let i = SECTORS.length - 1; i >= 0; i--) {
+      if (tx >= SECTORS[i].from) return i;
+    }
+    return 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function buildLevel(seed) {
+    const rnd = mulberry32(seed || 0xC0FFEE);
+    const tiles = new Uint8Array(LEVEL_WIDTH_TILES * ROWS);
+    const enemies = [];
+    const collectibles = [];
+    const checkpoints = [];
+    const decor = [];
+    const signs = [];
+
+    function idx(tx, ty) { return ty * LEVEL_WIDTH_TILES + tx; }
+    function set(tx, ty, v) {
+      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return;
+      tiles[idx(tx, ty)] = v;
+    }
+    function get(tx, ty) {
+      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return 0;
+      return tiles[idx(tx, ty)];
+    }
+    function ground(tx) {
+      return get(tx, GROUND_ROW) !== 0;
+    }
+
+    function isFairSpikeSpot(tx) {
+      // Needs flat ground on both sides and at least 4 tiles of headroom,
+      // so a spike is never hidden under an overhang or next to a wall.
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!ground(tx + dx)) return false;
+      }
+      for (let ty = GROUND_ROW - 4; ty < GROUND_ROW - 1; ty++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (get(tx + dx, ty) !== 0) return false;
+        }
+      }
+      return true;
+    }
+
+    // The first tiles are a pure flat runway: the player must be able to hold
+    // "run" the instant the level starts, without a crate at the spawn wall.
+    const RUNWAY_TILES = 10;
+
+    // Base ground line with a few deliberate gaps.
+    const gaps = [];
+    for (let tx = 0; tx < LEVEL_WIDTH_TILES; tx++) {
+      const inIntro = tx < 14;
+      const gap = !inIntro && tx > 18 && tx < LEVEL_WIDTH_TILES - 20 && rnd() < 0.075;
+      if (gap) {
+        const len = 2 + ((rnd() * 2) | 0);
+        for (let g = 0; g < len && tx + g < LEVEL_WIDTH_TILES - 18; g++) {
+          gaps.push(tx + g);
+          set(tx + g, GROUND_ROW, 0);
+        }
+        tx += len - 1;
+        continue;
+      }
+      for (let ty = GROUND_ROW; ty < ROWS; ty++) set(tx, ty, 1);
+      if (tx >= RUNWAY_TILES && rnd() < 0.22) set(tx, GROUND_ROW - 1, 2);
+      if (tx > 20 && rnd() < 0.045 && isFairSpikeSpot(tx)) {
+        // spike strip only on an open, flat, fully jumpable lane
+        set(tx, GROUND_ROW - 1, 3);
+      }
+      if (tx > 14 && tx < LEVEL_WIDTH_TILES - 12 && get(tx, GROUND_ROW - 1) === 0) {
+        const er = rnd();
+        if (er < 0.075) {
+          enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        } else if (er < 0.105 && tx > 30) {
+          enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        }
+        if (rnd() < 0.11) {
+          collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 2) * TILE, taken: false });
+        }
+      }
+    }
+
+    // Elevated platforms, crates and bonus routes.
+    let tx = 10;
+    while (tx < LEVEL_WIDTH_TILES - 16) {
+      const r = rnd();
+      if (r < 0.34) {
+        const len = 2 + ((rnd() * 4) | 0);
+        const baseY = GROUND_ROW - (3 + ((rnd() * 3) | 0));
+        for (let i = 0; i < len; i++) set(tx + i, baseY, 2);
+        if (rnd() < 0.7) {
+          for (let i = 0; i < len; i++) {
+            if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (baseY - 1) * TILE, taken: false });
+          }
+        }
+        if (rnd() < 0.28) {
+          collectibles.push({ type: 'gem', x: (tx + len / 2) * TILE, y: (baseY - 2) * TILE, taken: false });
+        }
+        if (rnd() < 0.35 && tx > 18) {
+          enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (baseY - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        }
+        tx += len + 2;
+      } else if (r < 0.55) {
+        // staircase up
+        const steps = 2 + ((rnd() * 3) | 0);
+        for (let i = 0; i < steps; i++) {
+          for (let y = 0; y <= i; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
+          if (rnd() < 0.8) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (GROUND_ROW - 3 - i) * TILE, taken: false });
+        }
+        for (let i = steps; i < steps + 2; i++) {
+          for (let y = 0; y < steps; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
+        }
+        tx += steps + 3;
+      } else if (r < 0.72) {
+        // floating single blocks
+        const len = 1 + ((rnd() * 2) | 0);
+        for (let i = 0; i < len; i++) set(tx + i, GROUND_ROW - 4, 4);
+        if (rnd() < 0.6 && tx > 22) enemies.push({ type: 'drone', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
+        if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + len / 2) * TILE, y: (GROUND_ROW - 6) * TILE, taken: false });
+        tx += len + 4;
+      } else if (r < 0.86) {
+        // Low overhang: slide or jump over. It must sit on a clean runway —
+        // never right before a pit, otherwise the jump arc is trapped.
+        let clear = true;
+        for (let dx = -3; dx <= 6; dx++) {
+          if (!ground(tx + dx)) { clear = false; break; }
+        }
+        if (clear) {
+          set(tx, GROUND_ROW - 2, 5);
+          set(tx + 1, GROUND_ROW - 2, 5);
+          if (rnd() < 0.6) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+        }
+        tx += 5;
+      } else {
+        // coin arc over a gap
+        const len = 5;
+        for (let i = 0; i < len; i++) {
+          const arcY = GROUND_ROW - 2 - Math.round(Math.sin((i / (len - 1)) * Math.PI) * 2);
+          collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: arcY * TILE, taken: false });
+        }
+        tx += 7;
+      }
+      tx += 1 + ((rnd() * 3) | 0);
+    }
+
+    // Spikes are placed after platforms so they are always in the open,
+    // never under a low overhang or right next to a wall.
+    for (let sx = 20; sx < LEVEL_WIDTH_TILES - 14; sx++) {
+      if (get(sx, GROUND_ROW - 1) !== 0) continue;
+      if (get(sx, GROUND_ROW - 2) !== 0) continue;
+      if (!isFairSpikeSpot(sx)) continue;
+      if (rnd() < 0.06) set(sx, GROUND_ROW - 1, 3);
+    }
+
+    // Checkpoints every ~55 tiles, on the ground.
+    for (let cx = 52; cx < LEVEL_WIDTH_TILES - 20; cx += 52 + ((rnd() * 18) | 0)) {
+      if (ground(cx)) checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
+    }
+
+    // Finish gate.
+    const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
+    for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(LEVEL_WIDTH_TILES - 9, y, 6);
+
+    // Atmospheric decor at different depths (z > 0 is behind the play plane).
+    const levelPx = LEVEL_WIDTH_TILES * TILE;
+    for (let i = 0; i < 190; i++) {
+      const layer = i % 3;
+      const x = rnd() * levelPx;
+      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      if (layer === 0) {
+        decor.push({
+          kind: 'building',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: 620 + rnd() * 620,
+          w: 80 + rnd() * 150,
+          h: 120 + rnd() * 280,
+          layer: 0,
+          sector: sector.id,
+          antenna: rnd() > 0.55,
+          lights: rnd() > 0.25,
+          seed: rnd() * 1000
+        });
+      } else if (layer === 1) {
+        const roll = rnd();
+        decor.push({
+          kind: roll < 0.46 ? 'ruin' : roll < 0.7 ? 'silo' : roll < 0.88 ? 'arch' : 'tower',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: 220 + rnd() * 330,
+          w: 50 + rnd() * 110,
+          h: 60 + rnd() * 170,
+          layer: 1,
+          sector: sector.id,
+          antenna: rnd() > 0.5,
+          lights: rnd() > 0.35,
+          seed: rnd() * 1000
+        });
+      } else {
+        decor.push({
+          kind: 'foreground',
+          x: x,
+          y: GROUND_ROW * TILE,
+          z: -150 - rnd() * 100,
+          w: 40 + rnd() * 90,
+          h: 90 + rnd() * 190,
+          layer: 2,
+          sector: sector.id,
+          antenna: false,
+          lights: false,
+          seed: rnd() * 1000
+        });
+      }
+    }
+
+    // Near-road props, strongly tied to the sector fantasy.
+    for (let i = 0; i < 120; i++) {
+      const x = rnd() * levelPx;
+      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      const roll = rnd();
+      let kind = 'barrel';
+      if (sector.id === 'matrix') {
+        kind = roll < 0.34 ? 'terminal' : roll < 0.62 ? 'barrier' : roll < 0.82 ? 'lamp' : 'barrel';
+      } else if (sector.id === 'rad') {
+        kind = roll < 0.34 ? 'radbarrel' : roll < 0.58 ? 'wreck' : roll < 0.8 ? 'deadtree' : 'lamp';
+      } else {
+        kind = roll < 0.34 ? 'wreck' : roll < 0.58 ? 'tires' : roll < 0.8 ? 'spikesign' : 'lamp';
+      }
+      decor.push({
+        kind: kind,
+        x: x,
+        y: GROUND_ROW * TILE,
+        z: 45 + rnd() * 110,
+        w: 24 + rnd() * 30,
+        h: 30 + rnd() * 54,
+        layer: 3,
+        sector: sector.id,
+        antenna: false,
+        lights: kind === 'lamp' || kind === 'terminal',
+        seed: rnd() * 1000
+      });
+    }
+
+    // Hard guarantee: the spawn/tutorial runway is always safe. A drone that
+    // wandered left or spawned too close is removed before the level starts.
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].x < 20 * TILE) enemies.splice(i, 1);
+    }
+
+    // Intro and control signs.
+    signs.push({ x: 3 * TILE, y: (GROUND_ROW - 3) * TILE, text: '← → / A D — БЕГ' });
+    signs.push({ x: 8 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SPACE / ↑ — ПРЫЖОК ×2' });
+    signs.push({ x: 13 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SHIFT — ЦИФРОВОЙ ФОКУС' });
+
+    return {
+      tiles: tiles,
+      width: LEVEL_WIDTH_TILES,
+      rows: ROWS,
+      tile: TILE,
+      groundRow: GROUND_ROW,
+      enemies: enemies,
+      collectibles: collectibles,
+      checkpoints: checkpoints,
+      decor: decor,
+      signs: signs,
+      finishX: finishX,
+      // The broken machine from part 1 sits on tiles 1-5; the hero starts just
+      // clear of the torn door, so the opening reads as "already climbed out
+      // and set off" instead of spawning inside his own car.
+      spawnX: 8.8 * TILE,
+      spawnY: (GROUND_ROW - 2) * TILE
+    };
+  }
+
+  function makeEnemy(def) {
+    if (def.type === 'drone') {
+      return {
+        type: 'drone',
+        x: def.x,
+        y: def.y,
+        baseY: def.y,
+        vx: 55 * (def.dir || 1),
+        vy: 0,
+        w: 34,
+        h: 24,
+        dir: def.dir || 1,
+        hp: 1,
+        phase: Math.random() * Math.PI * 2,
+        alive: true,
+        shootTimer: 1.1 + Math.random() * 1.5,
+        telegraph: 0,
+        hurtFlash: 0
+      };
+    }
+    return {
+      type: 'walker',
+      x: def.x,
+      y: def.y,
+      vx: 48 * (def.dir || 1),
+      vy: 0,
+      w: 30,
+      h: 38,
+      dir: def.dir || 1,
+      hp: 1,
+      phase: Math.random() * Math.PI * 2,
+      alive: true,
+      onGround: false,
+      hurtFlash: 0
+    };
+  }
+
+  return {
+    TILE: TILE,
+    ROWS: ROWS,
+    GROUND_ROW: GROUND_ROW,
+    GRAVITY: GRAVITY,
+    LEVEL_WIDTH_TILES: LEVEL_WIDTH_TILES,
+    SECTORS: SECTORS,
+    sectorIndexAtTile: sectorIndexAtTile,
+    buildLevel: buildLevel,
+    makeEnemy: makeEnemy
+  };
+})();

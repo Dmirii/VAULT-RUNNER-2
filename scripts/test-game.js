@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+/**
+ * Headless smoke test for VAULT RUNNER II: NEON PROTOCOL.
+ *
+ * Loads js/audio.js, js/world.js and js/game.js in a Node VM with a fake
+ * canvas/DOM. Tests the platformer loop: movement, double jump, focus,
+ * Matrix dodge, bullets, enemies, checkpoints and level completion.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const ROOT = path.resolve(__dirname, '..');
+
+function makeContext2d() {
+  const gradient = { addColorStop() {} };
+  const base = {
+    fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
+    font: '', textAlign: 'left', textBaseline: 'alphabetic',
+    shadowColor: 'transparent', shadowBlur: 0, lineCap: 'butt', lineJoin: 'miter',
+    createLinearGradient() { return gradient; },
+    createRadialGradient() { return gradient; },
+    measureText(t) { return { width: String(t).length * 8 }; }
+  };
+  return new Proxy(base, {
+    get(t, k) {
+      if (k in t) return t[k];
+      return function () {};
+    },
+    set(t, k, v) { t[k] = v; return true; }
+  });
+}
+
+function makeSandbox() {
+  const store = new Map();
+  const listeners = new Map();
+  const canvas = {
+    width: 0, height: 0, style: {},
+    getContext() { return makeContext2d(); },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 960, height: 540 }; },
+    addEventListener() {}, removeEventListener() {}, setPointerCapture() {}
+  };
+  const sandbox = {
+    console, Math, Date, JSON, parseInt, parseFloat, isNaN,
+    setTimeout, clearTimeout, setInterval, clearInterval,
+    performance: { now: () => Date.now() },
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    navigator: { userAgent: 'node-headless', maxTouchPoints: 0 },
+    document: {
+      hidden: false,
+      documentElement: { clientWidth: 960, clientHeight: 540, style: {} },
+      getElementById(id) {
+        if (id === 'game') return canvas;
+        return { width: 112, height: 112, style: {}, getContext: makeContext2d, addEventListener() {}, removeEventListener() {} };
+      },
+      createElement() {
+        const c = {
+          width: 16, height: 16, style: {},
+          getContext: makeContext2d,
+          addEventListener() {}, removeEventListener() {}
+        };
+        return c;
+      },
+      addEventListener() {}, removeEventListener() {}
+    },
+    innerWidth: 960, innerHeight: 540, devicePixelRatio: 1
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, []);
+    listeners.get(type).push(fn);
+  };
+  sandbox.removeEventListener = () => {};
+  sandbox.__listeners = listeners;
+  return sandbox;
+}
+
+function load(file, sandbox) {
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
+}
+
+function main() {
+  const sandbox = makeSandbox();
+  load('js/audio.js', sandbox);
+  load('js/world.js', sandbox);
+  load('js/runner-art.js', sandbox);
+  load('js/game.js', sandbox);
+
+  const game = sandbox.VRGame;
+  assert(game, 'VRGame debug handle exposed');
+  assert.strictEqual(game.state(), 'menu');
+
+  const level = game.level();
+  assert(level.width > 100, 'level is long');
+  assert(level.enemies.length > 5, 'level has enemies');
+  assert(level.collectibles.length > 20, 'level has collectibles');
+  assert(level.checkpoints.length >= 2, 'level has checkpoints');
+  assert(level.finishX > level.spawnX, 'finish is ahead of spawn');
+
+  // Atmosphere: three sectors, depth-layered decor, valid palette data.
+  assert(Array.isArray(level.decor) && level.decor.length > 250, 'rich depth decor');
+  const sectors = sandbox.VRWorld.SECTORS;
+  assert(sectors.length === 3, 'three atmosphere sectors');
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(0), 0);
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(80), 1);
+  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(170), 2);
+  const layers = new Set(level.decor.map(d => d.layer));
+  assert(layers.has(0) && layers.has(1) && layers.has(2) && layers.has(3), 'background/foreground layers');
+  assert(level.decor.some(d => d.z < 0), 'foreground is in front of the play plane');
+  for (const d of level.decor) {
+    assert(d.w > 0 && d.h > 0 && Number.isFinite(d.z), 'decor dimensions valid');
+    assert(sectors.some(s => s.id === d.sector), 'decor sector valid');
+  }
+
+  // Tutorial runway must stay free of hostile spawns.
+  for (const e of level.enemies) {
+    assert(e.x >= 20 * 48, 'no enemy can hit the spawn/tutorial runway');
+  }
+
+  // Spikes must be fair: never in the intro, never over a gap and never
+  // hidden under a low overhang.
+  const W = level.width;
+  const R = level.rows;
+  const G = level.groundRow;
+  const tile = (tx, ty) => (tx < 0 || tx >= W || ty < 0 || ty >= R ? 0 : level.tiles[ty * W + tx]);
+  for (let tx = 0; tx < W; tx++) {
+    for (let ty = 0; ty < R; ty++) {
+      if (tile(tx, ty) !== 3) continue;
+      assert(tx >= 20, 'no spikes in the intro');
+      for (let dx = -2; dx <= 2; dx++) assert(tile(tx + dx, G) !== 0, 'spikes stand on ground');
+      for (let yy = G - 4; yy < G - 1; yy++) {
+        for (let dx = -1; dx <= 1; dx++) assert(tile(tx + dx, yy) === 0, 'spikes have headroom');
+      }
+    }
+  }
+
+  // Start and basic physics.
+  game.start();
+  assert.strictEqual(game.state(), 'playing');
+  const p = game.player();
+  assert.strictEqual(p.hp, 3);
+  assert.strictEqual(p.maxJumps, 2);
+  const startY = p.y;
+  for (let i = 0; i < 60; i++) game.tick(1 / 60);
+  assert(p.onGround, 'player lands on the ground');
+  assert(p.y > startY, 'player fell under gravity');
+  assert(Math.abs(p.y - level.spawnY) < 200, 'player stays near spawn');
+
+  // Crouch and stand back up on open ground. The floor under the runner must
+  // never count as a ceiling, otherwise the taller body is judged blocked and
+  // the hero stays stuck in the duck pose forever.
+  const keys = sandbox.VRGame.touch();
+  const standY = p.y;
+  keys.dodge = true;
+  for (let i = 0; i < 6; i++) game.tick(1 / 60);
+  assert.strictEqual(p.ducking, true, 'down input crouches');
+  const duckFeet = p.y + p.h / 2;
+  assert(Math.abs(duckFeet - (standY + 23)) < 1.5, 'crouch keeps the feet on the ground');
+  keys.dodge = false;
+  for (let i = 0; i < 12; i++) game.tick(1 / 60);
+  assert.strictEqual(p.ducking, false, 'runner stands up on open ground');
+  assert.strictEqual(p.h, 46, 'standing hitbox restored');
+  assert(Math.abs(p.y - standY) < 1.5, 'standing restores the original body position');
+
+  // Double jump.
+  p.jumps = 0;
+  p.jumpBuffer = 0.1;
+  game.tick(1 / 60);
+  assert(p.vy < 0, 'first jump');
+  p.jumpBuffer = 0.1;
+  game.tick(1 / 60);
+  assert(p.vy < 0, 'second jump');
+  assert(p.jumps === 2, 'two jumps used');
+
+  // Matrix focus drains and slows.
+  p.focus = 100;
+  game.matrixOn();
+  assert.strictEqual(p.matrix, true, 'matrix enabled');
+  assert.strictEqual(sandbox.VRAudio.isMatrix(), true, 'audio matrix state');
+  for (let i = 0; i < 30; i++) game.tick(1 / 60);
+  assert(p.focus < 100, 'focus drains while active');
+  game.matrixOff();
+  assert.strictEqual(p.matrix, false, 'matrix disabled');
+
+  // Dodge: cooldown, cost and afterimages.
+  p.focus = 100;
+  p.dodgeCooldown = 0;
+  game.dodge();
+  assert(p.focus <= 78, 'dodge costs focus');
+  assert(p.dodge > 0, 'dodge window active');
+  assert(p.dodgeCooldown > 0, 'dodge cooldown set');
+
+  // Fire and bullet lifecycle.
+  p.fireCooldown = 0;
+  const before = game.bullets().length;
+  game.fire();
+  assert(game.bullets().length === before + 1, 'blaster spawns a bullet');
+  assert(game.bullets()[game.bullets().length - 1].friendly, 'bullet is friendly');
+
+  // Matrix slows hostile bullets to bullet-time.
+  p.focus = 100;
+  p.dodge = 0;
+  p.dodgeCooldown = 10;
+  game.matrixOn();
+  assert.strictEqual(p.matrix, true, 'matrix on with dodge cooldown');
+  game.bullets().push({ x: 600, y: 300, vx: 100, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  const slowBullet = game.bullets()[game.bullets().length - 1];
+  let bx = slowBullet.x;
+  game.tick(1 / 60);
+  const slowDx = slowBullet.x - bx;
+  game.matrixOff();
+  game.bullets().push({ x: 600, y: 300, vx: 100, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  const fastBullet = game.bullets()[game.bullets().length - 1];
+  bx = fastBullet.x;
+  game.tick(1 / 60);
+  const fastDx = fastBullet.x - bx;
+  assert(slowDx < fastDx * 0.5, 'matrix slows bullets to bullet-time');
+
+  // Dodge grants i-frames against bullets.
+  p.focus = 100;
+  p.dodge = 0;
+  p.dodgeCooldown = 0;
+  p.invuln = 0;
+  p.hp = 3;
+  game.bullets().push({ x: p.x + 24, y: p.y, vx: -260, vy: 0, r: 5, friendly: false, life: 2, color: '#ff4d5a' });
+  game.dodge();
+  game.tick(1 / 60);
+  assert.strictEqual(p.hp, 3, 'dodge avoids bullet damage');
+
+  // Enemy collision without dodge hurts; with dodge it does not.
+  const hpBefore = p.hp;
+  p.invuln = 0;
+  p.vx = 0;
+  p.vy = 0;
+  const enemy = sandbox.VRWorld.makeEnemy({ type: 'walker', x: p.x, y: p.y, dir: 1 });
+  enemy.x = p.x;
+  enemy.y = p.y;
+  game.enemies().push(enemy);
+  game.tick(1 / 60);
+  assert(p.hp < hpBefore || game.state() === 'gameover', 'contact damages player');
+
+  // Checkpoint activation.
+  game.start();
+  const cp = game.level().checkpoints[0];
+  if (cp) {
+    const pp = game.player();
+    pp.x = cp.x;
+    pp.y = cp.y;
+    pp.hp = 2;
+    game.tick(1 / 60);
+    assert(cp.active, 'checkpoint activates');
+    assert(pp.spawnX === cp.x, 'spawn moves to checkpoint');
+    assert(pp.hp === 3, 'checkpoint heals');
+  }
+
+  // Finish line.
+  game.start();
+  game.player().x = game.level().finishX + 10;
+  game.matrixOn();
+  game.tick(1 / 60);
+  assert.strictEqual(game.state(), 'won', 'finish completes level');
+  assert(game.score() > 0, 'win adds score');
+  assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
+
+  // Shared hero art: the illustrated sheets are the real look, so every state
+  // must resolve to a file, a frame and a ground line.
+  assert(sandbox.RunnerArt, 'RunnerArt exposed');
+  const art = sandbox.RunnerArt;
+  const artSheets = art.SHEETS;
+  for (const name of ['idle', 'run', 'jump', 'fall', 'land', 'duck', 'shoot', 'dodge', 'hurt', 'win']) {
+    const sh = artSheets[name];
+    assert(sh, 'hero state is illustrated: ' + name);
+    assert(/^assets\/hero-[a-z]+\.png\?v=[0-9a-f]{8}$/.test(sh.src), 'state points at a hashed sheet: ' + name);
+    assert(sh.cols > 0 && sh.cell > 0 && sh.ch > 0, 'sheet cells are described: ' + name);
+    // The boots and the standing height are what pin the art to the body.
+    assert(sh.ground > 0 && sh.ground < sh.ch, 'ground line inside the cell: ' + name);
+    assert(sh.fig > 0 && sh.fig <= sh.ch + 40, 'figure height sane: ' + name);
+    if (sh.frame != null) assert(sh.frame >= 0 && sh.frame < sh.cols, 'held frame in range: ' + name);
+  }
+  // The run cycle is the one animation that has to be a loop.
+  assert(artSheets.run.cols >= 6 && artSheets.run.frame == null, 'run is a six-frame loop');
+  const artCtx = sandbox.document.createElement('canvas').getContext('2d');
+  // Without a decoded PNG the drawing still answers true: the vector rig keeps
+  // the game playable rather than dropping the runner from the screen.
+  assert.strictEqual(art.draw(artCtx, 'run', 0.2, 64, 64, 58, 58, false, 1), true, 'gameplay draw is never silent');
+  assert.strictEqual(sandbox.RunnerArt.ready(), false, 'sheets report not-ready without a browser image');
+  assert.strictEqual(art.spriteInfo().sheets, 4, 'four illustrated sheets are wired');
+  assert.strictEqual(art.spriteInfo().frames, 15, 'every illustrated frame is accounted for');
+  assert.strictEqual(sandbox.RunnerArt.drawGear(artCtx, 64, 64, 50, 0.2, true), true, 'menu gear medallion draws');
+  // Without a decoded PNG there is deliberately no vector fallback: the icon
+  // function reports false and draws a neutral placeholder instead of an old
+  // look-alike, so the menu never flashes the previous art.
+  assert.strictEqual(sandbox.RunnerArt.drawIcon(artCtx, 64, 64, 50, 0.2), false, 'icon waits for the real file');
+  assert.strictEqual(sandbox.RunnerArt.iconReady(), false, 'icon is not ready without a browser image');
+  // The live portrait degrades to a plain "no" instead of throwing when the
+  // PNG has not decoded yet, so the HUD can fall back cleanly.
+  assert.strictEqual(sandbox.RunnerArt.drawCompanion(artCtx, 32, 32, 64, 0, {}), false,
+    'companion reports not-ready instead of drawing a stand-in');
+  assert.strictEqual(sandbox.RunnerArt.heroBustReady(), false, 'portrait waits for its file');
+  assert.strictEqual(typeof sandbox.RunnerArt.portrait, 'undefined', 'the part-1 portrait API is gone');
+  assert.strictEqual(game.setAnim('run', 0.2), true, 'debug animation hook');
+  assert.strictEqual(game.anim().name, 'run', 'animation state set');
+
+  // Audio API surface.
+  assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');
+  assert.strictEqual(typeof sandbox.VRAudio.nextTrack, 'function');
+  const info = sandbox.VRAudio.nextTrack();
+  assert(info && info.count === 3, 'three music tracks available');
+  assert(/^FM-0[123]$/.test(info.code), 'track cycles through the three-track deck');
+
+  // Input listeners.
+  assert((sandbox.__listeners.get('keydown') || []).length > 0, 'keyboard listener');
+
+  for (const f of ['js/audio.js', 'js/world.js', 'js/runner-art.js', 'js/game.js', 'index.html',
+    'assets/icon-512.png', 'assets/icon-source.png', 'assets/favicon-32.png',
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png']) {
+    assert(fs.existsSync(path.join(ROOT, f)), `${f} exists`);
+  }
+  // The launcher icon is an illustration, so Android ships bitmaps for every
+  // density and the manifest must point at the mipmap, not a vector.
+  const manifest = fs.readFileSync(path.join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert(manifest.includes('android:icon="@mipmap/ic_launcher"'), 'manifest points at the mipmap icon');
+  assert(!fs.existsSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml')),
+    'the old vector icon is gone');
+  for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    const p = path.join(ROOT, 'android/app/src/main/res/mipmap-' + d + '/ic_launcher.png');
+    assert(fs.existsSync(p), 'launcher bitmap exists: ' + d);
+    assert(fs.readFileSync(p).length > 200, 'launcher bitmap is not empty: ' + d);
+  }
+  // A 512 px PNG always starts with the PNG signature; a truncated or
+  // text-written file would fail here instead of on a phone.
+  const iconBytes = fs.readFileSync(path.join(ROOT, 'assets/icon-512.png'));
+  assert(iconBytes.slice(1, 4).toString() === 'PNG', 'icon-512.png is a real PNG');
+  assert(iconBytes.length > 20000, 'icon-512.png carries real artwork');
+
+  // The exported icon files must stay in sync with assets/icon-source.png. When
+  // the exporter is available we re-run it and compare the bytes, so a new
+  // illustration can never leave the launcher icon or favicons stale.
+let iconDrift = 'skipped (exporter deps unavailable)';
+try {
+  require.resolve('@napi-rs/canvas');
+  const os = require('os');
+  const exported = path.join(os.tmpdir(), 'vr-icon-' + process.pid);
+  fs.mkdirSync(exported, { recursive: true });
+  const readIcons = () => ({
+    big: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
+    fav32: fs.readFileSync(path.join(ROOT, 'assets/favicon-32.png')),
+    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'))
+  });
+  const before = readIcons();
+  const res = require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'scripts/export-icons.js')], {
+    cwd: ROOT, encoding: 'utf8'
+  });
+  assert(res.status === 0, 'icon exporter runs: ' + (res.stderr || '').slice(0, 300));
+  const after = readIcons();
+  assert(before.big.equals(after.big), 'assets/icon-512.png matches the exporter output (run: npm run icons)');
+  assert(before.fav32.equals(after.fav32), 'favicon-32.png matches the exporter output (run: npm run icons)');
+  assert(before.android.equals(after.android), 'Android launcher bitmap matches the exporter output (run: npm run icons)');
+  iconDrift = 'in sync';
+  fs.rmSync(exported, { recursive: true, force: true });
+} catch (e) {
+  if (e && e.code === 'MODULE_NOT_FOUND') iconDrift = 'skipped (no @napi-rs/canvas)';
+  else throw e;
+}
+
+  process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');
+}
+
+try {
+  main();
+} catch (err) {
+  console.error(err && err.stack ? err.stack : err);
+  process.exit(1);
+}
