@@ -997,10 +997,12 @@ window.RunnerArt = (function () {
     return true;
   }
 
-  function drawGear(ctx, cx, cy, r, tick, hero) {
+  function drawGear(ctx, cx, cy, r, tick, hero, ringOnly) {
     // The runner always breaks out of the gear: one composition for the menu
     // medallion and the launcher icon. `hero` is kept for API compatibility.
-    hero = true;
+    // ringOnly draws just the brass work (teeth, rim, phosphor ring) so the
+    // icon exporter can lay an illustrated driver inside the real gear.
+    hero = !ringOnly;
     ctx.save();
     ctx.translate(cx, cy);
     // oxidised brass teeth
@@ -1014,6 +1016,18 @@ window.RunnerArt = (function () {
       ctx.fillRect(-r * 0.08, -r * 1.055, r * 0.16, r * 0.035);
       ctx.globalAlpha = 1;
       ctx.restore();
+    }
+    if (ringOnly) {
+      // brasswork only: no navy body, no chamber, just the rim so an
+      // illustrated driver can be composited inside it
+      ctx.strokeStyle = C.brassLight;
+      ctx.lineWidth = Math.max(1, r * 0.075);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.975, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#6b4525';
+      ctx.lineWidth = Math.max(1, r * 0.03);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.925, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      return true;
     }
     // midnight-blue body and brass rim
     ctx.fillStyle = C.navy;
@@ -1072,6 +1086,20 @@ window.RunnerArt = (function () {
   // around the second game's runner. Large shapes and a bright visor keep it
   // legible at favicon scale; the bust supplies the detail up close.
   function drawIcon(ctx, cx, cy, r, tick) {
+    // The launcher icon is an illustrated, static picture. When it has loaded
+    // we blit that exact file, so the menu, the browser tab and the APK show
+    // one image rather than three lookalikes. The vector below is only the
+    // first-frame fallback.
+    ensureIcon();
+    if (iconReady()) {
+      const d = r * 1.04 / 0.385;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(iconImage, cx - d / 2, cy - d / 2, d, d);
+      ctx.restore();
+      return true;
+    }
     ctx.save();
     ctx.translate(cx, cy);
 
@@ -1304,6 +1332,24 @@ window.RunnerArt = (function () {
     return sheet;
   }
 
+  let iconImage = null;
+  let iconRequested = false;
+
+  function ensureIcon() {
+    if (iconRequested) return;
+    iconRequested = true;
+    if (typeof Image === 'undefined') return;
+    try {
+      iconImage = new Image();
+      iconImage.decoding = 'async';
+      iconImage.src = 'assets/icon-512.png';
+    } catch (e) { iconImage = null; }
+  }
+
+  function iconReady() {
+    return !!(iconImage && iconImage.complete && iconImage.naturalWidth > 0);
+  }
+
   function spriteInfo() {
     let frames = 0;
     const names = Object.keys(FRAMES);
@@ -1323,6 +1369,8 @@ window.RunnerArt = (function () {
     draw: draw,
     drawGear: drawGear,
     drawIcon: drawIcon,
+    iconReady: iconReady,
+    preloadIcon: ensureIcon,
     spriteInfo: spriteInfo
   };
 })();

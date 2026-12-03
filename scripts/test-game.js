@@ -298,58 +298,50 @@ function main() {
   assert((sandbox.__listeners.get('keydown') || []).length > 0, 'keyboard listener');
 
   for (const f of ['js/audio.js', 'js/world.js', 'js/runner-art.js', 'js/game.js', 'index.html',
-    'favicon.svg', 'assets/icon-512.png', 'android/app/src/main/res/drawable/ic_launcher.xml']) {
+    'assets/icon-512.png', 'assets/icon-source.png', 'assets/favicon-32.png',
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png']) {
     assert(fs.existsSync(path.join(ROOT, f)), `${f} exists`);
   }
-  const androidIcon = fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8');
-  assert(androidIcon.includes('android:pathData='), 'Android launcher vector has paths');
-  // Only path geometry matters here: fill colours may legitimately contain hex
-  // digits such as "#38E8FF", which are not scientific notation.
-  const pathData = (androidIcon.match(/android:pathData="[^"]*"/g) || []).join(' ');
-  assert(pathData.length > 0, 'Android launcher vector has path data');
-  assert(!/[0-9]e[-+]?[0-9]+/i.test(pathData), 'Android path data avoids scientific notation');
-
-  // Branding colours must stay parseable. A numeric "scientific notation"
-  // cleanup pass once ate the hex colours (#38e8ff -> #3800000000ff), and an
-  // invalid colour makes the launcher icon fail to load.
-  const COLOUR = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|rgb\([^)]*\)|rgba\([^)]*\)|url\(#[^)]*\)|none|transparent)$/;
-  const svg = fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8');
-  for (const [label, markup] of [['favicon.svg', svg], ['ic_launcher.xml', androidIcon]]) {
-    const colours = markup.match(/(?:fill|stroke|fillColor|strokeColor|color|stop-color)="[^"]*"/g) || [];
-    assert(colours.length > 50, `${label} carries the full brand palette`);
-    for (const attr of colours) {
-      const value = attr.slice(attr.indexOf('"') + 1, -1).trim().toLowerCase();
-      assert(COLOUR.test(value), `${label} colour is parseable: ${attr}`);
-    }
+  // The launcher icon is an illustration, so Android ships bitmaps for every
+  // density and the manifest must point at the mipmap, not a vector.
+  const manifest = fs.readFileSync(path.join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert(manifest.includes('android:icon="@mipmap/ic_launcher"'), 'manifest points at the mipmap icon');
+  assert(!fs.existsSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml')),
+    'the old vector icon is gone');
+  for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    const p = path.join(ROOT, 'android/app/src/main/res/mipmap-' + d + '/ic_launcher.png');
+    assert(fs.existsSync(p), 'launcher bitmap exists: ' + d);
+    assert(fs.readFileSync(p).length > 200, 'launcher bitmap is not empty: ' + d);
   }
-  assert(svg.includes('VAULT RUNNER II'), 'favicon is labelled with the game title');
+  // A 512 px PNG always starts with the PNG signature; a truncated or
+  // text-written file would fail here instead of on a phone.
+  const iconBytes = fs.readFileSync(path.join(ROOT, 'assets/icon-512.png'));
+  assert(iconBytes.slice(1, 4).toString() === 'PNG', 'icon-512.png is a real PNG');
+  assert(iconBytes.length > 20000, 'icon-512.png carries real artwork');
 
-  // The exported icon files must stay in sync with js/runner-art.js. When the
-// exporter is available we re-run it into a temp dir and compare the bytes, so
-// a rig change can never leave the launcher icon or favicon stale.
+  // The exported icon files must stay in sync with assets/icon-source.png. When
+  // the exporter is available we re-run it and compare the bytes, so a new
+  // illustration can never leave the launcher icon or favicons stale.
 let iconDrift = 'skipped (exporter deps unavailable)';
 try {
   require.resolve('@napi-rs/canvas');
   const os = require('os');
   const exported = path.join(os.tmpdir(), 'vr-icon-' + process.pid);
   fs.mkdirSync(exported, { recursive: true });
-  const before = {
-    svg: fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8'),
-    png: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
-    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8')
-  };
+  const readIcons = () => ({
+    big: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
+    fav32: fs.readFileSync(path.join(ROOT, 'assets/favicon-32.png')),
+    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png'))
+  });
+  const before = readIcons();
   const res = require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'scripts/export-icons.js')], {
     cwd: ROOT, encoding: 'utf8'
   });
   assert(res.status === 0, 'icon exporter runs: ' + (res.stderr || '').slice(0, 300));
-  const after = {
-    svg: fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8'),
-    png: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
-    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8')
-  };
-  assert(before.svg === after.svg, 'favicon.svg matches the exporter output (run: npm run icons)');
-  assert(before.android === after.android, 'Android icon vector matches the exporter output (run: npm run icons)');
-  assert(before.png.equals(after.png), 'assets/icon-512.png matches the exporter output (run: npm run icons)');
+  const after = readIcons();
+  assert(before.big.equals(after.big), 'assets/icon-512.png matches the exporter output (run: npm run icons)');
+  assert(before.fav32.equals(after.fav32), 'favicon-32.png matches the exporter output (run: npm run icons)');
+  assert(before.android.equals(after.android), 'Android launcher bitmap matches the exporter output (run: npm run icons)');
   iconDrift = 'in sync';
   fs.rmSync(exported, { recursive: true, force: true });
 } catch (e) {

@@ -2047,6 +2047,10 @@
     requestAnimationFrame(frame);
   }
 
+  // The menu medallion is the illustrated launcher icon; ask for it up front so
+  // it is ready before the menu is first painted.
+  try { if (window.RunnerArt && window.RunnerArt.preloadIcon) window.RunnerArt.preloadIcon(); } catch (e) { /* optional */ }
+
   // Touch detection
   touch.enabled = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 

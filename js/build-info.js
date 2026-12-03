@@ -4,6 +4,6 @@
 window.VRBuild = {
   version: '2.2.0',
   code: 5,
-  iconHash: 'e1c2fe44',
-  iconPng: '7f4673ae'
+  iconHash: 'ba4f36a7',
+  sourceHash: 'e9444814'
 };

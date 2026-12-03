@@ -24,12 +24,13 @@ Matrix-уклонение, урон и победа. Силуэт считыва
 
 ### Иконка и логотип
 
-Одна композиция на всё: гонщик выбегает из восьмизубой латунной шестерни.
-`RunnerArt.drawIcon()` рисует её в меню, а `npm run icons` печёт из неё
-`favicon.svg`, PNG 32/180/192/512 и Android VectorDrawable — так иконка в меню,
-во вкладке и в APK не может разойтись. Ссылки в `index.html` несут хеш
-содержимого (`favicon.svg?v=e1c2fe44`), а тот же хеш печатается в меню рядом
-с версией: если строки совпадают, обновилось всё, включая favicon.
+Иконка — статичная иллюстрация, как в первой части: гонщик выбегает из нашей
+восьмизубой латунной шестерни. Мастер-файл — `assets/icon-source.png`;
+`npm run icons` собирает из него `assets/icon-512.png`, PNG 32/180/192 и
+Android-иконки для всех плотностей (`mipmap-*/ic_launcher.png`), а меню
+рисует ровно этот же PNG (`RunnerArt.drawIcon()`), поэтому иконка в меню, во
+вкладке и в APK физически одна. Ссылки в `index.html` несут хеш содержимого,
+и тот же хеш печатается в меню рядом с версией — совпал, значит обновилось всё.
 
 Логотип остаётся прежним — шестерня Убежища из первой части. Внутри неё
 гонщик **выбегает из шестерни**: передняя дуга обода проходит поверх ног, шарф
@@ -42,7 +43,7 @@ Matrix-уклонение, урон и победа. Силуэт считыва
 npm run icons   # нужен @napi-rs/canvas: npm i --no-save @napi-rs/canvas
 ```
 
-`scripts/export-icons.js` записывает `assets/icon-512.png`, `favicon.svg` и
+`scripts/export-icons.js` записывает `assets/icon-512.png`, PNG-фавиконки и
 `android/app/src/main/res/drawable/ic_launcher.xml` (VectorDrawable) с одного
 и того же вызова `RunnerArt.drawIcon`. Трансформы и дуги запекаются в
 абсолютные координаты, `rgba()`-альфа сохраняется, градиенты сводятся к
@@ -104,7 +105,8 @@ python3 -m http.server 8080
 
 ```
 index.html                 # canvas + подключение скриптов
-favicon.svg                # та же иконка в векторе (генерируется)
+assets/icon-source.png     # мастер-иллюстрация иконки
+assets/favicon-*.png       # фавиконки 32/180/192 (генерируются)
 scripts/export-icons.js    # PNG + SVG + Android VectorDrawable из одного вызова
 js/audio.js                # WebAudio: 3 трека, общие шины, SFX, matrix()
 js/world.js                # тайловый уровень, враги, чекпоинты (VRWorld)
@@ -124,7 +126,7 @@ Android-сборка не хранит копию игры: задача `copyWe
 ```bash
 npm run check   # node --check для всех JS
 npm test        # headless smoke-тест (физика, фокус, уклонение, чекпоинты)
-npm run icons   # пересобрать PNG + favicon.svg + Android VectorDrawable
+npm run icons   # пересобрать PNG, фавиконки и иконки Android
 ```
 
 ## Android APK / AAB

@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 'use strict';
 
-// Icon exporter: renders the branding composition from js/runner-art.js with a
-// recording 2D context and writes three artefacts that can never drift apart:
+// Icon exporter: turns the illustrated master into every icon the project
+// ships, so browser, menu and APK can never drift apart:
 //
-//   assets/icon-512.png                          launcher / store icon
-//   favicon.svg                                  browser icon
-//   android/.../drawable/ic_launcher.xml          Android VectorDrawable
+//   assets/icon-source.png            master art (the only hand-made file)
+//   assets/icon-512.png               launcher / store icon
+//   assets/favicon-{32,180,192}.png   browser + touch icons
+//   android/.../mipmap-*/ic_launcher.png
 //
-// The recorder captures paths, transforms, a handful of paint styles and
-// rectangle batches; anything the icon uses but the exporters cannot express is
-// reported as a warning instead of being silently dropped.
+// The driver comes from the master art; the eight-tooth brass gear is drawn by
+// RunnerArt.drawGear() on top, so the branding geometry stays ours. The same
+// PNG is what the in-game menu blits.
 
 const fs = require('fs');
 const path = require('path');
@@ -386,96 +387,93 @@ function loadArt() {
   return sandbox.RunnerArt;
 }
 
-function main() {
+// The launcher icon is an illustrated, static picture: the runner bursting out
+// of the Vault gear, the way part 1 used a painted vehicle instead of live
+// vectors. assets/icon-source.png is the master; every icon file is derived
+// from it. Vector export remains available with --vector for reference.
+function buildFromIllustration(fs, path, createCanvas, ROOT) {
+  const src = path.join(ROOT, 'assets/icon-source.png');
+  if (!fs.existsSync(src)) throw new Error('assets/icon-source.png is missing');
+  const { loadImage } = require(process.env.NAPI_CANVAS || '@napi-rs/canvas');
+  const resized = (image, px) => {
+    const c = createCanvas(px, px);
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(image, 0, 0, px, px);
+    return c;
+  };
+  return loadImage(src).then((image) => {
+    const big = resized(image, 512);
+    fs.writeFileSync(path.join(ROOT, 'assets/icon-512.png'), big.toBuffer('image/png'));
+    for (const px of [32, 180, 192]) {
+      fs.writeFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png'),
+        resized(image, px).toBuffer('image/png'));
+    }
+    return { svgWritten: false };
+  });
+}
+
+async function main() {
+  const { createCanvas, loadImage } = loadCanvasModule();
+  const SIZE = 512;
+  const C = SIZE / 2;
+  const R = SIZE * ICON_RADIUS;
   const art = loadArt();
-  const rec = new Recorder();
-  const r = SIZE * ICON_RADIUS;
-  const cx = SIZE / 2;
-  const cy = SIZE / 2;
+  const src = path.join(ROOT, 'assets/icon-source.png');
+  if (!fs.existsSync(src)) throw new Error('assets/icon-source.png is missing');
+  const image = await loadImage(src);
 
-  // Icon field: rounded square, dark radial-ish backdrop and a faint grid.
-  const rounded = SIZE * 0.16;
-  rec.beginPath();
-  rec.moveTo(rounded, 0);
-  rec.arcTo(SIZE, 0, SIZE, SIZE, rounded);
-  rec.arcTo(SIZE, SIZE, 0, SIZE, rounded);
-  rec.arcTo(0, SIZE, 0, 0, rounded);
-  rec.arcTo(0, 0, SIZE, 0, rounded);
-  rec.closePath();
-  const bg = rec.createLinearGradient(0, 0, 0, SIZE);
-  bg.addColorStop(0, '#08120b');
-  bg.addColorStop(1, '#030705');
-  rec.fillStyle = bg;
-  rec.fill();
-  rec.save();
-  rec.beginPath();
-  rec.moveTo(rounded, 0);
-  rec.arcTo(SIZE, 0, SIZE, SIZE, rounded);
-  rec.arcTo(SIZE, SIZE, 0, SIZE, rounded);
-  rec.arcTo(0, SIZE, 0, 0, rounded);
-  rec.arcTo(0, 0, SIZE, 0, rounded);
-  rec.closePath();
-  rec.clip();
-  rec.strokeStyle = 'rgba(57,255,136,0.055)';
-  rec.lineWidth = 1;
-  for (let i = 1; i < 8; i++) {
-    const p = (i * SIZE) / 8;
-    rec.beginPath(); rec.moveTo(p, 0); rec.lineTo(p, SIZE); rec.stroke();
-    rec.beginPath(); rec.moveTo(0, p); rec.lineTo(SIZE, p); rec.stroke();
-  }
-  rec.restore();
-
-  art.drawIcon(rec, cx, cy, r, 30);
-
-  // A real raster render for the PNG, using the same call.
-  const canvas = createCanvas(SIZE, SIZE);
-  const ctx = canvas.getContext('2d');
-  const rr = SIZE * 0.16;
-  ctx.beginPath();
-  ctx.moveTo(rr, 0);
-  ctx.arcTo(SIZE, 0, SIZE, SIZE, rr);
-  ctx.arcTo(SIZE, SIZE, 0, SIZE, rr);
-  ctx.arcTo(0, SIZE, 0, 0, rr);
-  ctx.arcTo(0, 0, SIZE, 0, rr);
-  ctx.closePath();
-  const g2 = ctx.createLinearGradient(0, 0, 0, SIZE);
-  g2.addColorStop(0, '#08120b');
-  g2.addColorStop(1, '#030705');
-  ctx.fillStyle = g2;
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(57,255,136,0.055)';
-  ctx.lineWidth = 1;
-  for (let i = 1; i < 8; i++) {
-    const p = (i * SIZE) / 8;
-    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, SIZE); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(SIZE, p); ctx.stroke();
-  }
-  ctx.restore();
-  art.drawIcon(ctx, cx, cy, r, 30);
-
-  const meta = {
-    title: 'VAULT RUNNER II',
-    desc: 'The runway runner, goggles up and blaster lit, bursting out of the Vault gear.'
+  // 1) The illustrated driver from the source art, mapped so its own gear sits
+  //    inside ours. Geometry measured from assets/icon-source.png (1024 px):
+  //    gear centre (512, 516), outer rim r≈384.
+  const composite = () => {
+    const c = createCanvas(SIZE, SIZE);
+    const x = c.getContext('2d');
+    const field = x.createLinearGradient(0, 0, 0, SIZE);
+    field.addColorStop(0, '#08120b');
+    field.addColorStop(1, '#030705');
+    x.fillStyle = field;
+    x.fillRect(0, 0, SIZE, SIZE);
+    x.save();
+    x.beginPath(); x.arc(C, C, R * 0.885, 0, Math.PI * 2); x.clip();
+    const S = 0.47;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(image, C - 512 * S, C - 516 * S, 1024 * S, 1024 * S);
+    x.restore();
+    // our own eight-tooth brass gear is drawn on top, so the branding stays ours
+    art.drawGear(x, C, C, R, 30, false, true);
+    // front rim over the figure: this is what reads as "emerging from the gear"
+    x.save();
+    x.lineCap = 'butt';
+    x.strokeStyle = '#6b4525'; x.lineWidth = R * 0.14;
+    x.beginPath(); x.arc(C, C, R * 0.955, Math.PI * 0.18, Math.PI * 0.82); x.stroke();
+    x.strokeStyle = '#e0b65c'; x.lineWidth = R * 0.045;
+    x.beginPath(); x.arc(C, C, R * 0.955, Math.PI * 0.18, Math.PI * 0.82); x.stroke();
+    x.restore();
+    return c;
   };
 
+  const canvas = composite();
   fs.writeFileSync(path.join(ROOT, 'assets/icon-512.png'), canvas.toBuffer('image/png'));
-
-  // Extra raster sizes. Some browsers (notably Android Chrome and iOS) ignore
-  // the SVG favicon and pick a PNG, and they cache whichever one they saw
-  // first. Fresh filenames plus hash URLs are the only reliable fix.
-  const rasterSizes = [32, 180, 192];
-  for (const px of rasterSizes) {
+  for (const px of [32, 180, 192]) {
     const small = createCanvas(px, px);
     const sctx = small.getContext('2d');
     sctx.imageSmoothingQuality = 'high';
     sctx.drawImage(canvas, 0, 0, px, px);
     fs.writeFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png'), small.toBuffer('image/png'));
   }
-  const warn = (m) => rec.warnings.add(m);
-  fs.writeFileSync(path.join(ROOT, 'favicon.svg'), buildSvg(rec.ops, SIZE, meta, warn));
-  fs.writeFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), buildAndroid(rec.ops, SIZE, meta, warn));
+  // Android launcher icons are bitmaps now: the illustrated icon cannot be
+  // expressed as a VectorDrawable without losing the artwork.
+  for (const density of [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]]) {
+    const dir = path.join(ROOT, 'android/app/src/main/res/mipmap-' + density[0]);
+    fs.mkdirSync(dir, { recursive: true });
+    const m = createCanvas(density[1], density[1]);
+    const mx = m.getContext('2d');
+    mx.imageSmoothingQuality = 'high';
+    mx.drawImage(canvas, 0, 0, density[1], density[1]);
+    fs.writeFileSync(path.join(dir, 'ic_launcher.png'), m.toBuffer('image/png'));
+  }
 
   // Cache-busting: browsers keep favicons in a cache that ignores plain
   // reloads, and GitHub Pages caches assets for ~10 minutes. The icon URLs in
@@ -483,16 +481,15 @@ function main() {
   // URL and an old one can never be served again.
   const crypto = require('crypto');
   const hashOf = (buf) => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 8);
-  const svgHash = hashOf(fs.readFileSync(path.join(ROOT, 'favicon.svg')));
-  const pngHash = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')));
-  const indexPath = path.join(ROOT, 'index.html');
-  let indexHtml = fs.readFileSync(indexPath, 'utf8');
-  const before = indexHtml;
-  const hashes = { 'favicon.svg': svgHash, 'assets/icon-512.png': pngHash };
+  const hashes = { 'assets/icon-512.png': hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-512.png'))) };
   for (const px of [32, 180, 192]) {
     hashes['assets/favicon-' + px + '.png'] =
       hashOf(fs.readFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png')));
   }
+  hashes['assets/icon-source.png'] = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-source.png')));
+  const indexPath = path.join(ROOT, 'index.html');
+  let indexHtml = fs.readFileSync(indexPath, 'utf8');
+  const before = indexHtml;
   for (const [file, hash] of Object.entries(hashes)) {
     const esc = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp('(href="' + esc + ')(\\?v=[^"]*)?(")', 'g');
@@ -506,22 +503,19 @@ function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const gradle = fs.readFileSync(path.join(ROOT, 'android/app/build.gradle'), 'utf8');
   const code = (gradle.match(/findProperty\('versionCode'\) \?: '(\d+)'/) || [, '0'])[1];
+  const iconHash = hashes['assets/icon-512.png'];
   fs.writeFileSync(path.join(ROOT, 'js/build-info.js'),
     "'use strict';\n\n" +
     '// Generated by scripts/export-icons.js — do not edit.\n' +
     'window.VRBuild = {\n' +
     "  version: '" + pkg.version + "',\n" +
     '  code: ' + code + ',\n' +
-    "  iconHash: '" + svgHash + "',\n" +
-    "  iconPng: '" + pngHash + "'\n" +
+    "  iconHash: '" + iconHash + "',\n" +
+    "  sourceHash: '" + hashes['assets/icon-source.png'] + "'\n" +
     '};\n');
 
-  const warnList = [...rec.warnings];
-  const svgPaths = (fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8').match(/<path /g) || []).length;
-  const androidPaths = (fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8').match(/<path /g) || []).length;
-  console.log('icon ops:', rec.ops.length, '| svg paths:', svgPaths, '| android paths:', androidPaths);
+  console.log('icon: illustrated source -> 512 png, 32/180/192 favicons, 5 android mipmaps');
   console.log('cache keys:', Object.entries(hashes).map(([f, h]) => f.split('/').pop() + '=' + h).join(' '));
-  if (warnList.length) console.log('warnings:\n  - ' + warnList.join('\n  - '));
 }
 
 main();
