@@ -85,6 +85,7 @@ window.VRWorld = (function () {
     const enemies = [];
     const collectibles = [];
     const checkpoints = [];
+    const crates = [];
     const decor = [];
     const signs = [];
 
@@ -313,6 +314,39 @@ window.VRWorld = (function () {
       });
     }
 
+    // --- sector-specific opposition ---------------------------------------
+    // One new silhouette per sector, so the level reads as a story: sentries in
+    // the neon ruins, shield bearers in the dust, hounds on the fury road.
+    // Each one is placed on flat, open ground so it is always fair to fight.
+    for (let sx = 30; sx < LEVEL_WIDTH_TILES - 16; sx++) {
+      const sec = sectorIndexAtTile(sx);
+      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || get(sx, GROUND_ROW - 2) !== 0) continue;
+      const roll = rnd();
+      if (sec === 0 && roll < 0.025) {
+        enemies.push({ type: 'turret', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: -1 });
+      } else if (sec === 1 && roll < 0.03) {
+        enemies.push({ type: 'shielder', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: -1 });
+      } else if (sec === 2 && roll < 0.035) {
+        enemies.push({ type: 'hound', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 3) * TILE, dir: -1 });
+      }
+    }
+
+    // --- weapon crates ----------------------------------------------------
+    // Three crates, one per sector, on flat ground the player cannot miss:
+    // the shotgun before the dust, the rail before the fury road, and one
+    // spare shotgun for the climb to the port.
+    const crateSpots = [0.22, 0.5, 0.78];
+    for (let i = 0; i < crateSpots.length; i++) {
+      let tx2 = Math.round(LEVEL_WIDTH_TILES * crateSpots[i]);
+      for (let k = 0; k < 24 && (!ground(tx2) || get(tx2, GROUND_ROW - 1) !== 0); k++) tx2++;
+      crates.push({
+        x: (tx2 + 0.5) * TILE,
+        y: (GROUND_ROW - 1) * TILE,
+        weapon: i === 1 ? 'rail' : 'shotgun',
+        open: false
+      });
+    }
+
     // Hard guarantee: the spawn/tutorial runway is always safe. A drone that
     // wandered left or spawned too close is removed before the level starts.
     for (let i = enemies.length - 1; i >= 0; i--) {
@@ -333,6 +367,7 @@ window.VRWorld = (function () {
       enemies: enemies,
       collectibles: collectibles,
       checkpoints: checkpoints,
+      crates: crates,
       decor: decor,
       signs: signs,
       finishX: finishX,
@@ -361,6 +396,50 @@ window.VRWorld = (function () {
         alive: true,
         shootTimer: 1.1 + Math.random() * 1.5,
         telegraph: 0,
+        hurtFlash: 0
+      };
+    }
+    if (def.type === 'turret') {
+      return {
+        type: 'turret',
+        x: def.x, y: def.y, baseY: def.y,
+        vx: 0, vy: 0,
+        w: 28, h: 34,
+        dir: def.dir || -1,
+        hp: 3,
+        phase: Math.random() * Math.PI * 2,
+        alive: true,
+        shootTimer: 1.2 + Math.random(),
+        burst: 0,
+        telegraph: 0,
+        hurtFlash: 0
+      };
+    }
+    if (def.type === 'shielder') {
+      return {
+        type: 'shielder',
+        x: def.x, y: def.y,
+        vx: 34 * (def.dir || 1), vy: 0,
+        w: 34, h: 42,
+        dir: def.dir || -1,
+        hp: 2,
+        phase: Math.random() * Math.PI * 2,
+        alive: true,
+        onGround: false,
+        hurtFlash: 0
+      };
+    }
+    if (def.type === 'hound') {
+      return {
+        type: 'hound',
+        x: def.x, y: def.y,
+        vx: 130 * (def.dir || -1), vy: 0,
+        w: 40, h: 20,
+        dir: def.dir || -1,
+        hp: 2,
+        phase: Math.random() * Math.PI * 2,
+        alive: true,
+        lunge: 0,
         hurtFlash: 0
       };
     }

@@ -311,6 +311,71 @@ function main() {
   assert.strictEqual(game.setAnim('run', 0.2), true, 'debug animation hook');
   assert.strictEqual(game.anim().name, 'run', 'animation state set');
 
+  // --- weapons, crates and the sector roster -------------------------------
+  const weapons = game.weapons();
+  assert(weapons && weapons.blaster && weapons.shotgun && weapons.rail, 'three weapons exist');
+  game.start();
+  const pw = game.player();
+  assert.strictEqual(pw.weapon, 'blaster', 'the run starts on the blaster');
+  assert.strictEqual(pw.ammo, 0, 'the blaster needs no ammo');
+
+  // Crates are placed, one per sector, and picking one up swaps the barrel.
+  const crates = game.level().crates;
+  assert.strictEqual(crates.length, 3, 'three weapon crates on the level');
+  assert(crates.every(c => c.weapon === 'shotgun' || c.weapon === 'rail'), 'crates hold real weapons');
+  for (let i = 0; i < crates.length; i++) {
+    // start() rebuilds the level, so the crate has to be read after it.
+    game.start();
+    const c = game.level().crates[i];
+    const p2 = game.player();
+    p2.x = c.x;
+    p2.y = c.y;
+    p2.invuln = 2;   // the crate is out in the world; ignore stray contact
+    game.tick(1 / 60);
+    assert(c.open, 'crate opens when the runner reaches it');
+    assert.strictEqual(game.player().weapon, c.weapon, 'crate hands over its weapon');
+    assert.strictEqual(game.player().ammo, weapons[c.weapon].ammoPerCrate, 'crate hands over a clip');
+  }
+
+  // Ammo is spent per shot, and a dry weapon falls back to the blaster instead
+  // of leaving the trigger dead.
+  game.start();
+  game.takeWeapon('rail');
+  const rp = game.player();
+  assert.strictEqual(rp.weapon, 'rail');
+  const ammoBefore = rp.ammo;
+  rp.fireCooldown = 0;
+  game.fire();
+  assert.strictEqual(game.player().ammo, ammoBefore - 1, 'a rail shot spends one round');
+  const fired = game.bullets().filter(b => b.friendly);
+  assert.strictEqual(fired.length, 1, 'the rail fires one piercing round');
+  assert.strictEqual(fired[0].pierce, true, 'the rail round pierces');
+  assert.strictEqual(fired[0].damage, weapons.rail.damage, 'the rail round carries its damage');
+
+  game.start();
+  game.takeWeapon('shotgun');
+  game.player().fireCooldown = 0;
+  game.fire();
+  assert.strictEqual(game.bullets().filter(b => b.friendly).length, weapons.shotgun.pellets, 'the shotgun fires a cone');
+
+  game.start();
+  game.takeWeapon('shotgun');
+  game.player().ammo = 1;
+  game.player().fireCooldown = 0;
+  game.fire();
+  assert.strictEqual(game.player().weapon, 'blaster', 'an empty shotgun falls back to the blaster');
+
+  // Damage, not one-shot kills: a turret takes three blaster hits.
+  game.start();
+  const turret = game.enemies().find(e => e.type === 'turret');
+  assert(turret, 'the ruins hold sentries');
+  assert(turret.hp >= 3, 'sentries take more than one hit');
+  // The sector roster is one new silhouette per sector.
+  for (const type of ['turret', 'shielder', 'hound']) {
+    assert(game.enemies().some(e => e.type === type), 'sector enemy present: ' + type);
+  }
+  assert(game.enemies().some(e => e.type === 'shielder' && e.hp > 1), 'shield bearers take two hits');
+
   // Audio API surface.
   assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');
   assert.strictEqual(typeof sandbox.VRAudio.nextTrack, 'function');
