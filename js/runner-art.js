@@ -1085,182 +1085,50 @@ window.RunnerArt = (function () {
   // Launcher composition: the first game's faceted Vault medallion rebuilt
   // around the second game's runner. Large shapes and a bright visor keep it
   // legible at favicon scale; the bust supplies the detail up close.
+  // ---- the launcher icon -------------------------------------------------
+  // Static by design, like part 1: the hero bursts out of the gear and the
+  // picture never moves. The master file is blitted as-is; there is NO vector
+  // fallback, because a drawn stand-in used to flash the old look while the
+  // PNG decoded. Until the file is ready we show a neutral placeholder.
+  function drawIconPlaceholder(ctx, cx, cy, r) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(107,69,37,0.55)';
+    ctx.lineWidth = Math.max(1, r * 0.09);
+    ctx.setLineDash([r * 0.16, r * 0.12]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   function drawIcon(ctx, cx, cy, r, tick) {
-    // The launcher icon is an illustrated, static picture. When it has loaded
-    // we blit that exact file, so the menu, the browser tab and the APK show
-    // one image rather than three lookalikes. The vector below is only the
-    // first-frame fallback.
     ensureIcon();
-    if (iconReady()) {
-      const d = r * 1.04 / 0.385 * 0.94;
-      ctx.save();
-      // The icon file is a rounded square with a dark field. In the menu that
-      // field must not read as a pasted rectangle, so the square is clipped to
-      // a disc just outside the gear teeth (they reach ~1.18r). The corners of
-      // the file fall away and the medallion blends into the panel.
-      // Soft round mask: the square's dark field fades out into the panel, so
-      // there is no visible edge even where the illustration is cropped.
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(iconImage, cx - d / 2, cy - d / 2, d, d);
-      ctx.restore();
-      // feather the crop: a ring of the panel background over the hard edge
-      const fade = ctx.createRadialGradient(cx, cy, r * 0.92, cx, cy, r * 1.26);
-      fade.addColorStop(0, 'rgba(6,14,11,0)');
-      fade.addColorStop(0.55, 'rgba(6,14,11,0.55)');
-      fade.addColorStop(1, 'rgba(6,14,11,1)');
-      ctx.save();
-      ctx.fillStyle = fade;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.32, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return true;
+    if (!iconReady()) {
+      drawIconPlaceholder(ctx, cx, cy, r);
+      return false;
     }
+    const d = r * 1.04 / 0.385 * 0.94;
     ctx.save();
-    ctx.translate(cx, cy);
-
-    // midnight field
-    ctx.fillStyle = C.navy;
-    ctx.beginPath(); ctx.arc(0, 0, r * 1.04, 0, Math.PI * 2); ctx.fill();
-
-    // eight heavy brass gear teeth
-    for (let i = 0; i < 8; i++) {
-      ctx.save();
-      ctx.rotate(i * Math.PI / 4);
-      rr(ctx, -r * 0.15, -r * 1.1, r * 0.3, r * 0.26, r * 0.035);
-      fillStroke(ctx, i % 2 ? '#6f471f' : '#8a5a24', C.brassLight, Math.max(0.7, r * 0.032));
-      ctx.fillStyle = C.stripeHot;
-      ctx.globalAlpha = 0.5;
-      ctx.fillRect(-r * 0.09, -r * 1.06, r * 0.18, r * 0.035);
-      ctx.globalAlpha = 1;
-      ctx.restore();
-    }
-
-    // outer brass rim
-    ctx.fillStyle = '#6b4525';
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = C.brassLight;
-    ctx.lineWidth = Math.max(0.8, r * 0.055);
-    ctx.stroke();
-
-    // Faceted gold/amber and Matrix-green fields, echoing the original icon.
-    // All vertices stay inside the outer rim, and the midnight chamber below
-    // covers their inner ends, so no clipping path is needed (important for
-    // clean SVG/Android export).
-    ctx.save();
-    ctx.fillStyle = '#3a2518';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#8a521d';
-    ctx.beginPath(); ctx.moveTo(-r * 0.82, -r * 0.38); ctx.lineTo(-r * 0.25, -r * 0.81); ctx.lineTo(r * 0.02, -r * 0.12); ctx.lineTo(-r * 0.69, r * 0.52); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#c48b32';
-    ctx.beginPath(); ctx.moveTo(-r * 0.71, -r * 0.49); ctx.lineTo(-r * 0.22, -r * 0.76); ctx.lineTo(-r * 0.18, -r * 0.25); ctx.lineTo(-r * 0.7, r * 0.03); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#f0c554';
-    ctx.beginPath(); ctx.moveTo(-r * 0.62, -r * 0.62); ctx.lineTo(-r * 0.28, -r * 0.78); ctx.lineTo(-r * 0.28, -r * 0.38); ctx.lineTo(-r * 0.55, -r * 0.2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#0d3f31';
-    ctx.beginPath(); ctx.moveTo(r * 0.11, -r * 0.82); ctx.lineTo(r * 0.82, -r * 0.33); ctx.lineTo(r * 0.7, r * 0.55); ctx.lineTo(r * 0.16, r * 0.2); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#18734d';
-    ctx.beginPath(); ctx.moveTo(r * 0.31, -r * 0.74); ctx.lineTo(r * 0.79, -r * 0.31); ctx.lineTo(r * 0.57, r * 0.25); ctx.lineTo(r * 0.18, -r * 0.02); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#48b96d';
-    ctx.beginPath(); ctx.moveTo(r * 0.55, -r * 0.68); ctx.lineTo(r * 0.84, -r * 0.36); ctx.lineTo(r * 0.62, r * 0.05); ctx.lineTo(r * 0.37, -r * 0.15); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(57,255,136,0.42)';
-    for (let i = 0; i < 6; i++) {
-      const yy = -r * 0.55 + i * r * 0.18;
-      ctx.fillRect(r * 0.34, yy, r * (0.28 + (i % 3) * 0.1), Math.max(0.6, r * 0.018));
-    }
-    // The faceted field is redrawn as a clean outer ring here. Keeping the
-    // centre clear protects the runner's silhouette at favicon scale and
-    // avoids the compositing fringes produced by destination-out in some
-    // Canvas/SVG exporters.
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // The file is a rounded square with a dark field. In the menu that field
+    // must not read as a pasted rectangle, so the square is clipped to a disc
+    // just outside the gear teeth and then feathered into the panel.
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(iconImage, cx - d / 2, cy - d / 2, d, d);
     ctx.restore();
-
-    // inner chamber: a mid teal, not near-black, so the leather silhouette
-    // still separates at 32 px where fine detail is gone
-    ctx.fillStyle = '#0d2721';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.73, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = C.brass;
-    ctx.lineWidth = Math.max(0.8, r * 0.035);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(57,255,136,0.55)';
-    ctx.lineWidth = Math.max(0.6, r * 0.018);
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2); ctx.stroke();
-
-    // ---- the runner bursting out of the gear ----
-    // A phosphor glow behind the figure separates the leather silhouette from
-    // the dark chamber, and keeps the hero visible at 16 px.
-    const glow = ctx.createRadialGradient(r * 0.04, r * 0.08, r * 0.05, r * 0.04, r * 0.08, r * 0.72);
-    glow.addColorStop(0, 'rgba(57,255,136,0.42)');
-    glow.addColorStop(0.55, 'rgba(57,255,136,0.16)');
-    glow.addColorStop(1, 'rgba(57,255,136,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2); ctx.fill();
-
-    // speed arcs behind him, drawn before the figure so they read as motion
+    const fade = ctx.createRadialGradient(cx, cy, r * 0.92, cx, cy, r * 1.26);
+    fade.addColorStop(0, 'rgba(6,14,11,0)');
+    fade.addColorStop(0.55, 'rgba(6,14,11,0.55)');
+    fade.addColorStop(1, 'rgba(6,14,11,1)');
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,184,77,0.5)';
-    ctx.lineCap = 'round';
-    for (let i = 0; i < 4; i++) {
-      const y = -r * 0.22 + i * r * 0.2;
-      const len = r * (0.42 - i * 0.06);
-      ctx.lineWidth = Math.max(0.7, r * (0.035 - i * 0.005));
-      ctx.globalAlpha = 0.75 - i * 0.15;
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.08 - len, y);
-      ctx.lineTo(-r * 0.1, y - r * 0.02);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    // exhaust sparks off the boots
-    ctx.fillStyle = 'rgba(57,255,136,0.55)';
-    for (let i = 0; i < 5; i++) {
-      const bx = -r * 0.3 - i * r * 0.11;
-      const by = r * 0.56 - (i % 2) * r * 0.05;
-      ctx.fillRect(bx, by, r * (0.09 + (i % 3) * 0.03), Math.max(0.7, r * 0.022));
-    }
-    ctx.restore();
-
-    // the hero himself: same rig as gameplay, so the icon cannot drift from
-    // the sprite. Feet land on the launch line; the scarf and blaster are
-    // allowed to break past the rim, which sells the "bursting out" idea.
-    ctx.save();
-    ctx.translate(r * 0.02, -r * 0.31);
-    draw(ctx, 'run', (tick || 0) + 8, 0, 0, r * 1.56, r * 1.56, false, 1);
-    ctx.restore();
-
-    // The front half of the rim is redrawn over the figure. That single
-    // overlap is what reads as "emerging from the gear" instead of "sticker on
-    // a circle", and it keeps his boots from floating over the brass.
-    ctx.save();
-    ctx.lineCap = 'butt';
-    const a0 = Math.PI * 0.18;
-    const a1 = Math.PI * 0.82;
-    ctx.strokeStyle = '#6b4525';
-    ctx.lineWidth = r * 0.17;
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.955, a0, a1); ctx.stroke();
-    ctx.strokeStyle = C.brass;
-    ctx.lineWidth = r * 0.055;
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.955, a0, a1); ctx.stroke();
-    ctx.strokeStyle = '#8a5a24';
-    ctx.lineWidth = r * 0.085;
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.855, a0, a1); ctx.stroke();
-    // phosphor spill where the chamber light hits his legs
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = 'rgba(57,255,136,0.14)';
-    ctx.lineWidth = Math.max(1, r * 0.06);
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.73, a0, Math.PI); ctx.stroke();
-    ctx.restore();
-
-    // green floor / launch line, echoing the original icon
-    ctx.fillStyle = 'rgba(57,255,136,0.9)';
-    ctx.fillRect(-r * 0.6, r * 0.64, r * 1.2, Math.max(1, r * 0.038));
-    ctx.fillStyle = 'rgba(216,255,234,0.85)';
-    ctx.fillRect(-r * 0.16, r * 0.64, r * 0.66, Math.max(0.6, r * 0.014));
-    // dust kicked up where he breaks the line
-    ctx.fillStyle = 'rgba(255,184,77,0.35)';
-    for (let i = 0; i < 4; i++) {
-      ctx.fillRect(-r * 0.62 + i * r * 0.09, r * 0.6 - (i % 2) * r * 0.05, r * 0.07, Math.max(0.6, r * 0.018));
-    }
+    ctx.fillStyle = fade;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
     return true;
   }

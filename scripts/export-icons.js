@@ -489,6 +489,12 @@ async function main() {
       hashOf(fs.readFileSync(path.join(ROOT, 'assets/favicon-' + px + '.png')));
   }
   hashes['assets/icon-source.png'] = hashOf(fs.readFileSync(path.join(ROOT, 'assets/icon-source.png')));
+  // The wreck sprite is a normal game asset, but it is also the first thing a
+  // player sees, so it gets the same content-hashed URL treatment.
+  const wreckPath = path.join(ROOT, 'assets/car-wreck.png');
+  if (fs.existsSync(wreckPath)) {
+    hashes['assets/car-wreck.png'] = hashOf(fs.readFileSync(wreckPath));
+  }
   const indexPath = path.join(ROOT, 'index.html');
   let indexHtml = fs.readFileSync(indexPath, 'utf8');
   const before = indexHtml;
@@ -498,6 +504,14 @@ async function main() {
     indexHtml = indexHtml.replace(re, '$1?v=' + hash + '$3');
   }
   if (indexHtml !== before) fs.writeFileSync(indexPath, indexHtml);
+  // and bake the wreck hash into the game code that loads it
+  const gamePath = path.join(ROOT, 'js/game.js');
+  if (hashes['assets/car-wreck.png'] && fs.existsSync(gamePath)) {
+    const src = fs.readFileSync(gamePath, 'utf8');
+    const next = src.replace(/assets\/car-wreck\.png(\?v=[0-9a-f]*)?/g,
+      'assets/car-wreck.png?v=' + hashes['assets/car-wreck.png']);
+    if (next !== src) fs.writeFileSync(gamePath, next);
+  }
 
   // Generated build info: the menu shows the same icon hash that appears in
   // the favicon URL, so "did the new icon arrive?" is answerable by comparing

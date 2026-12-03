@@ -282,7 +282,11 @@ function main() {
   const artCtx = sandbox.document.createElement('canvas').getContext('2d');
   assert.strictEqual(sandbox.RunnerArt.draw(artCtx, 'run', 0.2, 64, 64, 58, 58, false, 1), true, 'vector gameplay draw');
   assert.strictEqual(sandbox.RunnerArt.drawGear(artCtx, 64, 64, 50, 0.2, true), true, 'menu gear medallion draws');
-  assert.strictEqual(sandbox.RunnerArt.drawIcon(artCtx, 64, 64, 50, 0.2), true, 'launcher icon draws');
+  // Without a decoded PNG there is deliberately no vector fallback: the icon
+  // function reports false and draws a neutral placeholder instead of an old
+  // look-alike, so the menu never flashes the previous art.
+  assert.strictEqual(sandbox.RunnerArt.drawIcon(artCtx, 64, 64, 50, 0.2), false, 'icon waits for the real file');
+  assert.strictEqual(sandbox.RunnerArt.iconReady(), false, 'icon is not ready without a browser image');
   assert.strictEqual(typeof sandbox.RunnerArt.portrait, 'undefined', 'the part-1 portrait API is gone');
   assert.strictEqual(game.setAnim('run', 0.2), true, 'debug animation hook');
   assert.strictEqual(game.anim().name, 'run', 'animation state set');
