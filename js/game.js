@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.9.0',
+      version: gen ? gen.version : '2.9.1',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -318,17 +318,46 @@
   }
 
   // --- persistence ---------------------------------------------------------
+  // Every saved thing is stamped with the build it was written by. A new deploy
+  // changes the stamp, and the game starts from a clean state: no old record
+  // standing from an older build, no leftover flag from a previous run, no god
+  // mode carried over because the tab was never closed. Testing happens in the
+  // browser on each update, so an update has to mean "this build, from zero".
+  const BUILD_STAMP = (window.VRBuild && (window.VRBuild.version || window.VRBuild.code)) || 'dev';
+  const STATE_PREFIX = 'vaultRunner.state.' + BUILD_STAMP + '.';
+  let stateWiped = false;
+
+  function wipeOldBuilds() {
+    try {
+      const keep = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf('vaultRunner.') === 0 && k.indexOf(STATE_PREFIX) !== 0) keep.push(k);
+      }
+      for (let i = 0; i < keep.length; i++) localStorage.removeItem(keep[i]);
+      stateWiped = keep.length > 0;
+    } catch (e) { /* no storage, no problem */ }
+  }
+
+  function stateGet(key) {
+    try { return localStorage.getItem(STATE_PREFIX + key); } catch (e) { return null; }
+  }
+  function stateSet(key, value) {
+    try { localStorage.setItem(STATE_PREFIX + key, String(value)); } catch (e) { /* ignore */ }
+  }
+
   function loadBest() {
     try {
-      const v = parseInt(localStorage.getItem(SAVE_KEY), 10);
+      const v = parseInt(stateGet('best'), 10);
       return isNaN(v) ? 0 : v;
     } catch (e) { return 0; }
   }
   function saveBest(v) {
     // A god run is a walkthrough, not a score run: it never touches the record.
     if (god) return;
-    try { localStorage.setItem(SAVE_KEY, String(v)); } catch (e) { /* ignore */ }
+    stateSet('best', v);
   }
+  wipeOldBuilds();
   best = loadBest();
 
   // --- sizing --------------------------------------------------------------
@@ -3959,6 +3988,7 @@
       menu: goMenu,
       state: function () { return state; },
       score: function () { return score; },
+      best: function () { return best; },
       player: function () { return player; },
       level: function () { return level; },
       enemies: function () { return enemies; },
