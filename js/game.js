@@ -86,6 +86,10 @@
   let levelTime = 0;
   let lastSectorIdx = 0;
   let sectorBanner = 0;
+  // Opening beat: the story hands off from part 1 here, so the first seconds of
+  // a run caption the wreck instead of dropping the player in cold.
+  let introTime = 0;
+  const INTRO_LINE = 'МАШИНА БОЛЬШЕ НЕ ЕДЕТ · ПЕШКОМ ДО ЛИФТА';
   let buttons = [];
   let touch = { left: false, right: false, jump: false, fire: false, focus: false, dodge: false };
   let keys = Object.create(null);
@@ -239,6 +243,7 @@
     camera.y = 0;
     lastSectorIdx = 0;
     sectorBanner = 0;
+    introTime = 0;
   }
 
   function startGame() {
@@ -559,6 +564,7 @@
     ambientTime += dt * (1 - 0.94 * Math.min(1, focusFx));
     if (state !== 'playing') return;
     levelTime += dt;
+    if (introTime < 6) introTime += dt;
 
     const p = player;
     const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
@@ -1206,6 +1212,179 @@
     ctx.globalAlpha = 1;
   }
 
+  // ---- the wreck -----------------------------------------------------------
+  // Part 1 ends with the machine simply unable to go on, not destroyed. That is
+  // the opening shot of part 2: the hero climbs out of the best car that ever
+  // ran, and the wreck stays behind on the start runway as a silhouette.
+  // Drawn in world space through worldToScreen so it sits in the level.
+  function drawWreckCaption() {
+    if (introTime <= 0 || introTime > 6) return;
+    const a = introTime < 0.6 ? introTime / 0.6 : introTime > 4.6 ? Math.max(0, (6 - introTime) / 1.4) : 1;
+    const p = worldToScreen(level.spawnX - 3.2 * TILE, (level.groundRow || 9) * TILE);
+    const s = TILE * scale;
+    if (p.x > cw + 200 || p.x + s * 5 < -200) return;
+    const size = Math.max(9, Math.round(s * 0.20));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, a));
+    ctx.font = '800 ' + size + 'px ui-monospace, Menlo, Consolas, monospace';
+    const label = INTRO_LINE;
+    const tw = ctx.measureText(label).width;
+    const bx = Math.max(12, p.x + s * 0.2);
+    const by = p.y - s * 1.55;
+    ctx.fillStyle = 'rgba(3,10,6,0.82)';
+    ctx.fillRect(bx - 6, by - size * 0.95, tw + 12, size * 1.75);
+    ctx.strokeStyle = 'rgba(255,184,77,0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx - 6, by - size * 0.95, tw + 12, size * 1.75);
+    ctx.fillStyle = '#ffd79a';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx, by);
+    ctx.restore();
+  }
+
+  function drawWreck() {
+    const px = level.spawnX - 3.2 * TILE;   // left flank of the car
+    const py = (level.groundRow || 9) * TILE;
+    const p = worldToScreen(px, py);
+    const s = TILE * scale;
+    const W_ = s * 4.2;
+    const H_ = s * 2.05;
+    if (p.x > cw + 40 || p.x + W_ < -40) return;   // off screen
+    const x = p.x;
+    const y = p.y;
+    const t = performance.now ? performance.now() / 1000 : 0;
+
+    ctx.save();
+    // ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(x + W_ * 0.5, y + 2, W_ * 0.52, H_ * 0.10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // rear wheel still on the rim, front wheel splayed out
+    const wheel = (cx, cy, r, inflated) => {
+      ctx.fillStyle = '#070a08';
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(20,32,26,0.9)';
+      ctx.lineWidth = Math.max(1, r * 0.16);
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.86, 0, Math.PI * 2); ctx.stroke();
+      // hub: brass when the wheel still holds air, bare steel when it does not
+      ctx.fillStyle = inflated ? '#8a6236' : '#39352c';
+      ctx.beginPath(); ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#0d120e';
+      ctx.lineWidth = Math.max(1, r * 0.12);
+      ctx.stroke();
+    };
+    wheel(x + W_ * 0.19, y - s * 0.32, s * 0.32, true);
+    wheel(x + W_ * 0.80, y - s * 0.26, s * 0.27, false);
+
+    // body: long, low, chunky — the part-1 machine, now nose-down in the dust
+    ctx.beginPath();
+    ctx.moveTo(x + W_ * 0.04, y - s * 0.52);
+    ctx.lineTo(x + W_ * 0.13, y - s * 0.92);
+    ctx.lineTo(x + W_ * 0.30, y - s * 1.12);
+    ctx.lineTo(x + W_ * 0.46, y - s * 1.16);      // cracked cabin roof
+    ctx.lineTo(x + W_ * 0.50, y - s * 1.34);
+    ctx.lineTo(x + W_ * 0.68, y - s * 1.36);
+    ctx.lineTo(x + W_ * 0.80, y - s * 1.10);
+    ctx.lineTo(x + W_ * 0.96, y - s * 1.02);
+    ctx.lineTo(x + W_ * 0.99, y - s * 0.56);
+    ctx.lineTo(x + W_ * 0.88, y - s * 0.44);
+    ctx.lineTo(x + W_ * 0.10, y - s * 0.40);
+    ctx.closePath();
+    const body = ctx.createLinearGradient(x, y - H_, x, y);
+    body.addColorStop(0, '#6d4a2a');
+    body.addColorStop(0.45, '#4a3220');
+    body.addColorStop(1, '#241a12');
+    ctx.fillStyle = body;
+    ctx.fill();
+    ctx.strokeStyle = '#120d09';
+    ctx.lineWidth = Math.max(1.5, s * 0.055);
+    ctx.stroke();
+
+    // the amber stripe from part 1, faded
+    ctx.strokeStyle = 'rgba(255,184,77,0.55)';
+    ctx.lineWidth = Math.max(1.5, s * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(x + W_ * 0.10, y - s * 0.72);
+    ctx.lineTo(x + W_ * 0.96, y - s * 0.66);
+    ctx.stroke();
+
+    // cabin glass: spidered, one pane gone
+    ctx.fillStyle = 'rgba(28,58,54,0.85)';
+    ctx.beginPath();
+    ctx.moveTo(x + W_ * 0.34, y - s * 0.98);
+    ctx.lineTo(x + W_ * 0.49, y - s * 1.18);
+    ctx.lineTo(x + W_ * 0.62, y - s * 1.22);
+    ctx.lineTo(x + W_ * 0.70, y - s * 1.00);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,240,225,0.45)';
+    ctx.lineWidth = Math.max(0.7, s * 0.02);
+    ctx.beginPath();
+    ctx.moveTo(x + W_ * 0.40, y - s * 1.02);
+    ctx.lineTo(x + W_ * 0.55, y - s * 1.16);
+    ctx.moveTo(x + W_ * 0.47, y - s * 1.14);
+    ctx.lineTo(x + W_ * 0.46, y - s * 0.99);
+    ctx.stroke();
+
+    // torn-open door: the hole the hero just climbed out of
+    ctx.fillStyle = '#0a0d0a';
+    ctx.beginPath();
+    ctx.moveTo(x + W_ * 0.22, y - s * 1.02);
+    ctx.lineTo(x + W_ * 0.42, y - s * 1.06);
+    ctx.lineTo(x + W_ * 0.44, y - s * 0.46);
+    ctx.lineTo(x + W_ * 0.21, y - s * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#7d5731';
+    ctx.lineWidth = Math.max(1, s * 0.035);
+    ctx.stroke();
+
+    // hanging door, one hinge
+    ctx.save();
+    ctx.translate(x + W_ * 0.215, y - s * 0.99);
+    ctx.rotate(0.78 + Math.sin(t * 0.9) * 0.02);
+    ctx.fillStyle = '#3a2717';
+    ctx.fillRect(0, 0, s * 0.50, s * 0.44);
+    ctx.strokeStyle = '#120d09';
+    ctx.lineWidth = Math.max(1, s * 0.04);
+    ctx.strokeRect(0, 0, s * 0.50, s * 0.44);
+    // interior hint through the opening
+    ctx.restore();
+    ctx.fillStyle = 'rgba(10,14,11,0.9)';
+    ctx.fillRect(x + W_ * 0.40, y - s * 0.96, s * 0.26, s * 0.46);
+    ctx.save();
+    ctx.restore();
+
+    // engine exposed at the front, cables hanging
+    ctx.fillStyle = '#1b1c17';
+    ctx.fillRect(x + W_ * 0.80, y - s * 0.90, s * 0.44, s * 0.34);
+    ctx.strokeStyle = '#8d6a3f';
+    ctx.lineWidth = Math.max(0.8, s * 0.025);
+    for (let i = 0; i < 3; i++) {
+      const cx0 = x + W_ * (0.82 + i * 0.10);
+      ctx.beginPath();
+      ctx.moveTo(cx0, y - s * 0.58);
+      ctx.quadraticCurveTo(cx0 + s * 0.1, y - s * 0.3, cx0 - s * 0.06, y - s * 0.10);
+      ctx.stroke();
+    }
+
+    // steam / heat still venting from the bonnet
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 0.32 + i * 0.33) % 1;
+      const sr = s * (0.16 + ph * 0.5);
+      ctx.fillStyle = 'rgba(180,220,205,' + (0.10 * (1 - ph)) + ')';
+      ctx.beginPath();
+      ctx.arc(x + W_ * 0.86 + Math.sin(ph * 6 + i) * s * 0.12, y - s * 1.02 - ph * s * 0.9, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
+  }
+
   function drawTiles() {
     const startX = Math.max(0, Math.floor(camera.x / TILE) - 1);
     const endX = Math.min(level.width - 1, Math.ceil((camera.x + viewW) / TILE) + 1);
@@ -1356,20 +1535,112 @@
     }
   }
 
+  // The goal: a lift shaft out of the vault. Part 1 ends because the machine
+  // cannot go on; part 2 ends at the cage that takes him up to the port.
   function drawFinish() {
     const p = worldToScreen(level.finishX, (W.GROUND_ROW - 5) * TILE);
-    const h = 5 * TILE * scale;
+    const h = 6.4 * TILE * scale;
+    const w = 2.6 * TILE * scale;
+    const t = time;
     ctx.save();
-    ctx.shadowColor = '#39ff88';
-    ctx.shadowBlur = 24 * scale;
-    ctx.fillStyle = 'rgba(57,255,136,0.2)';
-    ctx.fillRect(p.x - 6 * scale, p.y, 12 * scale, h);
-    ctx.fillStyle = '#39ff88';
-    for (let y = 0; y < h; y += 14 * scale) {
-      ctx.fillRect(p.x - 12 * scale, p.y + y, 24 * scale, 5 * scale);
+
+    // shaft housing
+    ctx.fillStyle = '#101a15';
+    ctx.fillRect(p.x - w / 2, p.y, w, h);
+    ctx.fillStyle = '#182720';
+    ctx.fillRect(p.x - w / 2, p.y, w * 0.16, h);
+    ctx.fillRect(p.x + w / 2 - w * 0.16, p.y, w * 0.16, h);
+    // cross-braces
+    ctx.strokeStyle = 'rgba(120,170,140,0.35)';
+    ctx.lineWidth = Math.max(1, 2 * scale);
+    for (let y = 0; y < h; y += 34 * scale) {
+      ctx.beginPath();
+      ctx.moveTo(p.x - w / 2, p.y + y);
+      ctx.lineTo(p.x + w / 2, p.y + y + 20 * scale);
+      ctx.stroke();
     }
+
+    // open cage, waiting, with a lit floor plate
+    const cw2 = w * 0.62;
+    const ch2 = h * 0.42;
+    ctx.fillStyle = 'rgba(57,255,136,0.10)';
+    ctx.fillRect(p.x - cw2 / 2, p.y + h - ch2, cw2, ch2);
+    ctx.strokeStyle = 'rgba(57,255,136,0.75)';
+    ctx.lineWidth = Math.max(1.2, 2.4 * scale);
+    ctx.strokeRect(p.x - cw2 / 2, p.y + h - ch2, cw2, ch2);
+    for (let i = 1; i < 4; i++) {
+      const bx = p.x - cw2 / 2 + (cw2 * i) / 4;
+      ctx.strokeStyle = 'rgba(57,255,136,0.28)';
+      ctx.lineWidth = Math.max(1, 1.4 * scale);
+      ctx.beginPath();
+      ctx.moveTo(bx, p.y);
+      ctx.lineTo(bx, p.y + h - ch2);
+      ctx.stroke();
+    }
+    // floor glow, pulsing like a call button
+    const pulse = 0.6 + 0.4 * Math.sin(t * 3);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const gg = ctx.createRadialGradient(p.x, p.y + h, 2, p.x, p.y + h, w * 0.9);
+    gg.addColorStop(0, 'rgba(57,255,136,' + (0.34 * pulse) + ')');
+    gg.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y + h, w * 0.9, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
-    text('ВЫХОД', p.x, p.y - 18 * scale, 12 * scale, '#39ff88', 'center', 800);
+
+    // sign above the door
+    ctx.fillStyle = 'rgba(4,12,8,0.9)';
+    ctx.fillRect(p.x - w * 0.42, p.y - 26 * scale, w * 0.84, 20 * scale);
+    ctx.strokeStyle = 'rgba(255,184,77,0.7)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(p.x - w * 0.42, p.y - 26 * scale, w * 0.84, 20 * scale);
+    text('ЛИФТ · ПОРТ', p.x, p.y - 16 * scale, 11 * scale, '#ffd79a', 'center', 800);
+    ctx.restore();
+  }
+
+  function drawBeacons() {
+    // The goal is a lift shaft, not an arbitrary flag: a tall mast with a
+    // rotating phosphor lamp, visible from the start of the level.
+    const fx = level.finishX;
+    if (typeof fx !== 'number') return;
+    const p = worldToScreen(fx, (level.groundRow || 9) * TILE);
+    const s = TILE * scale;
+    if (p.x > cw + 200 || p.x < -200) return;
+    const t = time;
+    const top = p.y - s * 7.4;
+    // mast
+    ctx.fillStyle = '#1d2a22';
+    ctx.fillRect(p.x - s * 0.16, top, s * 0.32, s * 7.4);
+    ctx.fillStyle = '#38513f';
+    ctx.fillRect(p.x - s * 0.05, top, s * 0.10, s * 7.4);
+    // lamp housing
+    ctx.fillStyle = '#2a2119';
+    ctx.fillRect(p.x - s * 0.5, top - s * 0.5, s, s * 0.62);
+    const lamp = 0.55 + 0.45 * Math.abs(Math.sin(t * 2.2));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(p.x, top - s * 0.18, s * 0.05, p.x, top - s * 0.18, s * 2.4);
+    g.addColorStop(0, 'rgba(255,200,90,' + (0.72 * lamp) + ')');
+    g.addColorStop(0.4, 'rgba(255,150,60,' + (0.16 * lamp) + ')');
+    g.addColorStop(1, 'rgba(255,150,60,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(p.x, top - s * 0.18, s * 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,226,160,' + (0.75 + 0.25 * lamp) + ')';
+    ctx.beginPath(); ctx.arc(p.x, top - s * 0.18, s * 0.2, 0, Math.PI * 2); ctx.fill();
+    // a slow sweep across the ground, so you can spot the direction of travel
+    ctx.save();
+    ctx.globalAlpha = 0.10 + 0.06 * lamp;
+    ctx.fillStyle = '#ffc46b';
+    ctx.beginPath();
+    ctx.moveTo(p.x, top - s * 0.18);
+    ctx.lineTo(p.x - s * 3.4, p.y + s * 0.2);
+    ctx.lineTo(p.x + s * 3.4, p.y + s * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   function drawSigns() {
@@ -1896,7 +2167,10 @@
 
     // World drawing uses worldToScreen() projection (no extra transform).
     drawSigns();
+    drawBeacons();
     drawTiles();
+    drawWreck();
+    drawWreckCaption();
     drawCheckpoints();
     drawFinish();
     drawCollectibles();

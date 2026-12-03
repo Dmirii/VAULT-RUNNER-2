@@ -333,7 +333,10 @@ window.VRWorld = (function () {
       decor: decor,
       signs: signs,
       finishX: finishX,
-      spawnX: 3 * TILE,
+      // The broken machine from part 1 sits on tiles 1-5; the hero starts just
+      // clear of the torn door, so the opening reads as "already climbed out
+      // and set off" instead of spawning inside his own car.
+      spawnX: 8.8 * TILE,
       spawnY: (GROUND_ROW - 2) * TILE
     };
   }
