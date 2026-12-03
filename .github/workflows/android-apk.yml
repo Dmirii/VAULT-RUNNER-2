@@ -6,11 +6,11 @@ on:
       version_code:
         description: 'Android versionCode (увеличивать +1 для каждого обновления в RuStore)'
         required: true
-        default: '15'
+        default: '16'
       version_name:
         description: 'Android versionName (видимая версия, например 2.0.0)'
         required: true
-        default: '2.9.2'
+        default: '3.0.0'
   push:
     branches:
       - main
