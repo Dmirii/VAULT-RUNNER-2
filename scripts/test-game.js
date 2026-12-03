@@ -890,6 +890,30 @@ function main() {
   assert.strictEqual(game.lives(), 0, 'burning spends every body');
   assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
 
+  // --- loot is illustrated ---------------------------------------------------
+  // Everything the player can touch is drawn like the hero and the machines.
+  // A pickup that is made of the level's own shapes and palette reads as
+  // scenery, and scenery does not get picked up.
+  {
+    assert(typeof sandbox.RunnerArt.drawLoot === 'function', 'the atlas drawing entry point exists');
+    assert(typeof sandbox.RunnerArt.lootReady === 'function', 'and so does its readiness check');
+    const cells = sandbox.RunnerArt.LOOT_CELLS;
+    const kinds = ['shard', 'cap', 'fuel', 'focus', 'health', 'ammo', 'life', 'crate_shotgun', 'crate_rail'];
+    const seen = new Set();
+    for (const k of kinds) {
+      assert.strictEqual(typeof cells[k], 'number', 'the atlas has a cell for ' + k);
+      assert(!seen.has(cells[k]), 'no two pickups share a cell');
+      seen.add(cells[k]);
+    }
+    // It refuses to draw until the sheet has decoded, exactly like the enemies:
+    // a half-loaded atlas must never paint a wrong-cell square.
+    const ctx = { save() {}, restore() {}, drawImage() {}, translate() {}, scale() {} };
+    assert.strictEqual(sandbox.RunnerArt.drawLoot(ctx, 'shard', 0, 0, 0, 20, 1),
+      false, 'drawLoot refuses when the atlas is not decoded');
+    assert.strictEqual(sandbox.RunnerArt.drawLoot(ctx, 'nope', 0, 0, 0, 20, 1),
+      false, 'and refuses an unknown kind');
+  }
+
   // --- between locations ----------------------------------------------------
   // Walking into a new sector stops the runner, dims the road and names the
   // place. It has to fire on a real crossing, not on a teleport (tests and the
