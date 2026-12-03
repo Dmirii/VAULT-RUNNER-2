@@ -1367,7 +1367,11 @@
     const groundY = (level.groundRow || 10) * TILE;
     const p = worldToScreen(level.spawnX - 3.75 * TILE, groundY);
     const s = TILE * scale;
-    const dw = s * 4.35;
+    // Scale is set by the roof, not by the length: the runner's body is 46
+    // world units, a muscle car's roof is about 0.8 of a standing man, and the
+    // art is 900x245, so 3 tiles wide lands the roof on his shoulder instead of
+    // towering over him (4.35 tiles made it read as a bus).
+    const dw = s * 3.0;
     const dh = dw * (wreckSprite.naturalHeight / wreckSprite.naturalWidth);
     if (p.x > cw + 60 || p.x + dw < -60) return;
     const t = time;
