@@ -718,6 +718,43 @@ function main() {
     assert(game.pursuit(), 'the pursuit is tracked');
   }
 
+  // --- a refresh starts clean ----------------------------------------------
+  // The author tests in the browser and reloads between rounds, so "reload"
+  // has to mean "defaults". This walks the same path a browser takes: flip
+  // things, drop the tab, boot again on the same storage.
+  {
+    const disk = new Map();
+    const first = boot(disk);
+    const g1 = first.VRGame;
+    g1.start();
+    for (const ch of 'iddqd') g1.typeWord(ch);
+    assert.strictEqual(g1.god(), true, 'god is on before the refresh');
+    g1.player().x = g1.level().finishX - 30 * 48;
+    g1.player().y = (g1.level().groundRow - 1) * 48;
+    for (let f = 0; f < 3 && !g1.boat(); f++) g1.tick(1 / 60);
+    assert(g1.boat(), 'the run got as far as the pier');
+
+    const second = boot(disk);
+    const g2 = second.VRGame;
+    const o = g2.options();
+    assert.strictEqual(o.god, false, 'a refresh switches god mode off');
+    assert.strictEqual(o.best, 0, 'a refresh does not inherit a record');
+    assert.strictEqual(o.music, true, 'music is back on');
+    assert.strictEqual(o.sfx, true, 'sound is back on');
+    assert.strictEqual(g2.state(), 'menu', 'a refresh lands on the menu, not mid-run');
+    assert.strictEqual(g2.boat(), null, 'no boat clock survives the refresh');
+    assert.strictEqual(g2.fork(), null, 'no fork survives the refresh');
+    assert.strictEqual(g2.tail(), 0, 'the tail is empty');
+
+    // the back/forward cache restores the page without a reload: same rule
+    g2.start();
+    for (const ch of 'iddqd') g2.typeWord(ch);
+    assert.strictEqual(g2.god(), true, 'god is on again');
+    g2.restore();
+    assert.strictEqual(g2.god(), false, 'a history restore also switches god off');
+    assert.strictEqual(g2.state(), 'menu', 'a history restore lands on the menu');
+  }
+
   // --- god mode ------------------------------------------------------------
   // Typed, not pressed: i-d-d-q-d. It has to work from the real keyboard handler,
   // it has to survive a fall without taking a life, and it must not touch the
