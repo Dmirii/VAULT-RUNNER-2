@@ -4,8 +4,9 @@
 //
 // The runner is a detailed procedural rig. Gameplay consumes a pre-rendered
 // sprite atlas (one high-resolution cell per animation frame) while menus and
-// branding can still render the same vectors directly. The CABIN CAM uses the
-// original hand-drawn VAULT RUNNER driver sheet as its base artwork.
+// branding can still render the same vectors directly. There is exactly one
+// driver in the project: the bearded veteran from part 1 is gone from the
+// codebase, so no screen can fall back to him.
 //
 // Visual contract: Vault Runner 1's midnight blue, oxidised brass, amber and
 // Matrix-green faceted medallion; Vault Runner 2's articulated runner. Temporal
@@ -53,11 +54,10 @@ window.RunnerArt = (function () {
     visorHot: '#d8ffea',
     cyan: '#38e8ff',
     cyanDeep: '#16758d',
-    // Weathered skin with a copper-russet beard.
+    // Young, sun-touched skin. No facial hair: the hero is not the veteran.
     skin: '#d29f74',
     skinLight: '#f0c298',
     skinShade: '#8d5f43',
-    stubble: '#5e4030',
     hair: '#2c1a12',
     hairLight: '#5d3520',
     hairHot: '#8a5225',
@@ -101,9 +101,6 @@ window.RunnerArt = (function () {
   let sheet = null;
   let sheetIndex = {};
   let tintCache = Object.create(null);
-  let driverImage = null;
-  let driverRequested = false;
-  let portraitState = { frame: 0, previous: 0, blend: 1, lastTick: 0 };
 
   function rr(ctx, x, y, w, h, r) {
     r = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
@@ -387,16 +384,10 @@ window.RunnerArt = (function () {
     line(ctx, arm.hx - 1.5, arm.hy, arm.hx + 2, arm.hy + 1, C.skinShade, 0.7);
   }
 
-  // Head rig for the VAULT RUNNER II driver: a weathered wasteland pilot in
-  // the spirit of the first game's portrait. Goggles are pushed up on the
-  // forehead, the brow is heavy, and the jaw carries a copper beard. The
-  // phosphor band appears only when the visor value is raised (focus, matrix
-  // dodge, victory), so the character does not read as a masked blob.
-  // Head rig for the VAULT RUNNER II driver: a weathered wasteland pilot in
-  // the spirit of the first game's portrait. Hard brow, protruding nose,
-  // copper beard, goggles pushed up on the forehead. The phosphor band only
-  // appears when the visor value is charged (focus, matrix dodge, victory),
-  // so the character never reads as a masked blob.
+  // Head rig for the VAULT RUNNER II driver: a young runner, clean-shaven,
+  // with goggles pushed up on the forehead. The phosphor band appears only
+  // when the visor value is raised (focus, matrix dodge, victory), so the
+  // character never reads as a masked blob.
   function drawHead(ctx, p, x, y, scale) {
     ctx.save();
     ctx.translate(x, y);
@@ -416,16 +407,16 @@ window.RunnerArt = (function () {
     ctx.beginPath();
     ctx.moveTo(-10.0, -7.0);                            // left temple
     ctx.quadraticCurveTo(-4.6, -13.8, 4.4, -12.0);      // forehead
-    ctx.lineTo(9.2, -7.4);                              // heavy brow ridge
-    ctx.lineTo(11.2, -5.2);                             // bridge of the nose
-    ctx.lineTo(14.0, -2.4);                             // nose tip
-    ctx.lineTo(11.4, -1.2);                             // under the nose
-    ctx.lineTo(12.2, 0.6);                              // philtrum
-    ctx.lineTo(11.4, 1.6);                              // upper lip
-    ctx.lineTo(11.8, 2.8);                              // lower lip
-    ctx.quadraticCurveTo(10.6, 6.6, 7.8, 8.6);          // chin
-    ctx.quadraticCurveTo(2.6, 12.4, -3.4, 11.2);        // jawline
-    ctx.quadraticCurveTo(-9.6, 9.6, -11.0, 2.0);        // under the ear
+    ctx.quadraticCurveTo(9.4, -8.6, 9.0, -7.6);         // brow ridge
+    ctx.lineTo(10.8, -5.4);                             // bridge of the nose
+    ctx.lineTo(12.6, -2.7);                             // nose tip
+    ctx.lineTo(10.9, -1.3);                             // under the nose
+    ctx.lineTo(11.4, 0.4);                              // philtrum
+    ctx.lineTo(10.7, 1.4);                              // upper lip
+    ctx.lineTo(11.0, 2.5);                              // lower lip
+    ctx.quadraticCurveTo(9.9, 5.8, 7.2, 7.6);           // chin, kept narrow
+    ctx.quadraticCurveTo(2.4, 10.8, -3.2, 9.9);         // jawline
+    ctx.quadraticCurveTo(-9.0, 8.6, -10.4, 2.0);        // under the ear
     ctx.closePath();
     fillStroke(ctx, C.skin, C.outline, 1.4);
 
@@ -441,19 +432,19 @@ window.RunnerArt = (function () {
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    // cheekbone plane: lit on top, shaded where the beard starts
+    // cheekbone plane: lit on top, shaded along the jaw
     ctx.fillStyle = C.skinLight;
     ctx.globalAlpha = 0.5;
     ctx.beginPath();
     ctx.ellipse(2.2, 1.2, 4.6, 2.8, -0.32, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 0.62;
+    ctx.globalAlpha = 0.3;
     ctx.fillStyle = C.skinShade;
     ctx.beginPath();
-    ctx.moveTo(7.6, 0.4);
-    ctx.quadraticCurveTo(10.4, 1.4, 9.6, 4.6);
-    ctx.quadraticCurveTo(7.6, 6.8, 5.4, 7.0);
-    ctx.quadraticCurveTo(7.4, 4.2, 7.6, 0.4);
+    ctx.moveTo(8.0, 0.6);
+    ctx.quadraticCurveTo(10.6, 1.4, 9.8, 4.2);
+    ctx.quadraticCurveTo(8.0, 6.2, 5.8, 6.6);
+    ctx.quadraticCurveTo(7.6, 4.0, 8.0, 0.6);
     ctx.fill();
     ctx.globalAlpha = 1;
 
@@ -471,54 +462,42 @@ window.RunnerArt = (function () {
     ctx.strokeStyle = 'rgba(232,180,137,0.7)';
     ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.moveTo(10.4, -5.0);
-    ctx.lineTo(13.0, -2.8);
+    ctx.moveTo(10.2, -5.0);
+    ctx.lineTo(12.4, -2.9);
     ctx.stroke();
 
-    // a road scar across the left cheek
-    ctx.strokeStyle = 'rgba(196,132,102,0.85)';
-    ctx.lineWidth = 0.75;
+    // ---- jaw: clean-shaven, just the shadow the jawbone casts ----
+    ctx.fillStyle = C.skinShade;
+    ctx.globalAlpha = 0.22;
     ctx.beginPath();
-    ctx.moveTo(-3.6, -5.4);
-    ctx.quadraticCurveTo(-1.6, -3.4, -2.6, -0.6);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(90,52,38,0.5)';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(-3.2, -5.2);
-    ctx.quadraticCurveTo(-1.2, -3.2, -2.2, -0.4);
-    ctx.stroke();
-
-    // ---- copper beard along the jaw, with hair strokes ----
-    ctx.fillStyle = C.stubble;
-    ctx.globalAlpha = 0.78;
-    ctx.beginPath();
-    ctx.moveTo(9.6, 2.2);
-    ctx.quadraticCurveTo(9.4, 6.6, 6.6, 9.2);
-    ctx.quadraticCurveTo(1.6, 12.6, -3.6, 11.0);
-    ctx.quadraticCurveTo(-8.8, 9.2, -10.0, 2.6);
-    ctx.quadraticCurveTo(-8.0, 7.6, -2.8, 8.8);
-    ctx.quadraticCurveTo(2.4, 9.6, 6.0, 6.2);
-    ctx.quadraticCurveTo(8.2, 4.2, 9.6, 2.2);
+    ctx.moveTo(8.2, 5.0);
+    ctx.quadraticCurveTo(7.4, 6.8, 5.4, 7.9);
+    ctx.quadraticCurveTo(1.6, 9.6, -3.0, 8.9);
+    ctx.quadraticCurveTo(-7.0, 8.0, -8.4, 4.6);
+    ctx.quadraticCurveTo(-6.6, 7.0, -2.2, 7.7);
+    ctx.quadraticCurveTo(2.6, 8.0, 5.2, 5.8);
+    ctx.quadraticCurveTo(7.0, 5.2, 8.2, 5.0);
     ctx.closePath();
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = C.hairHot;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 0.55;
-    for (let i = 0; i < 8; i++) {
-      const bx = -8.6 + i * 2.2;
-      const by = 8.4 - Math.abs(i - 3.4) * 0.55;
-      line(ctx, bx, by, bx + 0.9, by + 2.4 - Math.abs(i - 3) * 0.3, C.hairHot, 0.55);
-    }
-    ctx.globalAlpha = 1;
+    // faint chin dimple, so the jaw keeps structure without facial hair
+    line(ctx, 2.4, 8.6, 2.6, 9.8, 'rgba(141,95,67,0.35)', 0.5);
 
-    // mouth sits on top of the beard, otherwise the moustache swallows it
-    line(ctx, 8.4, 3.2, 11.4, 2.8, 'rgba(48,24,18,0.85)', 0.9);
-    line(ctx, 8.8, 4.4, 10.8, 4.0, 'rgba(141,95,67,0.55)', 0.7);
-    line(ctx, 10.4, 1.6, 11.0, 2.8, 'rgba(48,24,18,0.55)', 0.6);
+    // mouth, sitting clean on the skin, slightly raised at the corner
+    ctx.strokeStyle = 'rgba(48,24,18,0.78)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(6.9, 2.7);
+    ctx.quadraticCurveTo(9.0, 3.1, 10.6, 2.3);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(141,95,67,0.45)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(7.5, 3.9);
+    ctx.quadraticCurveTo(9.0, 4.0, 10.2, 3.5);
+    ctx.stroke();
     // a glint on the lower lip
-    line(ctx, 9.0, 4.6, 10.2, 4.3, 'rgba(232,180,137,0.5)', 0.6);
+    line(ctx, 8.0, 4.1, 9.2, 3.9, 'rgba(232,180,137,0.5)', 0.6);
 
     // ---- ear with the flight-headset earpiece ----
     ctx.fillStyle = C.skinLight;
@@ -566,10 +545,10 @@ window.RunnerArt = (function () {
       ctx.quadraticCurveTo(-4.0, -3.5, -2.6, -2.9);
       ctx.stroke();
     }
-    // the brow shelf casts a shadow across both sockets
-    ctx.fillStyle = 'rgba(58,34,24,0.22)';
+    // a soft shadow under the brow, not a ledge
+    ctx.fillStyle = 'rgba(58,34,24,0.16)';
     ctx.beginPath();
-    ctx.ellipse(-1.2, -3.4, 6.4, 1.8, -0.06, 0, Math.PI * 2);
+    ctx.ellipse(-1.2, -3.6, 6.0, 1.4, -0.06, 0, Math.PI * 2);
     ctx.fill();
     // near eye: narrow, sun-squinted, deep under the brow
     if (p.blink) {
@@ -577,11 +556,11 @@ window.RunnerArt = (function () {
     } else {
       ctx.fillStyle = '#efe3cd';
       ctx.beginPath();
-      ctx.ellipse(6.0, -3.2, 1.6, 1.0, -0.08, 0, Math.PI * 2);
+      ctx.ellipse(6.0, -3.2, 1.7, 1.15, -0.08, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#57705a';
       ctx.beginPath();
-      ctx.arc(6.5, -3.2, 0.78, 0, Math.PI * 2);
+      ctx.arc(6.5, -3.2, 0.9, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = C.outline;
       ctx.beginPath();
@@ -604,9 +583,6 @@ window.RunnerArt = (function () {
       ctx.moveTo(3.0, -5.9);
       ctx.quadraticCurveTo(6.0, -6.5, 8.4, -5.6);
       ctx.stroke();
-      // crow's feet
-      line(ctx, 2.4, -4.6, 1.4, -4.2, 'rgba(141,95,67,0.8)', 0.6);
-      line(ctx, 8.2, -2.2, 9.2, -1.8, 'rgba(141,95,67,0.7)', 0.6);
     }
 
     // sunlit rim along the brow, cheekbone and jaw
@@ -1022,6 +998,9 @@ window.RunnerArt = (function () {
   }
 
   function drawGear(ctx, cx, cy, r, tick, hero) {
+    // The runner always breaks out of the gear: one composition for the menu
+    // medallion and the launcher icon. `hero` is kept for API compatibility.
+    hero = true;
     ctx.save();
     ctx.translate(cx, cy);
     // oxidised brass teeth
@@ -1150,8 +1129,9 @@ window.RunnerArt = (function () {
     // Canvas/SVG exporters.
     ctx.restore();
 
-    // dark inner chamber with a thin phosphor ring
-    ctx.fillStyle = '#08120f';
+    // inner chamber: a mid teal, not near-black, so the leather silhouette
+    // still separates at 32 px where fine detail is gone
+    ctx.fillStyle = '#0d2721';
     ctx.beginPath(); ctx.arc(0, 0, r * 0.73, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = C.brass;
     ctx.lineWidth = Math.max(0.8, r * 0.035);
@@ -1164,8 +1144,8 @@ window.RunnerArt = (function () {
     // A phosphor glow behind the figure separates the leather silhouette from
     // the dark chamber, and keeps the hero visible at 16 px.
     const glow = ctx.createRadialGradient(r * 0.04, r * 0.08, r * 0.05, r * 0.04, r * 0.08, r * 0.72);
-    glow.addColorStop(0, 'rgba(57,255,136,0.32)');
-    glow.addColorStop(0.55, 'rgba(57,255,136,0.1)');
+    glow.addColorStop(0, 'rgba(57,255,136,0.42)');
+    glow.addColorStop(0.55, 'rgba(57,255,136,0.16)');
     glow.addColorStop(1, 'rgba(57,255,136,0)');
     ctx.fillStyle = glow;
     ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2); ctx.fill();
@@ -1198,8 +1178,8 @@ window.RunnerArt = (function () {
     // the sprite. Feet land on the launch line; the scarf and blaster are
     // allowed to break past the rim, which sells the "bursting out" idea.
     ctx.save();
-    ctx.translate(r * 0.02, -r * 0.30);
-    draw(ctx, 'run', (tick || 0) + 8, 0, 0, r * 1.46, r * 1.46, false, 1);
+    ctx.translate(r * 0.02, -r * 0.31);
+    draw(ctx, 'run', (tick || 0) + 8, 0, 0, r * 1.56, r * 1.56, false, 1);
     ctx.restore();
 
     // The front half of the rim is redrawn over the figure. That single
@@ -1237,21 +1217,6 @@ window.RunnerArt = (function () {
     }
     ctx.restore();
     return true;
-  }
-
-  function ensureDriver() {
-    if (driverRequested) return;
-    driverRequested = true;
-    if (typeof Image === 'undefined') return;
-    try {
-      driverImage = new Image();
-      driverImage.decoding = 'async';
-      driverImage.src = 'assets/driver-sheet.jpg';
-    } catch (e) { driverImage = null; }
-  }
-
-  function driverFrameReady() {
-    return !!(driverImage && driverImage.complete && driverImage.naturalWidth >= 256);
   }
 
   function drawGoggleCode(ctx, size, intensity, tick, shift) {
@@ -1295,127 +1260,15 @@ window.RunnerArt = (function () {
     ctx.restore();
   }
 
-  function drawPortraitFallback(ctx, tick, size, opts) {
-    const p = poseFor('idle', tick);
-    p.blink = opts.blink ? 1 : 0;
-    if (opts.mood === 'hurt') p.visor = 0.65;
-    if (opts.mood === 'dodge' || opts.matrix) { p.visor = 1.35; p.scarf = 2.5; }
-    const bg = ctx.createLinearGradient(0, 0, 0, size);
-    bg.addColorStop(0, '#102a22');
-    bg.addColorStop(1, '#040907');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, size, size);
-    ctx.save();
-    ctx.translate(size / 2, size / 2);
-    const s = size / 34;
-    ctx.scale(s, s);
-    // Head and shoulders framed for a square: the face sits slightly above
-    // centre, shoulders fill the bottom edge, nothing is cropped.
-    ctx.translate(0, 4.6 + Math.sin((tick / 60) * 2.4) * 0.45);
-    rr(ctx, -19, 6.4, 38, 16, 6);
-    const g = ctx.createLinearGradient(0, 6, 0, 23);
-    g.addColorStop(0, C.leatherLight);
-    g.addColorStop(1, C.leatherDark);
-    fillStroke(ctx, g, C.outline, 1.4);
-    // open jacket over the teal henley
-    ctx.fillStyle = C.shirt;
-    ctx.beginPath();
-    ctx.moveTo(-4.6, 7.2); ctx.lineTo(4.2, 7.2); ctx.lineTo(3.4, 19); ctx.lineTo(-3.8, 19);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = C.stripe;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(-17.4, 17.4); ctx.lineTo(17.4, 17.4); ctx.stroke();
-    ctx.strokeStyle = C.stripeHot;
-    ctx.lineWidth = 0.7;
-    ctx.beginPath(); ctx.moveTo(-17.4, 16.6); ctx.lineTo(17.4, 16.6); ctx.stroke();
-    // collar of the scarf, tucked under the jaw
-    ctx.fillStyle = C.scarf;
-    ctx.beginPath();
-    ctx.moveTo(-8.4, 5.0); ctx.lineTo(6.6, 5.0); ctx.lineTo(5.4, 9.6); ctx.lineTo(-6.4, 9.6);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = C.scarfLight;
-    ctx.fillRect(-6.6, 5.8, 10.6, 0.9);
-    // zipper pull
-    ctx.fillStyle = C.brass;
-    ctx.fillRect(-0.7, 9.4, 1.6, 2.6);
-    drawHead(ctx, p, 0, -1.1, 0.56);
-    ctx.restore();
-  }
-
-  function portrait(ctx, tick, x, y, size, opts) {
-    if (!ctx) return false;
-    ensureDriver();
-    opts = opts || {};
-    const t = tick || 0;
-    const mood = opts.mood || 'normal';
-    let frame = typeof opts.frame === 'number' ? opts.frame : 0;
-    if (frame < 0 || frame > 12) frame = 0;
-
-    // The hand-drawn sheet is the source of truth. A procedural portrait is
-    // only a first-frame/offline fallback.
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.beginPath();
-    ctx.rect(-size / 2, -size / 2, size, size);
-    ctx.clip();
-    ctx.translate(-size / 2, -size / 2);
-
-    let spriteDrawn = false;
-    if (driverFrameReady()) {
-      let dt = (t - portraitState.lastTick) / 60;
-      if (!(dt >= 0) || dt > 0.25) dt = 0;
-      portraitState.lastTick = t;
-      if (frame !== portraitState.frame) {
-        portraitState.previous = portraitState.frame;
-        portraitState.frame = frame;
-        portraitState.blend = frame === 12 ? 1 : 0;
-      } else if (portraitState.blend < 1) {
-        portraitState.blend = Math.min(1, portraitState.blend + dt * 14);
-      }
-      const drawFrame = function (idx, alpha) {
-        if (alpha <= 0) return;
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        const pad = size * 0.04;
-        ctx.drawImage(driverImage, idx * 256, 0, 256, 256,
-          -pad, -pad, size + pad * 2, size + pad * 2);
-        ctx.restore();
-      };
-      ctx.fillStyle = '#050a06';
-      ctx.fillRect(0, 0, size, size);
-      if (portraitState.blend < 1) {
-        drawFrame(portraitState.previous, 1);
-        drawFrame(portraitState.frame, portraitState.blend);
-      } else {
-        drawFrame(frame, 1);
-      }
-      spriteDrawn = true;
-    }
-    if (!spriteDrawn) drawPortraitFallback(ctx, t, size, opts);
-
-    // Goggle code, restored from VAULT RUNNER 1. Matrix/dodge intensifies it.
-    const intensity = Math.max(
-      opts.matrix ? 0.95 : 0,
-      opts.dodge ? 0.85 : 0,
-      mood === 'hurt' ? 0.22 : 0,
-      opts.code || 0
-    );
-    const shift = frame === 3 || frame === 4 ? -0.055 : frame === 5 || frame === 6 ? 0.055 : 0;
-    if (intensity > 0.02) drawGoggleCode(ctx, size, intensity, t, shift);
-
-    // Slow-motion cyan cast and a restrained glass reflection.
-    if (opts.matrix || opts.dodge) {
-      ctx.fillStyle = 'rgba(56,232,255,' + (opts.dodge ? 0.09 : 0.055) + ')';
-      ctx.fillRect(0, 0, size, size);
-    }
-    const glare = ctx.createLinearGradient(0, 0, size, size);
+  // Glass treatment over any panel: scanlines were moved into drawGear, so
+  // this only keeps the restrained reflection used by the menu medallion.
+  function glass(ctx, x, y, size) {
+    const glare = ctx.createLinearGradient(x, y, x + size, y + size);
     glare.addColorStop(0, 'rgba(216,255,234,0.08)');
     glare.addColorStop(0.35, 'rgba(216,255,234,0)');
     glare.addColorStop(1, 'rgba(56,232,255,0.04)');
     ctx.fillStyle = glare;
-    ctx.fillRect(0, 0, size, size);
-    ctx.restore();
-    return true;
+    ctx.fillRect(x, y, size, size);
   }
 
   function build() {
@@ -1459,12 +1312,9 @@ window.RunnerArt = (function () {
       cell: CELL,
       columns: ATLAS_COLS,
       frames: frames,
-      built: !!sheet,
-      driver: driverFrameReady()
+      built: !!sheet
     };
   }
-
-  ensureDriver();
 
   return {
     CELL: CELL,
@@ -1473,8 +1323,6 @@ window.RunnerArt = (function () {
     draw: draw,
     drawGear: drawGear,
     drawIcon: drawIcon,
-    portrait: portrait,
-    spriteInfo: spriteInfo,
-    preload: ensureDriver
+    spriteInfo: spriteInfo
   };
 })();

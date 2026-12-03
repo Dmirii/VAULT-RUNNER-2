@@ -13,12 +13,19 @@
   // Build identity. Bumped with each release; shown in the menu (top right),
   // in the pause screen and as data-build on <html> so a running copy can be
   // matched against the deployed commit without opening devtools.
-  const BUILD = { version: '2.1.0', code: 4, stamp: 'b2d7e76' };
+  const BUILD = (function () {
+    const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
+    return {
+      version: gen ? gen.version : '2.2.0',
+      code: gen ? gen.code : 5,
+      iconHash: gen ? gen.iconHash : '—'
+    };
+  })();
 
   try {
     const root = typeof document !== 'undefined' && document.documentElement;
     if (root && typeof root.setAttribute === 'function') {
-      root.setAttribute('data-build', BUILD.version + '+' + BUILD.stamp);
+      root.setAttribute('data-build', BUILD.version + '+' + BUILD.iconHash);
       root.setAttribute('data-build-code', String(BUILD.code));
     }
   } catch (e) { /* headless harnesses have a minimal document */ }
@@ -33,12 +40,6 @@
   let viewW = 960;
   let vignetteCanvas = null;
   let vignetteKey = '';
-  let cabinCanvas = null;
-  let cabinCtx = null;
-  let cabinTimer = 0;
-  let cabinFrame = 0;
-  let cabinNextBlink = 2.4;
-  let cabinBlink = 0;
   let focusFx = 0;
   let ambientTime = 0;
   let dust = [];
@@ -1683,60 +1684,6 @@
     ctx.restore();
   }
 
-  function drawCabin(dt) {
-    if (!cabinCtx || !window.RunnerArt) return;
-    cabinTimer -= dt;
-    if (cabinTimer <= 0) {
-      cabinTimer = 0.14;
-      const moving = Math.min(1, Math.abs(player.vx) / 260);
-      cabinNextBlink -= 0.14;
-      if (cabinNextBlink <= 0) {
-        cabinBlink = 0.18;
-        cabinNextBlink = 2 + Math.random() * 3.5;
-      }
-      cabinBlink = Math.max(0, cabinBlink - 0.14);
-      // Original 13-frame hand-drawn driver sheet: 0 idle, 1/2 blink,
-      // 3-6 glances, 7 smirk, 8 grin, 9 hurt, 10/11 canteen, 12 Neo.
-      let frame = 0;
-      if (player.hp <= 1) frame = 9;
-      else if (player.dodge > 0) frame = 12;
-      else if (player.matrix) frame = moving > 0.25 ? 7 : 12;
-      else if (player.muzzleTimer > 0) frame = 8;
-      else if (cabinBlink > 0.09) frame = 1;
-      else if (cabinBlink > 0) frame = 2;
-      else if (moving > 0.25) frame = player.dir < 0 ? 3 : 5;
-      cabinFrame = frame;
-    }
-    const c = cabinCtx;
-    const size = cabinCanvas.width;
-    c.clearRect(0, 0, size, size);
-    c.fillStyle = '#050a06';
-    c.fillRect(0, 0, size, size);
-    window.RunnerArt.portrait(c, time * 60, size / 2, size / 2, size, {
-      frame: cabinFrame,
-      blink: cabinBlink > 0,
-      mood: player.hp <= 1 ? 'hurt' : player.dodge > 0 ? 'dodge' : 'normal',
-      matrix: player.matrix,
-      dodge: player.dodge > 0,
-      code: player.matrix ? 0.72 : 0,
-      pose: Math.floor(time * 8)
-    });
-    c.fillStyle = player.matrix || player.dodge > 0 ? 'rgba(56,232,255,0.10)' : 'rgba(57,255,136,0.10)';
-    for (let y = 0; y < size; y += 3) c.fillRect(0, y, size, 1);
-    if (player.matrix || player.dodge > 0) {
-      c.fillStyle = 'rgba(56,232,255,0.14)';
-      c.fillRect(0, Math.floor((time * 38) % size), size, 1);
-      c.fillStyle = 'rgba(56,232,255,0.28)';
-      c.fillRect(0, 0, size, 1);
-      c.fillRect(0, size - 1, size, 1);
-    }
-    const tag = document.getElementById('cabin-tag');
-    if (tag) {
-      const track = A.getTrackInfo();
-      tag.textContent = track.code + ' · ' + (player.matrix || player.dodge > 0 ? 'MATRIX' : 'REC');
-    }
-  }
-
   function drawHUD() {
     const pad = Math.max(14, cw * 0.025);
     const top = pad;
@@ -1850,12 +1797,13 @@
     const y = (ch - h) / 2;
     panel(x, y, w, h);
     const cx = cw / 2;
-    // Live vault medallion: the racer from part 1 now runs out of the gear.
+    // Menu icon: byte-for-byte the launcher composition, so the medallion, the
+    // favicon and the APK icon can never diverge.
     const gearR = Math.min(52, w * 0.13);
     const gearX = x + gearR + 22;
     const gearY = y + gearR + 20;
-    if (window.RunnerArt && window.RunnerArt.drawGear) {
-      window.RunnerArt.drawGear(ctx, gearX, gearY, gearR, time * 60, true);
+    if (window.RunnerArt && window.RunnerArt.drawIcon) {
+      window.RunnerArt.drawIcon(ctx, gearX, gearY, gearR, time * 60);
     }
     const titleX = Math.min(cx + w * 0.12, x + w - 120);
     text('VAULT RUNNER II', titleX, y + h * 0.13, Math.min(38, w * 0.082), '#39ff88', 'center', 900);
@@ -1880,7 +1828,9 @@
     drawButton('start', 'НАЧАТЬ ЗАБЕГ', cx - bw / 2, y + h * 0.8, bw, Math.max(46, h * 0.095), true);
     text('M — ЗВУК · P / ESC — ПАУЗА', cx, y + h * 0.93, 10, '#76a686', 'center', 700);
     // Build stamp: answers "did my update land?" without opening devtools.
-    text('v' + BUILD.version + ' · ' + BUILD.stamp.toUpperCase(), x + 12, y + h - 12, Math.min(9, w * 0.022), '#4f7460', 'left', 700);
+    // The hash is the same one in the favicon URL: if it matches the icon you
+    // see, the whole update landed.
+    text('v' + BUILD.version + ' · ICON ' + BUILD.iconHash.toUpperCase(), x + 12, y + h - 12, Math.min(9, w * 0.022), '#4f7460', 'left', 700);
   }
 
   function drawGameOver() {
@@ -2094,17 +2044,11 @@
     if (dt > 0.05) dt = 0.05;
     update(dt);
     draw();
-    if (state === 'playing') drawCabin(dt);
     requestAnimationFrame(frame);
   }
 
   // Touch detection
   touch.enabled = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-
-  try {
-    cabinCanvas = document.getElementById('cabin-canvas');
-    cabinCtx = cabinCanvas ? cabinCanvas.getContext('2d') : null;
-  } catch (e) { /* portrait is decorative */ }
 
   canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
   canvas.addEventListener('pointerup', onPointerUp, { passive: false });
