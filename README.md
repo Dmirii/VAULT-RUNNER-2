@@ -159,7 +159,7 @@ Gradle 8.10.2.
 cd android
 gradle assembleDebug                                  # тестовый APK
 gradle assembleRelease bundleRelease \
-  -PversionCode=6 -PversionName=2.3.0                 # release APK + AAB
+  -PversionCode=7 -PversionName=2.4.0                 # release APK + AAB
 ```
 
 Подпись release включается, если в окружении заданы:

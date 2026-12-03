@@ -16,8 +16,8 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.3.0',
-      code: gen ? gen.code : 6,
+      version: gen ? gen.version : '2.4.0',
+      code: gen ? gen.code : 7,
       iconHash: gen ? gen.iconHash : '—'
     };
   })();
