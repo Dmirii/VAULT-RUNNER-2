@@ -111,6 +111,20 @@ function main() {
   assert(Array.isArray(level.decor) && level.decor.length > 250, 'rich depth decor');
   const sectors = sandbox.VRWorld.SECTORS;
   assert(sectors.length === 3, 'three atmosphere sectors');
+  // One gas per chapter: the sectors are places, and no other chapter's gas name
+  // may leak into this build as a sector label.
+  const parts = sandbox.VRWorld.PARTS;
+  assert(Array.isArray(parts) && parts.length === 3, 'three parts listed');
+  assert.strictEqual(parts[1].gas, 'NEON', 'part II is NEON');
+  const otherGases = parts.filter((p, i) => i !== 1).map(p => p.gas);
+  for (const sec of sectors) {
+    for (const gas of otherGases) {
+      assert(sec.name.indexOf(gas) < 0, 'sector is not named after another part\'s gas: ' + sec.name);
+    }
+  }
+  // The banners are Russian, the part gas is written in Latin in the HUD, so the
+  // opening sector spells it in Cyrillic -- it still names the gas this part is.
+  assert(/НЕОН/.test(sectors[0].name), 'the opening sector still names the part gas');
   assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(0), 0);
   assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(80), 1);
   assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(170), 2);

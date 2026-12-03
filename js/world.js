@@ -9,12 +9,15 @@ window.VRWorld = (function () {
   const GRAVITY = 2600;
   const LEVEL_WIDTH_TILES = 236;
 
-  // Three atmospheric sectors: Matrix ruins, Fallout wasteland, Mad Max fury road.
+  // Three atmospheric sectors inside part II: Matrix ruins, Fallout wasteland,
+  // Mad Max fury road. They are not gases and not parts -- the whole part is
+  // already one gas (see PARTS below), and a sector named after a second gas
+  // read as if the game changed chapters three times on one road.
   const SECTORS = [
     {
       id: 'matrix',
       name: 'СЕКТОР 01 · НЕОН · РУИНЫ',
-      gas: 'NEON',
+      air: 'NEON · КОД · ДОЖДЬ',
       from: 0,
       to: 78,
       skyTop: '#020604',
@@ -29,8 +32,8 @@ window.VRWorld = (function () {
     },
     {
       id: 'rad',
-      name: 'СЕКТОР 02 · КРИПТОН · ПУСТОШЬ',
-      gas: 'KRYPTON',
+      name: 'СЕКТОР 02 · ПЕПЕЛ · ПУСТОШЬ',
+      air: 'ПЕПЕЛ · ПЫЛЬ · РАДИАЦИЯ',
       from: 78,
       to: 158,
       skyTop: '#0b0703',
@@ -45,8 +48,8 @@ window.VRWorld = (function () {
     },
     {
       id: 'fury',
-      name: 'СЕКТОР 03 · АРГОН · ШОССЕ ЯРОСТИ',
-      gas: 'ARGON',
+      name: 'СЕКТОР 03 · ГАРЬ · ШОССЕ ЯРОСТИ',
+      air: 'ГАРЬ · РЖАВЧИНА · ЯРОСТЬ',
       from: 158,
       to: LEVEL_WIDTH_TILES,
       skyTop: '#0b0303',
@@ -59,6 +62,15 @@ window.VRWorld = (function () {
       dust: '255,110,70',
       tint: 'rgba(255,70,40,0.05)'
     }
+  ];
+
+  // The chapters are named after gases, one gas each. Part II is NEON -- the gas
+  // the vault glows with -- so nothing inside it is allowed to be called by
+  // another chapter's gas. The sectors are places, not gases.
+  const PARTS = [
+    { n: 'I', gas: 'ARGON', world: 'убежище и руины вокруг него' },
+    { n: 'II', gas: 'NEON', world: 'NEON PROTOCOL — эта часть' },
+    { n: 'III', gas: 'KRYPTON', world: 'не написана' }
   ];
 
   function sectorIndexAtTile(tx) {
@@ -261,8 +273,8 @@ window.VRWorld = (function () {
     // prove both bodies fit.
     const agentFights = [];
     const fightMarks = [
-      { kind: 'copy', at: 0.62 },     // end of KRYPTON
-      { kind: 'glitch', at: 0.88 }    // end of ARGON, before the port
+      { kind: 'copy', at: 0.62 },     // end of the wasteland sector
+      { kind: 'glitch', at: 0.88 }    // end of the road, before the port
     ];
     // A fight needs floor, not a corridor. Score every candidate by how much
     // clear ground it has either side (the minimum of the two wins: a ledge with
@@ -627,6 +639,7 @@ window.VRWorld = (function () {
     GRAVITY: GRAVITY,
     LEVEL_WIDTH_TILES: LEVEL_WIDTH_TILES,
     SECTORS: SECTORS,
+    PARTS: PARTS,
     sectorIndexAtTile: sectorIndexAtTile,
     buildLevel: buildLevel,
     makeEnemy: makeEnemy

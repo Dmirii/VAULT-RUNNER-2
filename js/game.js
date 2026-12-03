@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.8.0',
+      version: gen ? gen.version : '2.8.1',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -205,7 +205,7 @@
 
   const LEGEND_SECONDS = 9;
   const LEGEND = {
-    kicker: 'ПРОТОКОЛ ARGON ЗАВЕРШЁН',
+    kicker: 'ПРОТОКОЛ «ARGON» ЗАВЕРШЁН — ДАЛЬШЕ ПЕШКОМ',
     title: 'ЧАСТЬ I · ARGON',
     body: [
       'Машина ещё цела — но дальше не проехать.',
@@ -214,8 +214,11 @@
     ],
     foot: 'ЧАСТЬ II · NEON'
   };
-  // Parts are named after gases. Part 2 is NEON: the gas the vault glows with.
-  const PART_GAS = 'NEON';
+  // Parts are named after gases, one gas each. Part 2 is NEON: the gas the vault
+  // glows with, and the only gas name allowed inside this build.
+  const PART_GAS = (window.VRWorld && window.VRWorld.PARTS)
+    ? (window.VRWorld.PARTS[1] || {}).gas || 'NEON'
+    : 'NEON';
   let buttons = [];
   let touch = { left: false, right: false, jump: false, fire: false, focus: false, dodge: false };
   let keys = Object.create(null);
@@ -3301,12 +3304,9 @@
       roundRect(cw / 2 - bw / 2, ch * 0.19, bw, 42, 5);
       ctx.fill(); ctx.stroke();
       text(sec.name, cw / 2, ch * 0.19 + 15, 13, sec.accent, 'center', 900);
-      const gasLine = {
-        matrix: 'NEON · КОД · ДОЖДЬ',
-        rad: 'KRYPTON · ПЫЛЬ · РАДИАЦИЯ',
-        fury: 'ARGON · ГАРЬ · ЯРОСТЬ'
-      };
-      text(gasLine[sec.id] || 'NEON', cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
+      // The second line names the air of the place, never a second gas: one gas
+      // per chapter, and this chapter is NEON.
+      text(sec.air || sec.name, cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
       ctx.restore();
     }
     // Tiny scrolling ASCII uplink line under the track name.
