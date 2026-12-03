@@ -101,6 +101,10 @@ window.VRWorld = (function () {
     function ground(tx) {
       return get(tx, GROUND_ROW) !== 0;
     }
+    function solid(tx, ty) {
+      const t = get(tx, ty);
+      return t === 1 || t === 2 || t === 4 || t === 5;
+    }
 
     function isFairSpikeSpot(tx) {
       // Needs flat ground on both sides and at least 4 tiles of headroom,
@@ -148,7 +152,7 @@ window.VRWorld = (function () {
           enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         }
         if (rnd() < 0.11) {
-          collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 2) * TILE, taken: false });
+          collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
         }
       }
     }
@@ -222,6 +226,10 @@ window.VRWorld = (function () {
       if (get(sx, GROUND_ROW - 1) !== 0) continue;
       if (get(sx, GROUND_ROW - 2) !== 0) continue;
       if (!isFairSpikeSpot(sx)) continue;
+      // A pickup already sitting on this tile wins: a coin with a spike grown
+      // through it reads as a bug, and a reward you cannot take is worse than
+      // one less hazard.
+      if (collectibles.some(c => Math.abs(c.x - (sx + 0.5) * TILE) < TILE * 0.6 && c.y > (GROUND_ROW - 2) * TILE)) continue;
       if (rnd() < 0.06) set(sx, GROUND_ROW - 1, 3);
     }
 
@@ -331,6 +339,56 @@ window.VRWorld = (function () {
       }
     }
 
+    // --- survival pickups -------------------------------------------------
+    // Health cells and ammo sit on the ground lane at chest height, so a runner
+    // who is low has something to run *to*: the pickup has to be grabbable by
+    // simply running over it, never by stopping and jumping at air.
+    const placed = [];
+    const LANE_Y = (GROUND_ROW - 1) * TILE;   // same line as the ground coins
+    for (let sx = 24; sx < LEVEL_WIDTH_TILES - 18; sx++) {
+      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0) continue;
+      if (placed.some(px => Math.abs(px - sx) < 14)) continue;
+      const roll = rnd();
+      if (roll < 0.035) {
+        collectibles.push({ type: 'cell', x: (sx + 0.5) * TILE, y: LANE_Y, taken: false });
+        placed.push(sx);
+      } else if (roll < 0.075) {
+        collectibles.push({ type: 'ammo', x: (sx + 0.5) * TILE, y: LANE_Y, taken: false });
+        placed.push(sx);
+      }
+    }
+
+    // An echo is a spare body, so it stands where a body can stand: on a real
+    // platform, one tier up, and never in mid-air. If the sector has no platform
+    // near its mark we walk outward until we find a ledge; failing that the echo
+    // drops to the ground lane rather than hanging unreachable in the dark.
+    const echoSpots = [0.33, 0.62, 0.88];
+    for (let e = 0; e < echoSpots.length; e++) {
+      const mark = Math.round(LEVEL_WIDTH_TILES * echoSpots[e]);
+      let spot = null;
+      for (let span = 0; span <= 30 && !spot; span++) {
+        for (const side of (span === 0 ? [0] : [-1, 1])) {
+          const tx = mark + side * span;
+          if (tx < 20 || tx >= LEVEL_WIDTH_TILES - 18) continue;
+          for (let ty = GROUND_ROW - 3; ty >= GROUND_ROW - 5 && !spot; ty--) {
+            // solid top, two clear tiles above it: a ledge the double jump
+            // can actually land on
+            if (!solid(tx, ty)) continue;
+            if (solid(tx, ty - 1) || solid(tx, ty - 2)) continue;
+            if (get(tx, GROUND_ROW - 1) === 3) continue;
+            spot = { x: (tx + 0.5) * TILE, y: ty * TILE - 24 };
+          }
+          if (spot) break;
+        }
+      }
+      if (!spot) {
+        let tx = mark;
+        while (tx < LEVEL_WIDTH_TILES - 18 && !ground(tx)) tx++;
+        spot = { x: (tx + 0.5) * TILE, y: LANE_Y };
+      }
+      collectibles.push({ type: 'echo', x: spot.x, y: spot.y, taken: false });
+    }
+
     // --- weapon crates ----------------------------------------------------
     // Three crates, one per sector, on flat ground the player cannot miss:
     // the shotgun before the dust, the rail before the fury road, and one
@@ -351,6 +409,15 @@ window.VRWorld = (function () {
     // wandered left or spawned too close is removed before the level starts.
     for (let i = enemies.length - 1; i >= 0; i--) {
       if (enemies[i].x < 20 * TILE) enemies.splice(i, 1);
+    }
+
+    // A pickup buried inside a block is a bug, not a bonus: the stepped
+    // platforms and staircases are built after the base coin scatter, so a few
+    // coins can end up swallowed by a step. Anything whose own tile turned
+    // solid is dropped rather than left glinting inside concrete.
+    for (let i = collectibles.length - 1; i >= 0; i--) {
+      const c = collectibles[i];
+      if (solid(Math.floor(c.x / TILE), Math.floor(c.y / TILE))) collectibles.splice(i, 1);
     }
 
     // Intro and control signs.

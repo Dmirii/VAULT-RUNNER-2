@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.6.0',
+      version: gen ? gen.version : '2.7.0',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -80,6 +80,8 @@
   let score = 0;
   let coins = 0;
   let gems = 0;
+  let echoes = 1;          // spare bodies: the only real "life"
+  let lifelineUsed = false; // the second chance has already been spent
   let deaths = 0;
   let best = 0;
   let newBest = false;
@@ -102,12 +104,31 @@
   let heroLine = '';
   let heroLineTime = 0;
   let heroLineKind = '';
+  // --- what the runner actually picks up ------------------------------------
+  // Three resources, three different decisions:
+  //   credits  -> score, nothing else. Junk money, like bottle caps.
+  //   shards   -> focus, so they extend the slow-motion budget.
+  //   cell     -> one body of health, and the only thing that raises max HP.
+  //   ammo     -> rounds for whatever is in his hands right now.
+  //   echo     -> a life. The story is about copies; a spare body is the loot
+  //               that belongs to it.
+  const PICKUPS = {
+    coin: { kind: 'credits', value: 1, score: 25, color: '#ffb84d', label: '+25', radius: 16 },
+    gem: { kind: 'focus', value: 25, score: 250, color: '#38e8ff', label: 'ФОКУС +25', radius: 18 },
+    cell: { kind: 'health', value: 1, score: 150, color: '#ff4d5a', label: '+HP', radius: 19 },
+    ammo: { kind: 'ammo', value: 6, score: 100, color: '#cfe9d8', label: '+6 ПАТРОНОВ', radius: 17 },
+    echo: { kind: 'life', value: 1, score: 500, color: '#b8ffe0', label: 'СЛЕПОК +1 ЖИЗНЬ', radius: 22 }
+  };
+
   const LINES = {
     start: ['Машина встала. Дальше — на своих.', 'Порт близко. Надо прорываться.'],
     hurt: ['Я ещё иду.', 'Не сейчас. Не здесь.', 'Ещё раз — и всё.'],
     shard: ['Ещё один.', 'В копилку.'],
     dodge: ['Вот так.', 'Мимо.'],
     weapon: ['Это понадобится.', 'Прощайте, железки.', 'Ну, попробуем.'],
+    cell: ['Заживёт.', 'Ещё подержусь.'],
+    echo: ['Тело в запасе. Плохо это или хорошо — потом.'],
+    ammo: ['Патроны. Хоть что-то.'],
     finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.']
   };
   function say(kind) {
@@ -323,6 +344,8 @@
     coins = 0;
     gems = 0;
     deaths = 0;
+    echoes = 1;          // one spare body from the start
+    lifelineUsed = false;
     newBest = false;
     levelTime = 0;
     say('start');
@@ -381,6 +404,38 @@
     camera.flash = 0.7;
     burst(player.x, player.y, '#ff4d5a', 20, 260);
     if (player.hp <= 0) {
+      // A spare body is a rewind, not an extra hit point: the run continues
+      // from the checkpoint with the level's damage already done to the world
+      // (opened crates stay open), so it cannot be used to farm anything.
+      if (echoes > 0) {
+        echoes--;
+        say('echo');
+        camera.flash = 1;
+        A.checkpoint();
+        player.x = player.spawnX;
+        player.y = player.spawnY;
+        player.vx = 0;
+        player.vy = 0;
+        player.hp = player.maxHp;
+        player.focus = Math.max(player.focus, 60);
+        player.invuln = 2.2;
+        player.matrix = false;
+        A.matrix(false);
+        camera.x = Math.max(0, player.x - viewW * 0.35);
+        addFloater('СЛЕПОК · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
+        burst(player.x, player.y, '#b8ffe0', 30, 300);
+        return;
+      }
+      // One honest second chance per run, on top of the echo bodies.
+      if (!lifelineUsed) {
+        lifelineUsed = true;
+        player.hp = Math.max(1, Math.ceil(player.maxHp / 2));
+        player.invuln = 2.4;
+        addFloater('ВТОРОЕ ДЫХАНИЕ', player.x, player.y - 50, '#39ff88');
+        burst(player.x, player.y, '#39ff88', 26, 280);
+        camera.flash = 1;
+        return;
+      }
       deaths++;
       if (player.matrix) matrixOff();
       if (score > best) { best = score; saveBest(best); newBest = true; }
@@ -402,6 +457,53 @@
     player.matrix = false;
     A.matrix(false);
     camera.x = Math.max(0, player.x - viewW * 0.35);
+  }
+
+  // One place for "what does this pickup do", so the HUD, the world and the
+  // tests can never drift apart.
+  function applyPickup(type, def, p) {
+    const d = def || PICKUPS[type];
+    if (!d) return false;
+    score += d.score || 0;
+    switch (d.kind) {
+      case 'credits':
+        coins += d.value;
+        A.coin();
+        break;
+      case 'focus':
+        gems += d.value;
+        p.focus = Math.min(p.maxFocus, p.focus + d.value);
+        A.gem();
+        break;
+      case 'health':
+        // A health cell does two things: heals, and raises the ceiling. Past
+        // three bodies the game would stop being tense, so the cap is 5.
+        p.maxHp = Math.min(5, p.maxHp + (p.maxHp < 5 ? 1 : 0));
+        p.hp = Math.min(p.maxHp, p.hp + d.value);
+        A.gem();
+        break;
+      case 'ammo': {
+        const w = weaponStats();
+        if (w.id === 'blaster') {
+          // No gun yet: the rounds go into the first crate's clip instead of
+          // being wasted, so early ammo is not a dead pickup.
+          p.reserve = Math.min(40, (p.reserve || 0) + d.value);
+          addFloater('+ПАТРОНЫ В ЗАПАС', p.x, p.y - 44, d.color);
+        } else {
+          p.ammo = Math.min(w.ammoPerCrate * 2, p.ammo + d.value);
+        }
+        break;
+      }
+      case 'life':
+        echoes = Math.min(3, echoes + d.value);
+        A.checkpoint();
+        break;
+    }
+    burst(p.x, p.y - 6, d.color, d.kind === 'life' ? 22 : 10, 140);
+    addFloater(d.label, p.x, p.y - 44, d.color);
+    if (d.kind === 'health' && p.hp >= p.maxHp) say('cell');
+    if (d.kind === 'life') say('echo');
+    return true;
   }
 
   function addFloater(text, x, y, color) {
@@ -816,31 +918,25 @@
     if (p.y > W.ROWS * TILE + 120) killPlayer('fall');
     if (hazardAt(p.x, p.y, p.w * 0.7, p.h * 0.7)) killPlayer('spikes');
 
-    // Collectibles
+    // Pickups
     const list = level.collectibles;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (c.taken) continue;
-      if (Math.abs(c.x - p.x) < 30 && Math.abs(c.y - p.y) < 38) {
+      const def = PICKUPS[c.type];
+      if (!def) continue;
+      // The art is 11-22 px; the pick-up radius has to be a friendly circle
+      // around the body, not the sprite's exact box, or half the coins in a
+      // jump arc are missed.
+      const r = def.radius || 18;
+      if (Math.abs(c.x - p.x) < 30 + r * 0.4 && Math.abs(c.y - p.y) < 34 + r * 0.4) {
         c.taken = true;
-        if (c.type === 'coin') {
-          coins++;
-          score += 25;
-          A.coin();
-          burst(c.x, c.y, '#ffb84d', 8, 110);
-          addFloater('+25', c.x, c.y - 10, '#ffb84d');
-        } else {
-          gems++;
-          score += 250;
-          p.focus = Math.min(p.maxFocus, p.focus + 25);
-          A.gem();
-          burst(c.x, c.y, '#38e8ff', 16, 160);
-          addFloater('ФОКУС +25', c.x, c.y - 10, '#38e8ff');
-        }
+        applyPickup(c.type, def, p);
       }
     }
 
-    // Checkpoints
+    // Checkpoints. Reaching one saves the run, heals a body and fills the
+    // focus, so a long stretch without one is the real risk.
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cp = level.checkpoints[i];
       if (!cp.active && Math.abs(cp.x - p.x) < 36 && Math.abs(cp.y - p.y) < 60) {
@@ -1690,44 +1786,101 @@
     }
   }
 
+  // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
+  // can never exist in the world without a look.
   function drawCollectibles() {
     const list = level.collectibles;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (c.taken) continue;
-      if (c.x < camera.x - 80 || c.x > camera.x + viewW + 80) continue;
-      const p = worldToScreen(c.x, c.y + Math.sin(time * 3 + i) * 4);
-      const r = (c.type === 'gem' ? 11 : 9) * scale;
+      const def = PICKUPS[c.type];
+      if (!def) continue;
+      if (c.x < camera.x - 90 || c.x > camera.x + viewW + 90) continue;
+      const bob = Math.sin(time * (c.type === 'echo' ? 1.8 : 3) + i) * (c.type === 'echo' ? 5 : 4);
+      const p = worldToScreen(c.x, c.y + bob);
+      const r = 9 * scale;
       ctx.save();
-      ctx.shadowColor = c.type === 'gem' ? '#38e8ff' : '#ffb84d';
-      ctx.shadowBlur = 14 * scale;
-      if (c.type === 'gem') {
-        ctx.fillStyle = '#38e8ff';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r);
-        ctx.lineTo(p.x + r * 0.8, p.y);
-        ctx.lineTo(p.x, p.y + r);
-        ctx.lineTo(p.x - r * 0.8, p.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.7)';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r * 0.6);
-        ctx.lineTo(p.x + r * 0.3, p.y);
-        ctx.lineTo(p.x, p.y + r * 0.25);
-        ctx.lineTo(p.x - r * 0.3, p.y);
-        ctx.closePath();
-        ctx.fill();
-      } else {
+      if (def.kind === 'credits') {
+        // bottle-cap money: a brass disc with a notched rim
         const spin = 0.3 + 0.7 * Math.abs(Math.cos(time * 5 + i));
-        ctx.fillStyle = '#ffb84d';
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 10 * scale;
+        ctx.fillStyle = def.color;
         ctx.beginPath();
         ctx.ellipse(p.x, p.y, r * spin, r, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffe3b0';
+        ctx.fillStyle = '#3a2a0d';
         ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r * 0.45 * spin, r * 0.55, 0, 0, Math.PI * 2);
+        ctx.ellipse(p.x, p.y, r * 0.52 * spin, r * 0.52, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = def.color;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, r * 0.3 * spin, r * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (def.kind === 'focus') {
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 14 * scale;
+        ctx.fillStyle = def.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r * 1.15);
+        ctx.lineTo(p.x + r * 0.85, p.y);
+        ctx.lineTo(p.x, p.y + r * 1.15);
+        ctx.lineTo(p.x - r * 0.85, p.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r * 0.7);
+        ctx.lineTo(p.x + r * 0.3, p.y);
+        ctx.lineTo(p.x, p.y + r * 0.3);
+        ctx.lineTo(p.x - r * 0.3, p.y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (def.kind === 'health') {
+        // a med cell: red cross on a dark capsule, readable at 12 px
+        const w = r * 1.5;
+        const h = r * 1.9;
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 14 * scale;
+        ctx.fillStyle = '#241010';
+        roundRect(p.x - w / 2, p.y - h / 2, w, h, 3 * scale);
+        ctx.fill();
+        ctx.strokeStyle = def.color;
+        ctx.lineWidth = 1.6 * scale;
+        ctx.stroke();
+        ctx.fillStyle = def.color;
+        const t = r * 0.36;
+        ctx.fillRect(p.x - t / 2, p.y - r * 0.55, t, r * 1.1);
+        ctx.fillRect(p.x - r * 0.55, p.y - t / 2, r * 1.1, t);
+      } else if (def.kind === 'ammo') {
+        // a box of rounds: two brass cartridges poking out
+        const w = r * 1.7;
+        const h = r * 1.25;
+        ctx.shadowColor = '#9ce6b8';
+        ctx.shadowBlur = 10 * scale;
+        ctx.fillStyle = '#1d1a12';
+        roundRect(p.x - w / 2, p.y - h / 2, w, h, 2 * scale);
+        ctx.fill();
+        ctx.strokeStyle = '#cfe9d8';
+        ctx.lineWidth = 1.2 * scale;
+        ctx.stroke();
+        ctx.fillStyle = '#ffb84d';
+        ctx.fillRect(p.x - w * 0.3, p.y - h * 0.72, w * 0.22, h * 0.8);
+        ctx.fillRect(p.x + w * 0.08, p.y - h * 0.72, w * 0.22, h * 0.8);
+      } else if (def.kind === 'life') {
+        // an echo: a ghost copy of him, small, breathing, half in code
+        const hh = 26 * scale;
+        ctx.globalAlpha = 0.55 + 0.25 * Math.sin(time * 3 + i);
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 20 * scale;
+        if (!window.RunnerArt || !window.RunnerArt.draw ||
+            !window.RunnerArt.draw(ctx, 'idle', time * 60 + i * 200, p.x, p.y - hh * 0.2, hh, hh, false, 1, def.color)) {
+          ctx.fillStyle = def.color;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, r * 0.8, r * 1.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
       ctx.restore();
     }
@@ -2449,7 +2602,7 @@
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
     drawWeaponChip(pad, top + 62, 150);
     text('СЧЁТ ' + score, pad, top + 96, 13, '#d7f5e1', 'left', 800);
-    text('₵ ' + coins + '  ◆ ' + gems, pad, top + 116, 12, '#ffb84d', 'left', 700);
+    text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 116, 12, '#ffb84d', 'left', 700);
     text('РЕКОРД ' + Math.max(best, score), pad, top + 135, 10, '#76a686', 'left', 700);
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
@@ -2620,7 +2773,7 @@
     text('СИГНАЛ ПОТЕРЯН', cx, y + h * 0.15, Math.min(26, w * 0.06), '#ff4d5a', 'center', 900);
     text(String(score), cx, y + h * 0.31, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
     text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.42, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
-    text('МОНЕТЫ ' + coins + '   КРИСТАЛЛЫ ' + gems, cx, y + h * 0.52, 12, '#9ce6b8', 'center', 700);
+    text('₵ ' + coins + '   ◆ ' + gems + '   ✚ ' + echoes, cx, y + h * 0.52, 12, '#9ce6b8', 'center', 700);
     const bw = w * 0.68;
     drawButton('restart', 'ЕЩЁ РАЗ', cx - bw / 2, y + h * 0.64, bw, Math.max(44, h * 0.12), true);
     drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.81, bw, Math.max(36, h * 0.09), false);
@@ -2892,6 +3045,8 @@
       },
       anim: function () { return player ? { name: player.anim, time: player.animTime } : null; },
       say: say,
+      lives: function () { return echoes; },
+      pickups: function () { return PICKUPS; },
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       screenPos: function () {

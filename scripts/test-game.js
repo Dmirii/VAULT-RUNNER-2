@@ -257,6 +257,7 @@ function main() {
     pp.x = cp.x;
     pp.y = cp.y;
     pp.hp = 2;
+    pp.vy = 0;
     game.tick(1 / 60);
     assert(cp.active, 'checkpoint activates');
     assert(pp.spawnX === cp.x, 'spawn moves to checkpoint');
@@ -375,6 +376,122 @@ function main() {
     assert(game.enemies().some(e => e.type === type), 'sector enemy present: ' + type);
   }
   assert(game.enemies().some(e => e.type === 'shielder' && e.hp > 1), 'shield bearers take two hits');
+
+  // --- what the runner picks up -------------------------------------------
+  // The economy is the reason to leave the straight line: credits are score,
+  // shards are focus, cells are health, ammo feeds the gun, an echo is a life.
+  game.start();
+  const pk = game.pickups();
+  for (const kind of ['coin', 'gem', 'cell', 'ammo', 'echo']) {
+    assert(pk[kind], 'pickup is defined: ' + kind);
+    assert(pk[kind].kind && pk[kind].label && pk[kind].color, 'pickup is described: ' + kind);
+  }
+  const kinds = Object.keys(pk).map(k => pk[k].kind).sort().join(',');
+  assert.strictEqual(kinds, 'ammo,credits,focus,health,life', 'five distinct pickup effects');
+
+  // Every level must carry all of them, and every one must be reachable: a
+  // pickup inside a block or floating over a pit is a reward nobody can take.
+  const pickLevel = game.level();
+  const counts = {};
+  for (const c of pickLevel.collectibles) counts[c.type] = (counts[c.type] || 0) + 1;
+  for (const kind of ['coin', 'gem', 'cell', 'ammo', 'echo']) {
+    assert(counts[kind] > 0, 'level carries ' + kind + ' pickups');
+  }
+  assert.strictEqual(counts.echo, 3, 'one spare body per sector');
+  const TILE = 48, ROWS = pickLevel.rows, GROUND = pickLevel.groundRow;
+  const tileAt = (tx, ty) => (tx < 0 || ty < 0 || tx >= pickLevel.width || ty >= ROWS)
+    ? 0 : pickLevel.tiles[ty * pickLevel.width + tx];
+  const isSolid = (tx, ty) => [1, 2, 4, 5].indexOf(tileAt(tx, ty)) >= 0;
+  for (const c of pickLevel.collectibles) {
+    assert(!isSolid(Math.floor(c.x / TILE), Math.floor(c.y / TILE)),
+      'pickup is not buried in a block: ' + c.type + ' @' + Math.round(c.x / TILE));
+    if (c.type === 'echo') {
+      // A spare body has to stand somewhere: solid ground directly under it.
+      assert(isSolid(Math.floor(c.x / TILE), Math.floor(c.y / TILE) + 1),
+        'echo stands on a ledge @' + Math.round(c.x / TILE));
+    }
+  }
+  // Nothing on the running lane may be skewered by a spike strip.
+  for (let tx = 0; tx < pickLevel.width; tx++) {
+    if (tileAt(tx, GROUND - 1) !== 3) continue;
+    assert(!pickLevel.collectibles.some(c => Math.abs(c.x - (tx + 0.5) * TILE) < 30 && c.y > (GROUND - 2) * TILE),
+      'no pickup grows out of a spike @' + tx);
+  }
+
+  // And the runner actually grabs them by running over them.
+  const lanePickups = pickLevel.collectibles
+    .map((c, i) => ({ c: c, i: i }))
+    .filter(o => o.c.type === 'cell' || o.c.type === 'ammo');
+  assert(lanePickups.length > 0, 'there is something to pick up on the ground');
+  for (const o of lanePickups) {
+    game.start();
+    const rp2 = game.player();
+    rp2.invuln = 60;
+    rp2.x = o.c.x - 90;
+    rp2.y = o.c.y + 6;
+    for (let f = 0; f < 90 && !game.level().collectibles[o.i].taken; f++) {
+      rp2.vx = 300;
+      game.tick(1 / 60);
+    }
+    assert(game.level().collectibles[o.i].taken, 'running into a ' + o.c.type + ' takes it');
+  }
+
+  // Effects, one at a time.
+  game.start();
+  let pc = game.player();
+  pc.x = pc.y = -5000;                     // park the runner off the pickup grid
+  pc.maxHp = 2; pc.hp = 1;
+  const scoreBefore = game.score();
+  const cellSpot = game.level().collectibles.find(c => c.type === 'cell');
+  game.level().collectibles.forEach(c => { c.taken = true; });
+  cellSpot.taken = false;
+  pc.x = cellSpot.x; pc.y = cellSpot.y;
+  game.tick(1 / 60);
+  assert.strictEqual(game.player().maxHp, 3, 'a health cell raises the ceiling');
+  assert.strictEqual(game.player().hp, 2, 'a health cell heals');
+  assert(game.score() > scoreBefore, 'a health cell scores');
+
+  game.start();
+  pc = game.player();
+  game.level().collectibles.forEach(c => { c.taken = true; });
+  pc.x = pc.y = -5000;
+  const beforeLives = game.lives();
+  const echoSpot = game.level().collectibles.find(c => c.type === 'echo');
+  echoSpot.taken = false;
+  pc.x = echoSpot.x; pc.y = echoSpot.y;
+  game.tick(1 / 60);
+  assert.strictEqual(game.lives(), beforeLives + 1, 'an echo is an extra life');
+
+  game.start();
+  pc = game.player();
+  game.level().collectibles.forEach(c => { c.taken = true; });
+  pc.x = pc.y = -5000;
+  const ammoSpot = game.level().collectibles.find(c => c.type === 'ammo');
+  ammoSpot.taken = false;
+  pc.x = ammoSpot.x; pc.y = ammoSpot.y;
+  game.tick(1 / 60);
+  assert(pc.reserve > 0, 'ammo with the blaster goes into the reserve');
+
+  // A spare body is a rewind to the checkpoint, not a free hit point, and it
+  // is spent one at a time.
+  game.start();
+  const dp = game.player();
+  const livesBefore = game.lives();
+  assert(livesBefore >= 1, 'the run starts with one spare body');
+  // Take one real hit too many: a hostile round at point blank.
+  const hit = () => {
+    const q = game.player();
+    q.invuln = 0;
+    q.hp = Math.min(q.hp, 1);
+    game.bullets().push({ x: q.x + 14, y: q.y, vx: -420, vy: 0, r: 6, friendly: false, life: 2, color: '#ff4d5a' });
+    game.tick(1 / 60);
+  };
+  hit();
+  let guard = 0;
+  while (game.state() === 'playing' && game.lives() === livesBefore && guard++ < 40) hit();
+  assert.strictEqual(game.lives(), livesBefore - 1, 'dying spends one spare body');
+  assert.strictEqual(game.player().hp, game.player().maxHp, 'the spare body comes back at full HP');
+  assert.strictEqual(game.state(), 'playing', 'the spare body keeps the run alive');
 
   // Audio API surface.
   assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');
