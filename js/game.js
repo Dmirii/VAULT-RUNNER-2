@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.6.0',
+      version: gen ? gen.version : '2.7.0',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -80,6 +80,8 @@
   let score = 0;
   let coins = 0;
   let gems = 0;
+  let echoes = 1;          // spare bodies: the only real "life"
+  let lifelineUsed = false; // the second chance has already been spent
   let deaths = 0;
   let best = 0;
   let newBest = false;
@@ -102,11 +104,31 @@
   let heroLine = '';
   let heroLineTime = 0;
   let heroLineKind = '';
+  // --- what the runner actually picks up ------------------------------------
+  // Three resources, three different decisions:
+  //   credits  -> score, nothing else. Junk money, like bottle caps.
+  //   shards   -> focus, so they extend the slow-motion budget.
+  //   cell     -> one body of health, and the only thing that raises max HP.
+  //   ammo     -> rounds for whatever is in his hands right now.
+  //   echo     -> a life. The story is about copies; a spare body is the loot
+  //               that belongs to it.
+  const PICKUPS = {
+    coin: { kind: 'credits', value: 1, score: 25, color: '#ffb84d', label: '+25', radius: 16 },
+    gem: { kind: 'focus', value: 25, score: 250, color: '#38e8ff', label: 'ФОКУС +25', radius: 18 },
+    cell: { kind: 'health', value: 1, score: 150, color: '#ff4d5a', label: '+HP', radius: 19 },
+    ammo: { kind: 'ammo', value: 6, score: 100, color: '#cfe9d8', label: '+6 ПАТРОНОВ', radius: 17 },
+    echo: { kind: 'life', value: 1, score: 500, color: '#b8ffe0', label: 'СЛЕПОК +1 ЖИЗНЬ', radius: 22 }
+  };
+
   const LINES = {
     start: ['Машина встала. Дальше — на своих.', 'Порт близко. Надо прорываться.'],
     hurt: ['Я ещё иду.', 'Не сейчас. Не здесь.', 'Ещё раз — и всё.'],
     shard: ['Ещё один.', 'В копилку.'],
     dodge: ['Вот так.', 'Мимо.'],
+    weapon: ['Это понадобится.', 'Прощайте, железки.', 'Ну, попробуем.'],
+    cell: ['Заживёт.', 'Ещё подержусь.'],
+    echo: ['Тело в запасе. Плохо это или хорошо — потом.'],
+    ammo: ['Патроны. Хоть что-то.'],
     finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.']
   };
   function say(kind) {
@@ -116,6 +138,31 @@
     heroLineKind = kind;
     heroLineTime = 3.4;
   }
+  // --- weapons --------------------------------------------------------------
+  // One trigger, three barrels, like Contra: the crate decides the tool, and
+  // the situation decides whether that was the right crate to open.
+  //   dps is per second, spread is degrees of shotgun cone, pierce lets a shot
+  //   pass through a whole line of enemies (the rail's whole point).
+  const WEAPONS = {
+    blaster: {
+      id: 'blaster', name: 'БЛАСТЕР', short: 'БЛАСТЕР',
+      damage: 1, cooldown: 0.22, speed: 760, radius: 4,
+      color: '#39ff88', ammoPerCrate: 0, spread: 0, pierce: false, kick: 1
+    },
+    shotgun: {
+      id: 'shotgun', name: 'ДРОБОВИК «КУВАЛДА»', short: 'ДРОБОВИК',
+      damage: 3, cooldown: 0.62, speed: 880, radius: 5,
+      color: '#ffb84d', ammoPerCrate: 16, spread: 26, pellets: 5,
+      pierce: false, falloff: 260, kick: 3
+    },
+    rail: {
+      id: 'rail', name: 'РЕЛЬСА «ИГЛА»', short: 'РЕЛЬСА',
+      damage: 4, cooldown: 0.95, speed: 1500, radius: 3,
+      color: '#38e8ff', ammoPerCrate: 10, spread: 0, pierce: true, kick: 4
+    }
+  };
+  const WEAPON_ORDER = ['blaster', 'shotgun', 'rail'];
+
   const LEGEND_SECONDS = 9;
   const LEGEND = {
     kicker: 'ПРОТОКОЛ ARGON ЗАВЕРШЁН',
@@ -232,6 +279,9 @@
       landTimer: 0,
       hurtTimer: 0,
       muzzleTimer: 0,
+      weapon: 'blaster',
+      ammo: 0,
+      volley: [],
       spawnX: level.spawnX,
       spawnY: level.spawnY,
       checkpoint: 0
@@ -294,6 +344,8 @@
     coins = 0;
     gems = 0;
     deaths = 0;
+    echoes = 1;          // one spare body from the start
+    lifelineUsed = false;
     newBest = false;
     levelTime = 0;
     say('start');
@@ -352,6 +404,38 @@
     camera.flash = 0.7;
     burst(player.x, player.y, '#ff4d5a', 20, 260);
     if (player.hp <= 0) {
+      // A spare body is a rewind, not an extra hit point: the run continues
+      // from the checkpoint with the level's damage already done to the world
+      // (opened crates stay open), so it cannot be used to farm anything.
+      if (echoes > 0) {
+        echoes--;
+        say('echo');
+        camera.flash = 1;
+        A.checkpoint();
+        player.x = player.spawnX;
+        player.y = player.spawnY;
+        player.vx = 0;
+        player.vy = 0;
+        player.hp = player.maxHp;
+        player.focus = Math.max(player.focus, 60);
+        player.invuln = 2.2;
+        player.matrix = false;
+        A.matrix(false);
+        camera.x = Math.max(0, player.x - viewW * 0.35);
+        addFloater('СЛЕПОК · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
+        burst(player.x, player.y, '#b8ffe0', 30, 300);
+        return;
+      }
+      // One honest second chance per run, on top of the echo bodies.
+      if (!lifelineUsed) {
+        lifelineUsed = true;
+        player.hp = Math.max(1, Math.ceil(player.maxHp / 2));
+        player.invuln = 2.4;
+        addFloater('ВТОРОЕ ДЫХАНИЕ', player.x, player.y - 50, '#39ff88');
+        burst(player.x, player.y, '#39ff88', 26, 280);
+        camera.flash = 1;
+        return;
+      }
       deaths++;
       if (player.matrix) matrixOff();
       if (score > best) { best = score; saveBest(best); newBest = true; }
@@ -373,6 +457,53 @@
     player.matrix = false;
     A.matrix(false);
     camera.x = Math.max(0, player.x - viewW * 0.35);
+  }
+
+  // One place for "what does this pickup do", so the HUD, the world and the
+  // tests can never drift apart.
+  function applyPickup(type, def, p) {
+    const d = def || PICKUPS[type];
+    if (!d) return false;
+    score += d.score || 0;
+    switch (d.kind) {
+      case 'credits':
+        coins += d.value;
+        A.coin();
+        break;
+      case 'focus':
+        gems += d.value;
+        p.focus = Math.min(p.maxFocus, p.focus + d.value);
+        A.gem();
+        break;
+      case 'health':
+        // A health cell does two things: heals, and raises the ceiling. Past
+        // three bodies the game would stop being tense, so the cap is 5.
+        p.maxHp = Math.min(5, p.maxHp + (p.maxHp < 5 ? 1 : 0));
+        p.hp = Math.min(p.maxHp, p.hp + d.value);
+        A.gem();
+        break;
+      case 'ammo': {
+        const w = weaponStats();
+        if (w.id === 'blaster') {
+          // No gun yet: the rounds go into the first crate's clip instead of
+          // being wasted, so early ammo is not a dead pickup.
+          p.reserve = Math.min(40, (p.reserve || 0) + d.value);
+          addFloater('+ПАТРОНЫ В ЗАПАС', p.x, p.y - 44, d.color);
+        } else {
+          p.ammo = Math.min(w.ammoPerCrate * 2, p.ammo + d.value);
+        }
+        break;
+      }
+      case 'life':
+        echoes = Math.min(3, echoes + d.value);
+        A.checkpoint();
+        break;
+    }
+    burst(p.x, p.y - 6, d.color, d.kind === 'life' ? 22 : 10, 140);
+    addFloater(d.label, p.x, p.y - 44, d.color);
+    if (d.kind === 'health' && p.hp >= p.maxHp) say('cell');
+    if (d.kind === 'life') say('echo');
+    return true;
   }
 
   function addFloater(text, x, y, color) {
@@ -571,23 +702,87 @@
     }
   }
 
+  function weaponStats() {
+    return WEAPONS[player && player.weapon] || WEAPONS.blaster;
+  }
+
+  // Weapon crates hand over the barrel and a clip. Ammo is per weapon and does
+  // not carry over: a found shotgun is a burst of power, not an upgrade you
+  // hoard, which keeps the crates as decisions instead of collectibles.
+  function takeWeapon(id) {
+    if (!WEAPONS[id] || !player) return false;
+    player.weapon = id;
+    player.ammo = WEAPONS[id].ammoPerCrate;
+    player.volley = [];
+    if (player.fireCooldown < 0.12) player.fireCooldown = 0.12;
+    return true;
+  }
+
+  function spendAmmo() {
+    const w = weaponStats();
+    if (w.id === 'blaster') return true;
+    if (player.ammo > 0) {
+      player.ammo--;
+      if (player.ammo === 0) {
+        // Dry: fall back to the blaster instead of a dead trigger. The player
+        // never stands there clicking an empty gun.
+        const back = WEAPONS.blaster;
+        addFloater(back.short, player.x, player.y - 52, back.color);
+        player.weapon = 'blaster';
+        player.volley = [];
+      }
+      return true;
+    }
+    player.weapon = 'blaster';
+    return true;
+  }
+
   function fire() {
     if (state !== 'playing' || player.fireCooldown > 0) return;
-    player.fireCooldown = 0.22;
-    player.muzzleTimer = 0.12;
+    const w = weaponStats();
+    player.fireCooldown = w.cooldown;
+    player.muzzleTimer = w.id === 'rail' ? 0.2 : 0.12;
     const bx = player.x + player.dir * 24;
     const by = player.y - 8;
-    bullets.push({
-      x: bx, y: by,
-      vx: player.dir * 760,
-      vy: 0,
-      r: 4,
-      friendly: true,
-      life: 1.1,
-      color: '#39ff88'
-    });
+
+    if (w.id === 'shotgun') {
+      // A cone of pellets, each with its own life: in close it is three damage,
+      // at range the pellets drift apart and most of them miss.
+      const pellets = w.pellets || 5;
+      for (let i = 0; i < pellets; i++) {
+        const t = pellets === 1 ? 0 : (i / (pellets - 1)) * 2 - 1;
+        const angle = (t * w.spread * Math.PI) / 180;
+        bullets.push({
+          x: bx, y: by,
+          vx: Math.cos(angle) * w.speed * player.dir,
+          vy: Math.sin(angle) * w.speed,
+          r: w.radius, friendly: true, life: 0.42,
+          damage: w.damage, pierce: false, hit: [],
+          color: w.color
+        });
+      }
+    } else if (w.id === 'rail') {
+      // One long, thin, piercing round with a visible trail.
+      bullets.push({
+        x: bx, y: by,
+        vx: player.dir * w.speed, vy: 0,
+        r: w.radius, friendly: true, life: 0.9,
+        damage: w.damage, pierce: true, hit: [], length: 42,
+        color: w.color
+      });
+    } else {
+      bullets.push({
+        x: bx, y: by,
+        vx: player.dir * w.speed, vy: 0,
+        r: w.radius, friendly: true, life: 1.1,
+        damage: w.damage, pierce: false, hit: [],
+        color: w.color
+      });
+    }
+    spendAmmo();
+    camera.shake = Math.max(camera.shake, w.kick);
     A.shoot();
-    burst(bx, by, '#9ce6b8', 3, 70);
+    burst(bx, by, w.color, w.id === 'blaster' ? 3 : 6, 70 + w.kick * 12);
   }
 
   // --- update --------------------------------------------------------------
@@ -723,31 +918,25 @@
     if (p.y > W.ROWS * TILE + 120) killPlayer('fall');
     if (hazardAt(p.x, p.y, p.w * 0.7, p.h * 0.7)) killPlayer('spikes');
 
-    // Collectibles
+    // Pickups
     const list = level.collectibles;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (c.taken) continue;
-      if (Math.abs(c.x - p.x) < 30 && Math.abs(c.y - p.y) < 38) {
+      const def = PICKUPS[c.type];
+      if (!def) continue;
+      // The art is 11-22 px; the pick-up radius has to be a friendly circle
+      // around the body, not the sprite's exact box, or half the coins in a
+      // jump arc are missed.
+      const r = def.radius || 18;
+      if (Math.abs(c.x - p.x) < 30 + r * 0.4 && Math.abs(c.y - p.y) < 34 + r * 0.4) {
         c.taken = true;
-        if (c.type === 'coin') {
-          coins++;
-          score += 25;
-          A.coin();
-          burst(c.x, c.y, '#ffb84d', 8, 110);
-          addFloater('+25', c.x, c.y - 10, '#ffb84d');
-        } else {
-          gems++;
-          score += 250;
-          p.focus = Math.min(p.maxFocus, p.focus + 25);
-          A.gem();
-          burst(c.x, c.y, '#38e8ff', 16, 160);
-          addFloater('ФОКУС +25', c.x, c.y - 10, '#38e8ff');
-        }
+        applyPickup(c.type, def, p);
       }
     }
 
-    // Checkpoints
+    // Checkpoints. Reaching one saves the run, heals a body and fills the
+    // focus, so a long stretch without one is the real risk.
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cp = level.checkpoints[i];
       if (!cp.active && Math.abs(cp.x - p.x) < 36 && Math.abs(cp.y - p.y) < 60) {
@@ -761,6 +950,25 @@
         A.checkpoint();
         addFloater('ЧЕКПОИНТ · +HP', cp.x, cp.y - 56, '#39ff88');
         burst(cp.x, cp.y - 30, '#39ff88', 18, 170);
+      }
+    }
+
+    // Weapon crates
+    const crates = level.crates || [];
+    for (let i = 0; i < crates.length; i++) {
+      const c = crates[i];
+      if (c.open) continue;
+      // The crate sits its own height above the floor and the runner's centre
+      // is a body above it, so the vertical window has to span both.
+      if (Math.abs(c.x - p.x) < 40 && Math.abs(c.y - p.y) < 90) {
+        c.open = true;
+        takeWeapon(c.weapon);
+        score += 100;
+        const w = WEAPONS[c.weapon];
+        addFloater(w.short + ' · ' + w.ammoPerCrate, c.x, c.y - 58, w.color);
+        burst(c.x, c.y - 18, w.color, 22, 200);
+        A.gem();
+        say('weapon');
       }
     }
 
@@ -784,6 +992,59 @@
           if (!solidAt(aheadTx, footTy)) e.dir *= -1;
         }
         if (e.x === oldX && Math.abs(e.vx) < 1) e.dir *= -1;
+      } else if (e.type === 'turret') {
+        // Sentry: cannot move, so it is pure position control. Three-round
+        // burst, never inside stabbing distance.
+        e.phase += wdt * 3;
+        const dist = Math.abs(e.x - p.x);
+        e.telegraph = Math.max(0, (e.telegraph || 0) - wdt);
+        if (e.burst > 0) {
+          e.burstTimer = (e.burstTimer || 0) - wdt;
+          if (e.burstTimer <= 0) {
+            e.burst--;
+            e.burstTimer = 0.16;
+            bullets.push({
+              x: e.x, y: e.y - 8,
+              vx: Math.sign(p.x - e.x) * 300, vy: 0,
+              r: 4, friendly: false, life: 2.6, color: '#ff8e3c'
+            });
+            A.enemyShoot();
+          }
+        } else {
+          e.shootTimer -= wdt;
+          if (e.shootTimer <= 0 && dist < 520 && dist > 60 && hasLineOfSight(e.x, e.y, p.x, p.y)) {
+            e.shootTimer = 2.4;
+            e.telegraph = 0.5;
+            e.burst = 3;
+            e.burstTimer = 0.5;
+          }
+        }
+      } else if (e.type === 'shielder') {
+        // Shield up front: walk him down, then make the player go over or
+        // around. Never bounces off a wall forever.
+        e.vy += W.GRAVITY * wdt;
+        e.vx = e.dir * 34;
+        moveBody(e, wdt, false);
+        if (e.vx === 0) e.dir *= -1;
+        if (e.onGround) {
+          const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 6)) / TILE);
+          const footTy = Math.floor((e.y + e.h / 2 + 8) / TILE);
+          if (!solidAt(aheadTx, footTy)) e.dir *= -1;
+        }
+      } else if (e.type === 'hound') {
+        // Hunting drone: keeps pace, dips to head height, lunges on cooldown.
+        e.phase += wdt * 3.4;
+        const chase = Math.sign(p.x - e.x) || 1;
+        e.dir = chase;
+        e.vx += (chase * 190 - e.vx) * Math.min(1, wdt * 2.2);
+        e.x += e.vx * wdt;
+        e.lunge = Math.max(0, (e.lunge || 0) - wdt);
+        const targetY = p.y - 26 - Math.sin(e.phase) * 10;
+        e.y += (targetY - e.y) * Math.min(1, wdt * 2.6);
+        if (Math.abs(e.x - p.x) < 170 && e.lunge <= 0 && Math.random() < wdt * 0.9) {
+          e.lunge = 0.5;
+          e.vx = chase * 420;
+        }
       } else {
         e.phase += wdt * 2.1;
         e.x += e.vx * wdt;
@@ -821,10 +1082,11 @@
           e.alive = false;
           p.vy = -560;
           p.jumps = Math.max(0, p.jumps - 1);
-          score += e.type === 'drone' ? 200 : 150;
+          const smash = e.type === 'drone' || e.type === 'hound' ? 200 : e.type === 'turret' ? 250 : 150;
+          score += smash;
           A.stomp();
           burst(e.x, e.y, '#39ff88', 18, 220);
-          addFloater('+' + (e.type === 'drone' ? 200 : 150), e.x, e.y - 20, '#39ff88');
+          addFloater('+' + smash, e.x, e.y - 20, '#39ff88');
         } else {
           killPlayer('enemy');
           if (state !== 'playing') return;
@@ -842,14 +1104,35 @@
         for (let j = 0; j < enemies.length; j++) {
           const e = enemies[j];
           if (!e.alive) continue;
+          if (b.hit && b.hit.indexOf(e) >= 0) continue;
           if (Math.abs(b.x - e.x) < e.w / 2 + 6 && Math.abs(b.y - e.y) < e.h / 2 + 6) {
-            e.alive = false;
-            b.life = 0;
-            score += e.type === 'drone' ? 200 : 150;
-            A.stomp();
-            burst(e.x, e.y, '#39ff88', 18, 220);
-            addFloater('+' + (e.type === 'drone' ? 200 : 150), e.x, e.y - 20, '#39ff88');
-            break;
+            // The shield walker eats frontal fire; it is a movement problem, not
+            // a damage problem, unless you get close or bring the rail.
+            const shielded = e.type === 'shielder' && Math.sign(b.vx) !== e.dir;
+            if (shielded) {
+              b.hit.push(e);
+              e.hurtFlash = 0.12;
+              A.enemyShoot();
+              burst(b.x, b.y, '#9fb3ac', 5, 90);
+              if (!b.pierce) b.life = 0;
+              continue;
+            }
+            e.hp = (e.hp == null ? 1 : e.hp) - (b.damage || 1);
+            e.hurtFlash = 0.16;
+            if (b.hit) b.hit.push(e);
+            if (e.hp <= 0) {
+              e.alive = false;
+              e.deathTimer = 0.35;
+              const reward = e.type === 'drone' || e.type === 'hound' ? 200 : e.type === 'turret' ? 250 : 150;
+              score += reward;
+              A.stomp();
+              burst(e.x, e.y, '#39ff88', 18, 220);
+              addFloater('+' + reward, e.x, e.y - 20, '#39ff88');
+            } else {
+              burst(b.x, b.y, '#ffb84d', 6, 120);
+              A.enemyShoot();
+            }
+            if (!b.pierce) { b.life = 0; break; }
           }
         }
         if (solidAt(Math.floor(b.x / TILE), Math.floor(b.y / TILE))) {
@@ -1367,7 +1650,11 @@
     const groundY = (level.groundRow || 10) * TILE;
     const p = worldToScreen(level.spawnX - 3.75 * TILE, groundY);
     const s = TILE * scale;
-    const dw = s * 4.35;
+    // Scale is set by the roof, not by the length: the runner's body is 46
+    // world units, a muscle car's roof is about 0.8 of a standing man, and the
+    // art is 900x245, so 3 tiles wide lands the roof on his shoulder instead of
+    // towering over him (4.35 tiles made it read as a bus).
+    const dw = s * 3.0;
     const dh = dw * (wreckSprite.naturalHeight / wreckSprite.naturalWidth);
     if (p.x > cw + 60 || p.x + dw < -60) return;
     const t = time;
@@ -1499,47 +1786,177 @@
     }
   }
 
+  // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
+  // can never exist in the world without a look.
   function drawCollectibles() {
     const list = level.collectibles;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (c.taken) continue;
-      if (c.x < camera.x - 80 || c.x > camera.x + viewW + 80) continue;
-      const p = worldToScreen(c.x, c.y + Math.sin(time * 3 + i) * 4);
-      const r = (c.type === 'gem' ? 11 : 9) * scale;
+      const def = PICKUPS[c.type];
+      if (!def) continue;
+      if (c.x < camera.x - 90 || c.x > camera.x + viewW + 90) continue;
+      const bob = Math.sin(time * (c.type === 'echo' ? 1.8 : 3) + i) * (c.type === 'echo' ? 5 : 4);
+      const p = worldToScreen(c.x, c.y + bob);
+      const r = 9 * scale;
       ctx.save();
-      ctx.shadowColor = c.type === 'gem' ? '#38e8ff' : '#ffb84d';
-      ctx.shadowBlur = 14 * scale;
-      if (c.type === 'gem') {
-        ctx.fillStyle = '#38e8ff';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r);
-        ctx.lineTo(p.x + r * 0.8, p.y);
-        ctx.lineTo(p.x, p.y + r);
-        ctx.lineTo(p.x - r * 0.8, p.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.7)';
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r * 0.6);
-        ctx.lineTo(p.x + r * 0.3, p.y);
-        ctx.lineTo(p.x, p.y + r * 0.25);
-        ctx.lineTo(p.x - r * 0.3, p.y);
-        ctx.closePath();
-        ctx.fill();
-      } else {
+      if (def.kind === 'credits') {
+        // bottle-cap money: a brass disc with a notched rim
         const spin = 0.3 + 0.7 * Math.abs(Math.cos(time * 5 + i));
-        ctx.fillStyle = '#ffb84d';
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 10 * scale;
+        ctx.fillStyle = def.color;
         ctx.beginPath();
         ctx.ellipse(p.x, p.y, r * spin, r, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffe3b0';
+        ctx.fillStyle = '#3a2a0d';
         ctx.beginPath();
-        ctx.ellipse(p.x, p.y, r * 0.45 * spin, r * 0.55, 0, 0, Math.PI * 2);
+        ctx.ellipse(p.x, p.y, r * 0.52 * spin, r * 0.52, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = def.color;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, r * 0.3 * spin, r * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (def.kind === 'focus') {
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 14 * scale;
+        ctx.fillStyle = def.color;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r * 1.15);
+        ctx.lineTo(p.x + r * 0.85, p.y);
+        ctx.lineTo(p.x, p.y + r * 1.15);
+        ctx.lineTo(p.x - r * 0.85, p.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r * 0.7);
+        ctx.lineTo(p.x + r * 0.3, p.y);
+        ctx.lineTo(p.x, p.y + r * 0.3);
+        ctx.lineTo(p.x - r * 0.3, p.y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (def.kind === 'health') {
+        // a med cell: red cross on a dark capsule, readable at 12 px
+        const w = r * 1.5;
+        const h = r * 1.9;
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 14 * scale;
+        ctx.fillStyle = '#241010';
+        roundRect(p.x - w / 2, p.y - h / 2, w, h, 3 * scale);
+        ctx.fill();
+        ctx.strokeStyle = def.color;
+        ctx.lineWidth = 1.6 * scale;
+        ctx.stroke();
+        ctx.fillStyle = def.color;
+        const t = r * 0.36;
+        ctx.fillRect(p.x - t / 2, p.y - r * 0.55, t, r * 1.1);
+        ctx.fillRect(p.x - r * 0.55, p.y - t / 2, r * 1.1, t);
+      } else if (def.kind === 'ammo') {
+        // a box of rounds: two brass cartridges poking out
+        const w = r * 1.7;
+        const h = r * 1.25;
+        ctx.shadowColor = '#9ce6b8';
+        ctx.shadowBlur = 10 * scale;
+        ctx.fillStyle = '#1d1a12';
+        roundRect(p.x - w / 2, p.y - h / 2, w, h, 2 * scale);
+        ctx.fill();
+        ctx.strokeStyle = '#cfe9d8';
+        ctx.lineWidth = 1.2 * scale;
+        ctx.stroke();
+        ctx.fillStyle = '#ffb84d';
+        ctx.fillRect(p.x - w * 0.3, p.y - h * 0.72, w * 0.22, h * 0.8);
+        ctx.fillRect(p.x + w * 0.08, p.y - h * 0.72, w * 0.22, h * 0.8);
+      } else if (def.kind === 'life') {
+        // an echo: a ghost copy of him, small, breathing, half in code
+        const hh = 26 * scale;
+        ctx.globalAlpha = 0.55 + 0.25 * Math.sin(time * 3 + i);
+        ctx.shadowColor = def.color;
+        ctx.shadowBlur = 20 * scale;
+        if (!window.RunnerArt || !window.RunnerArt.draw ||
+            !window.RunnerArt.draw(ctx, 'idle', time * 60 + i * 200, p.x, p.y - hh * 0.2, hh, hh, false, 1, def.color)) {
+          ctx.fillStyle = def.color;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, r * 0.8, r * 1.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
       ctx.restore();
     }
+  }
+
+  function drawCrates() {
+    const list = level.crates || [];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (p_crateOffscreen(c)) continue;
+      const p = worldToScreen(c.x, c.y);
+      const s = scale;
+      const w = 34 * s;
+      const h = 26 * s;
+      const wdef = WEAPONS[c.weapon];
+      ctx.save();
+      if (c.open) {
+        // opened: the lid lies flat and the glow is gone, so a cleared crate
+        // never looks like a missed one
+        ctx.globalAlpha = 0.42;
+        ctx.fillStyle = '#1a2418';
+        roundRect(p.x - w / 2, p.y - h * 0.55, w, h * 0.55, 3 * s);
+        ctx.fill();
+        ctx.strokeStyle = '#3a4a3a';
+        ctx.lineWidth = 1.2 * s;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p.x - w / 2, p.y - h * 0.55);
+        ctx.lineTo(p.x + w / 2, p.y - h * 0.2);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+      const bob = Math.sin(time * 2.4 + i) * 2 * s;
+      ctx.translate(0, bob);
+      ctx.shadowColor = wdef.color;
+      ctx.shadowBlur = 18 * s;
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2, w * 0.52, 4 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#14200f';
+      roundRect(p.x - w / 2, p.y - h, w, h, 3 * s);
+      ctx.fill();
+      ctx.strokeStyle = wdef.color;
+      ctx.lineWidth = 1.8 * s;
+      ctx.stroke();
+      // stencilled code on the lid
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = wdef.color;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(p.x - w * 0.2, p.y - h * 0.62, w * 0.4, 2 * s);
+      ctx.fillRect(p.x - w * 0.2, p.y - h * 0.42, w * 0.24, 2 * s);
+      ctx.globalAlpha = 1;
+      // the weapon silhouette on the front of the box
+      ctx.strokeStyle = wdef.color;
+      ctx.lineWidth = 2 * s;
+      ctx.beginPath();
+      if (c.weapon === 'rail') {
+        ctx.moveTo(p.x - w * 0.28, p.y - h * 0.2);
+        ctx.lineTo(p.x + w * 0.28, p.y - h * 0.2);
+        ctx.moveTo(p.x + w * 0.2, p.y - h * 0.2);
+        ctx.lineTo(p.x + w * 0.2, p.y - h * 0.05);
+      } else {
+        ctx.moveTo(p.x - w * 0.26, p.y - h * 0.18);
+        ctx.lineTo(p.x + w * 0.26, p.y - h * 0.18);
+        ctx.moveTo(p.x + w * 0.05, p.y - h * 0.18);
+        ctx.lineTo(p.x + w * 0.05, p.y - h * 0.05);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function p_crateOffscreen(c) {
+    return c.x < camera.x - 90 || c.x > camera.x + viewW + 90;
   }
 
   function drawCheckpoints() {
@@ -1781,6 +2198,86 @@
         ctx.globalAlpha = 0.6;
         ctx.fillRect(-w * 0.36, h * 0.36, w * 0.22, 4 * s);
         ctx.fillRect(w * 0.14, h * 0.36, w * 0.22, 4 * s);
+      } else if (e.type === 'turret') {
+        // Sentry: a squat tripod with a single lens that brightens before the
+        // burst, so the telegraph is visible without reading the code.
+        const w = e.w * s;
+        const h = e.h * s;
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.7, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#ff8e3c';
+        ctx.lineWidth = 2 * s;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.5, h / 2); ctx.lineTo(-w * 0.2, -h * 0.1);
+        ctx.moveTo(w * 0.5, h / 2); ctx.lineTo(w * 0.2, -h * 0.1);
+        ctx.stroke();
+        ctx.fillStyle = '#1d2118';
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.46, -h * 0.06);
+        ctx.lineTo(w * 0.46, -h * 0.06);
+        ctx.lineTo(w * 0.3, -h * 0.5);
+        ctx.lineTo(-w * 0.3, -h * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#ff8e3c';
+        ctx.lineWidth = 1.4 * s;
+        ctx.stroke();
+        const hot = e.telegraph > 0 || e.burst > 0;
+        ctx.fillStyle = hot ? '#fff3c4' : '#ff8e3c';
+        ctx.shadowColor = '#ff8e3c';
+        ctx.shadowBlur = (hot ? 18 : 8) * s;
+        ctx.beginPath(); ctx.arc(e.dir * w * 0.1, -h * 0.26, (hot ? 4.5 : 3) * s, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+      } else if (e.type === 'shielder') {
+        // Shield bearer: the plate is drawn on his facing side, which is
+        // exactly the side bullets bounce off.
+        const w = e.w * s;
+        const h = e.h * s;
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.62, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#221b12';
+        roundRect(-w / 2, -h / 2, w, h, 4 * s);
+        ctx.fill();
+        ctx.strokeStyle = '#c88a3a';
+        ctx.lineWidth = 1.6 * s;
+        ctx.stroke();
+        ctx.fillStyle = '#5a4325';
+        roundRect(e.dir * (w * 0.34) - w * 0.12, -h * 0.44, w * 0.24, h * 0.86, 3 * s);
+        ctx.fill();
+        ctx.strokeStyle = '#ffcf8a';
+        ctx.lineWidth = 1.2 * s;
+        ctx.stroke();
+        ctx.fillStyle = '#39ff88';
+        ctx.globalAlpha = 0.7;
+        ctx.fillRect(e.dir * w * 0.16 - 2 * s, -h * 0.3, 4 * s, 3 * s);
+        ctx.globalAlpha = 1;
+      } else if (e.type === 'hound') {
+        // Hunting drone: low, long, with a slicing wake. It reads as a blade
+        // with an engine, which is the whole point of the third sector.
+        const w = e.w * s;
+        const h = e.h * s;
+        ctx.fillStyle = '#1b0f0c';
+        ctx.strokeStyle = '#ff4d5a';
+        ctx.lineWidth = 1.6 * s;
+        ctx.beginPath();
+        ctx.moveTo(e.dir * w * 0.5, 0);
+        ctx.lineTo(-e.dir * w * 0.18, -h * 0.5);
+        ctx.lineTo(-e.dir * w * 0.46, 0);
+        ctx.lineTo(-e.dir * w * 0.18, h * 0.5);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = e.lunge > 0 ? '#ffffff' : '#ff4d5a';
+        ctx.shadowColor = '#ff4d5a';
+        ctx.shadowBlur = 12 * s;
+        ctx.beginPath(); ctx.arc(e.dir * w * 0.22, 0, (e.lunge > 0 ? 5 : 3.4) * s, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+        // thruster trail
+        ctx.strokeStyle = 'rgba(255,120,90,0.5)';
+        ctx.lineWidth = 2 * s;
+        ctx.beginPath();
+        ctx.moveTo(-e.dir * w * 0.42, 0);
+        ctx.lineTo(-e.dir * (w * 0.42 + 16 * (0.6 + Math.sin(time * 20) * 0.4)) * 1, 0);
+        ctx.stroke();
       } else {
         const w = e.w * s;
         const h = e.h * s;
@@ -1810,6 +2307,29 @@
       const b = bullets[i];
       const p = worldToScreen(b.x, b.y);
       ctx.save();
+      if (b.length) {
+        // rail round: a needle with a long bright tail, so the pierce is
+        // readable as one line through several enemies
+        const dir = Math.sign(b.vx) || 1;
+        const tail = b.length * scale;
+        const grad = ctx.createLinearGradient(p.x - dir * tail, p.y, p.x, p.y);
+        grad.addColorStop(0, 'rgba(56,232,255,0)');
+        grad.addColorStop(1, b.color);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 3 * scale;
+        ctx.beginPath();
+        ctx.moveTo(p.x - dir * tail, p.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.fillStyle = '#dffcff';
+        ctx.shadowColor = b.color;
+        ctx.shadowBlur = 16 * scale;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 7 * scale, 2 * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
       ctx.strokeStyle = b.color;
       ctx.lineWidth = b.r * scale * 0.7;
       ctx.globalAlpha = 0.45;
@@ -2080,9 +2600,10 @@
 
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
-    text('СЧЁТ ' + score, pad, top + 80, 13, '#d7f5e1', 'left', 800);
-    text('₵ ' + coins + '  ◆ ' + gems, pad, top + 100, 12, '#ffb84d', 'left', 700);
-    text('РЕКОРД ' + Math.max(best, score), pad, top + 119, 10, '#76a686', 'left', 700);
+    drawWeaponChip(pad, top + 62, 150);
+    text('СЧЁТ ' + score, pad, top + 96, 13, '#d7f5e1', 'left', 800);
+    text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 116, 12, '#ffb84d', 'left', 700);
+    text('РЕКОРД ' + Math.max(best, score), pad, top + 135, 10, '#76a686', 'left', 700);
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
     const sector = currentSector();
@@ -2104,7 +2625,7 @@
     // to the middle of the screen, so the label drops below it instead of
     // colliding with the HP bar and the track name.
     const wideHud = cw >= 640;
-    const statusY = top + (wideHud ? 20 : 142);
+    const statusY = top + (wideHud ? 20 : 156);
     if (player.matrix) {
       text('◉ ЦИФРОВОЙ ФОКУС · 0.30×', cw / 2, statusY, wideHud ? 14 : 12, '#63f5d2', 'center', 900);
     } else if (player.dodge > 0) {
@@ -2116,6 +2637,42 @@
     }
 
     if (touch.enabled) drawTouchControls();
+  }
+
+  // Weapon + ammo, directly under the bars: the loadout has to be readable at a
+  // glance in a fight, and it also needs to be obvious the instant the blaster
+  // takes over because a clip ran dry.
+  function drawWeaponChip(x, y, w) {
+    const wdef = WEAPONS[player.weapon] || WEAPONS.blaster;
+    const h = 18;
+    ctx.save();
+    ctx.fillStyle = 'rgba(4,10,6,0.78)';
+    ctx.strokeStyle = wdef.color;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 1;
+    roundRect(x, y, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    text(wdef.short, x + 7, y + h * 0.5, 9, wdef.color, 'left', 800);
+    if (wdef.id === 'blaster') {
+      text('∞', x + w - 8, y + h * 0.5, 11, wdef.color, 'right', 800);
+    } else {
+      // pip bar: one pip per round, so a clip reads as "three left", not "17"
+      const n = player.ammo;
+      const pipW = 4;
+      const gap = 2;
+      const maxPips = Math.floor((w - 74) / (pipW + gap));
+      const shown = Math.min(n, maxPips);
+      for (let i = 0; i < shown; i++) {
+        ctx.fillStyle = wdef.color;
+        ctx.globalAlpha = 0.9;
+        ctx.fillRect(x + w - 8 - (shown - i) * (pipW + gap) + gap, y + h * 0.5 - 4, pipW, 8);
+      }
+      ctx.globalAlpha = 1;
+      if (n > maxPips) text('+' + (n - maxPips), x + w - 8, y + h * 0.5, 8, wdef.color, 'right', 700);
+    }
+    ctx.restore();
   }
 
   function drawTouchControls() {
@@ -2187,7 +2744,7 @@
       ['SPACE / ↑', 'ДВОЙНОЙ ПРЫЖОК'],
       ['SHIFT', 'ЗАМЕДЛЕНИЕ ВРЕМЕНИ'],
       ['SHIFT + ↓', 'MATRIX-УКЛОНЕНИЕ'],
-      ['ЛКМ / X', 'ИМПУЛЬСНЫЙ БЛАСТЕР']
+      ['ЛКМ / X', 'ОГОНЬ · СТВОЛ ИЗ ЯЩИКА']
     ];
     const startY = y + h * 0.4;
     for (let i = 0; i < lines.length; i++) {
@@ -2216,7 +2773,7 @@
     text('СИГНАЛ ПОТЕРЯН', cx, y + h * 0.15, Math.min(26, w * 0.06), '#ff4d5a', 'center', 900);
     text(String(score), cx, y + h * 0.31, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
     text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.42, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
-    text('МОНЕТЫ ' + coins + '   КРИСТАЛЛЫ ' + gems, cx, y + h * 0.52, 12, '#9ce6b8', 'center', 700);
+    text('₵ ' + coins + '   ◆ ' + gems + '   ✚ ' + echoes, cx, y + h * 0.52, 12, '#9ce6b8', 'center', 700);
     const bw = w * 0.68;
     drawButton('restart', 'ЕЩЁ РАЗ', cx - bw / 2, y + h * 0.64, bw, Math.max(44, h * 0.12), true);
     drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.81, bw, Math.max(36, h * 0.09), false);
@@ -2277,6 +2834,7 @@
     drawBeacons();
     drawTiles();
     drawWreck();
+    drawCrates();
     drawCheckpoints();
     drawFinish();
     drawCollectibles();
@@ -2477,6 +3035,8 @@
       tick: function (dt) { update(typeof dt === 'number' ? dt : 1 / 60); },
       touch: function () { return touch; },
       setTime: function (v) { levelTime = v; },
+      weapons: function () { return WEAPONS; },
+      takeWeapon: takeWeapon,
       setAnim: function (name, t) {
         if (!player) return false;
         player.anim = String(name || 'idle');
@@ -2485,6 +3045,8 @@
       },
       anim: function () { return player ? { name: player.anim, time: player.animTime } : null; },
       say: say,
+      lives: function () { return echoes; },
+      pickups: function () { return PICKUPS; },
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       screenPos: function () {
