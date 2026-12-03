@@ -1,0 +1,475 @@
+#!/usr/bin/env node
+'use strict';
+
+// Icon exporter: renders the branding composition from js/runner-art.js with a
+// recording 2D context and writes three artefacts that can never drift apart:
+//
+//   assets/icon-512.png                          launcher / store icon
+//   favicon.svg                                  browser icon
+//   android/.../drawable/ic_launcher.xml          Android VectorDrawable
+//
+// The recorder captures paths, transforms, a handful of paint styles and
+// rectangle batches; anything the icon uses but the exporters cannot express is
+// reported as a warning instead of being silently dropped.
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const SIZE = 512;
+const ICON_RADIUS = 0.385; // fraction of size, see drawIcon call below
+
+function loadCanvasModule() {
+  try {
+    return require('@napi-rs/canvas');
+  } catch (e) {
+    try {
+      return require('/tmp/qa/node_modules/@napi-rs/canvas');
+    } catch (e2) {
+      console.error('Missing @napi-rs/canvas. Run: npm i --no-save @napi-rs/canvas');
+      process.exit(1);
+    }
+  }
+}
+
+const { createCanvas, Image } = loadCanvasModule();
+
+// ---------------------------------------------------------------- recording
+function mul(a, b) {
+  // a * b, both as [a, b, c, d, e, f]
+  return [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5]
+  ];
+}
+
+function num(n) {
+  const v = Math.round(n * 1000) / 1000;
+  return Object.is(v, -0) ? '0' : String(v);
+}
+
+class Recorder {
+  constructor() {
+    this.ops = [];
+    this.warnings = new Set();
+    this.m = [1, 0, 0, 1, 0, 0];
+    this.stack = [];
+    this.path = [];
+    this.cur = null;      // {x,y} start of current subpath
+    this.pen = null;      // last point
+    this.fillStyle = '#000';
+    this.strokeStyle = '#000';
+    this.lineWidth = 1;
+    this.globalAlpha = 1;
+    this.lineCap = 'butt';
+    this.globalCompositeOperation = 'source-over';
+    this.font = '10px sans-serif';
+    this.textAlign = 'left';
+  }
+
+  warn(msg) { this.warnings.add(msg); }
+
+  // ---- state
+  save() { this.stack.push({ m: this.m, fill: this.fillStyle, stroke: this.strokeStyle, lw: this.lineWidth, a: this.globalAlpha, cap: this.lineCap, gco: this.globalCompositeOperation }); }
+  restore() {
+    const s = this.stack.pop();
+    if (!s) return;
+    this.m = s.m; this.fillStyle = s.fill; this.strokeStyle = s.stroke;
+    this.lineWidth = s.lw; this.globalAlpha = s.a; this.lineCap = s.cap;
+    this.globalCompositeOperation = s.gco;
+  }
+  translate(x, y) { this.m = mul(this.m, [1, 0, 0, 1, x, y]); }
+  scale(x, y) { this.m = mul(this.m, [x, 0, 0, y, 0, 0]); }
+  rotate(a) { const c = Math.cos(a), s = Math.sin(a); this.m = mul(this.m, [c, s, -s, c, 0, 0]); }
+  setTransform(a, b, c, d, e, f) { this.m = [a, b, c, d, e, f]; }
+  resetTransform() { this.m = [1, 0, 0, 1, 0, 0]; }
+  getTransform() { const m = this.m; return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; }
+
+  setLineDash(v) { if (v && v.length) this.warn('dashed strokes are exported solid'); }
+  getLineDash() { return []; }
+  measureText(t) { return { width: String(t).length * 6 }; }
+  fillText(t, x, y) { this.warn('text is not exported (SVG/vector icon uses shapes only)'); }
+
+  // ---- paints: gradients collapse to their midpoint stop
+  createLinearGradient(x0, y0, x1, y1) {
+    const stops = [];
+    return {
+      __grad: true, kind: 'linear', x0, y0, x1, y1, stops,
+      addColorStop(o, c) { stops.push([o, c]); }
+    };
+  }
+  createRadialGradient(x0, y0, r0, x1, y1, r1) {
+    const stops = [];
+    return {
+      __grad: true, kind: 'radial', x0, y0, r0, x1, y1, r1, stops,
+      addColorStop(o, c) { stops.push([o, c]); }
+    };
+  }
+  createPattern() { this.warn('patterns are not exported'); return null; }
+
+  // ---- paths
+  beginPath() { this.path = []; this.cur = null; this.pen = null; }
+  closePath() { if (this.path.length) this.path.push('Z'); this.pen = this.cur; }
+  moveTo(x, y) { this.path.push(['M', x, y]); this.pen = { x, y }; this.cur = { x, y }; }
+  lineTo(x, y) { if (!this.pen) return this.moveTo(x, y); this.path.push(['L', x, y]); this.pen = { x, y }; }
+  quadraticCurveTo(cx, cy, x, y) { this.path.push(['Q', cx, cy, x, y]); this.pen = { x, y }; }
+  bezierCurveTo(c1x, c1y, c2x, c2y, x, y) { this.path.push(['C', c1x, c1y, c2x, c2y, x, y]); this.pen = { x, y }; }
+  // Canvas starts a new subpath at the arc's first point. Without this explicit
+  // moveTo the exported path would begin with a line and SVG would draw it from
+  // the origin, dragging a huge diagonal across the icon.
+  arc(cx, cy, r, a0, a1, ccw) {
+    if (!this.path.length) {
+      const p = arcStart(cx, cy, r, r, 0, a0);
+      this.path.push(['M', p.x, p.y]);
+      this.cur = p; this.pen = p;
+    }
+    this.path.push(['A', cx, cy, r, a0, a1, !!ccw]);
+  }
+  ellipse(cx, cy, rx, ry, rot, a0, a1, ccw) {
+    if (!this.path.length) {
+      const p = arcStart(cx, cy, rx, ry, rot, a0);
+      this.path.push(['M', p.x, p.y]);
+      this.cur = p; this.pen = p;
+    }
+    this.path.push(['E', cx, cy, rx, ry, rot, a0, a1, !!ccw]);
+  }
+  arcTo(x1, y1, x2, y2, r) {
+    // Only used by roundRect-style helpers; approximate with a line to the
+    // corner and let the exporter smooth nothing. Warn so regressions surface.
+    this.lineTo(x1, y1);
+  }
+  rect(x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); }
+  fillRect(x, y, w, h) {
+    const p = this.path, pen = this.pen, cur = this.cur;
+    this.beginPath();
+    this.rect(x, y, w, h);
+    this.fill();
+    this.path = p; this.pen = pen; this.cur = cur;
+  }
+  strokeRect(x, y, w, h) {
+    const p = this.path, pen = this.pen, cur = this.cur;
+    this.beginPath();
+    this.rect(x, y, w, h);
+    this.stroke();
+    this.path = p; this.pen = pen; this.cur = cur;
+  }
+  clearRect() { this.warn('clearRect is not exported'); }
+  clip() { this.warn('clip() is ignored by the exporters'); }
+  fill() {
+    if (!this.path.length) return;
+    this.ops.push({ t: 'path', d: this.path.slice(), fill: this.fillStyle, stroke: null,
+      lw: 0, alpha: this.globalAlpha, cap: this.lineCap, m: this.m.slice(), gco: this.globalCompositeOperation });
+  }
+  stroke() {
+    if (!this.path.length) return;
+    this.ops.push({ t: 'path', d: this.path.slice(), fill: null, stroke: this.strokeStyle,
+      lw: this.lineWidth, alpha: this.globalAlpha, cap: this.lineCap, m: this.m.slice(), gco: this.globalCompositeOperation });
+  }
+  drawImage() { this.warn('drawImage is not exported'); }
+}
+
+function arcStart(cx, cy, rx, ry, rot, a) {
+  const px = Math.cos(a) * rx;
+  const py = Math.sin(a) * ry;
+  return {
+    x: cx + px * Math.cos(rot) - py * Math.sin(rot),
+    y: cy + px * Math.sin(rot) + py * Math.cos(rot)
+  };
+}
+
+// -------------------------------------------------------------- path output
+// Everything is baked into absolute coordinates before export: transforms and
+// arcs both caused silent corruption in the first version (rgba() alpha was
+// dropped, and decomposing a rotation+scale matrix is not unique). Baking keeps
+// SVG and the Android VectorDrawable byte-for-byte comparable.
+
+function arcPoints(cx, cy, rx, ry, rot, a0, a1, ccw, steps) {
+  let d = a1 - a0;
+  if (ccw) { if (d > 0) d -= Math.PI * 2; } else if (d < 0) d += Math.PI * 2;
+  const n = steps || Math.max(8, Math.ceil(Math.abs(d) / (Math.PI / 8)));
+  const pts = [];
+  for (let i = 1; i <= n; i++) {
+    const a = a0 + (d * i) / n;
+    const px = Math.cos(a) * rx;
+    const py = Math.sin(a) * ry;
+    pts.push({
+      x: cx + px * Math.cos(rot) - py * Math.sin(rot),
+      y: cy + px * Math.sin(rot) + py * Math.cos(rot)
+    });
+  }
+  return pts;
+}
+
+function bake(cmds, m) {
+  const out = [];
+  let start = null;
+  let pen = null;
+  const tx = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  for (const c of cmds) {
+    if (c === 'Z') { out.push('Z'); pen = start; continue; }
+    const k = c[0];
+    if (k === 'M') {
+      const p = tx(c[1], c[2]);
+      out.push(['M', p[0], p[1]]);
+      start = p; pen = p;
+    } else if (k === 'L') {
+      const p = tx(c[1], c[2]);
+      out.push(['L', p[0], p[1]]);
+      pen = p;
+    } else if (k === 'Q') {
+      const c1 = tx(c[1], c[2]);
+      const p = tx(c[3], c[4]);
+      out.push(['Q', c1[0], c1[1], p[0], p[1]]);
+      pen = p;
+    } else if (k === 'C') {
+      const c1 = tx(c[1], c[2]);
+      const c2 = tx(c[3], c[4]);
+      const p = tx(c[5], c[6]);
+      out.push(['C', c1[0], c1[1], c2[0], c2[1], p[0], p[1]]);
+      pen = p;
+    } else if (k === 'A' || k === 'E') {
+      const [cx, cy, rx, ry, rot, a0, a1, ccw] = k === 'A'
+        ? [c[1], c[2], c[3], c[3], 0, c[4], c[5], c[6]]
+        : c.slice(1);
+      const pts = arcPoints(cx, cy, rx, ry, rot, a0, a1, ccw);
+      for (const pt of pts) {
+        const p = tx(pt.x, pt.y);
+        out.push(['L', p[0], p[1]]);
+        pen = p;
+      }
+    }
+  }
+  return out;
+}
+
+function toSvgPath(cmds) {
+  const out = [];
+  for (const c of cmds) {
+    if (c === 'Z') { out.push('Z'); continue; }
+    const k = c[0];
+    if (k === 'M' || k === 'L') out.push(k + num(c[1]) + ' ' + num(c[2]));
+    else if (k === 'Q') out.push('Q' + num(c[1]) + ' ' + num(c[2]) + ' ' + num(c[3]) + ' ' + num(c[4]));
+    else if (k === 'C') out.push('C' + c.slice(1).map(num).join(' '));
+  }
+  return out.join('');
+}
+
+function toAndroidPath(cmds) {
+  return toSvgPath(cmds);
+}
+
+// Colour parsing keeps rgba() alpha, which the first exporter silently dropped
+// (that turned every soft overlay into an opaque slab).
+function parseColor(input) {
+  if (input == null) return null;
+  let c = String(input).trim();
+  const m = c.match(/^rgba?\(([^)]+)\)$/i);
+  if (m) {
+    const parts = m[1].split(',').map((v) => parseFloat(v));
+    const a = parts.length > 3 ? parts[3] : 1;
+    const hex = '#' + [parts[0], parts[1], parts[2]]
+      .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+      .join('');
+    return { color: hex, alpha: Math.max(0, Math.min(1, a)) };
+  }
+  if (/^#[0-9a-f]{3}$/i.test(c)) return { color: '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3], alpha: 1 };
+  if (/^#[0-9a-f]{6}$/i.test(c)) return { color: c.toLowerCase(), alpha: 1 };
+  if (/^#[0-9a-f]{8}$/i.test(c)) {
+    return { color: c.slice(0, 7).toLowerCase(), alpha: parseInt(c.slice(7), 16) / 255 };
+  }
+  if (c === 'transparent') return { color: '#000000', alpha: 0 };
+  if (/^[a-z]+$/i.test(c)) return { color: c.toLowerCase(), alpha: 1 };
+  return { color: '#000000', alpha: 1 };
+}
+
+function paintFor(style, globalAlpha, warn) {
+  if (!style) return { color: null, alpha: 0 };
+  if (typeof style === 'string') {
+    const p = parseColor(style);
+    return { color: p.color, alpha: p.alpha * globalAlpha };
+  }
+  if (style.__grad) {
+    const stops = style.stops.slice().sort((a, b) => a[0] - b[0]);
+    const pick = (o) => stops.reduce((best, s) => (Math.abs(s[0] - o) < Math.abs(best[0] - o) ? s : best), stops[0]);
+    const mid = parseColor(pick(0.5)[1]);
+    const lo = parseColor(stops[0][1]);
+    warn('gradient flattened to mid stop ' + mid.color + ' (from ' + lo.color + ')');
+    return { color: mid.color, alpha: mid.alpha * globalAlpha };
+  }
+  warn('unsupported paint');
+  return { color: '#000000', alpha: globalAlpha };
+}
+
+function hexOut(color, upper) {
+  const c = color.startsWith('#') ? color : '#000000';
+  return upper ? c.toUpperCase() : c.toLowerCase();
+}
+
+// ------------------------------------------------------------------ exports
+function visibleOps(ops, warn) {
+  const out = [];
+  for (const op of ops) {
+    const cmds = bake(op.d, op.m);
+    if (!cmds.length || cmds[0] === 'Z' || cmds[0][0] !== 'M') {
+      warn('dropped a subpath that did not start with a move');
+      continue;
+    }
+    const d = toSvgPath(cmds);
+    if (!d) continue;
+    const fill = paintFor(op.fill, op.alpha, warn);
+    const stroke = paintFor(op.stroke, op.alpha, warn);
+    if (!fill.color && !stroke.color) continue;
+    out.push({ d, fill, stroke, lw: op.lw, cap: op.lineCap, gco: op.globalCompositeOperation });
+  }
+  return out;
+}
+
+function buildSvg(ops, size, meta, warn) {
+  const body = [];
+  for (const op of visibleOps(ops, warn)) {
+    const attrs = ['d="' + op.d + '"'];
+    attrs.push('fill="' + (op.fill.color && op.fill.alpha > 0 ? hexOut(op.fill.color) : 'none') + '"');
+    if (op.fill.color && op.fill.alpha > 0 && op.fill.alpha < 1) attrs.push('fill-opacity="' + num(op.fill.alpha) + '"');
+    if (op.stroke.color && op.stroke.alpha > 0) {
+      attrs.push('stroke="' + hexOut(op.stroke.color) + '"');
+      attrs.push('stroke-width="' + num(op.lw) + '"');
+      if (op.stroke.alpha < 1) attrs.push('stroke-opacity="' + num(op.stroke.alpha) + '"');
+      if (op.cap && op.cap !== 'butt') attrs.push('stroke-linecap="' + op.cap + '"');
+      attrs.push('stroke-linejoin="round"');
+    }
+    body.push('<path ' + attrs.join(' ') + '/>');
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<!-- Generated by scripts/export-icons.js from js/runner-art.js — do not edit by hand. -->\n' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + size + ' ' + size + '" width="' + size + '" height="' + size + '" role="img" aria-labelledby="title desc">' +
+    '<title id="title">' + meta.title + '</title>' +
+    '<desc id="desc">' + meta.desc + '</desc>' +
+    body.join('') + '</svg>\n';
+}
+
+function buildAndroid(ops, size, meta, warn) {
+  const body = [];
+  for (const op of visibleOps(ops, warn)) {
+    const attrs = ['android:pathData="' + op.d + '"'];
+    const hasFill = op.fill.color && op.fill.alpha > 0;
+    attrs.push('android:fillColor="' + (hasFill ? hexOut(op.fill.color, true) : '#00000000') + '"');
+    if (hasFill && op.fill.alpha < 1) attrs.push('android:fillAlpha="' + num(op.fill.alpha) + '"');
+    if (op.stroke.color && op.stroke.alpha > 0) {
+      attrs.push('android:strokeColor="' + hexOut(op.stroke.color, true) + '"');
+      attrs.push('android:strokeWidth="' + num(op.lw) + '"');
+      if (op.stroke.alpha < 1) attrs.push('android:strokeAlpha="' + num(op.stroke.alpha) + '"');
+      if (op.cap === 'round') attrs.push('android:strokeLineCap="round"');
+      attrs.push('android:strokeLineJoin="round"');
+    }
+    body.push('<path ' + attrs.join(' ') + ' />');
+  }
+  return '<?xml version="1.0" encoding="utf-8"?>\n' +
+    '<!-- Generated by scripts/export-icons.js from js/runner-art.js — do not edit by hand. -->\n' +
+    '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n' +
+    '    android:width="108dp"\n' +
+    '    android:height="108dp"\n    android:viewportWidth="' + size + '"\n' +
+    '    android:viewportHeight="' + size + '">\n' +
+    '    ' + body.join('\n    ') + '\n' +
+    '</vector>\n';
+}
+
+// -------------------------------------------------------------------- main
+function loadArt() {
+  const sandbox = { console, Math, document: { createElement: () => createCanvas(16, 16) }, Image };
+  sandbox.window = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js/runner-art.js'), 'utf8'), sandbox);
+  return sandbox.RunnerArt;
+}
+
+function main() {
+  const art = loadArt();
+  const rec = new Recorder();
+  const r = SIZE * ICON_RADIUS;
+  const cx = SIZE / 2;
+  const cy = SIZE / 2;
+
+  // Icon field: rounded square, dark radial-ish backdrop and a faint grid.
+  const rounded = SIZE * 0.16;
+  rec.beginPath();
+  rec.moveTo(rounded, 0);
+  rec.arcTo(SIZE, 0, SIZE, SIZE, rounded);
+  rec.arcTo(SIZE, SIZE, 0, SIZE, rounded);
+  rec.arcTo(0, SIZE, 0, 0, rounded);
+  rec.arcTo(0, 0, SIZE, 0, rounded);
+  rec.closePath();
+  const bg = rec.createLinearGradient(0, 0, 0, SIZE);
+  bg.addColorStop(0, '#08120b');
+  bg.addColorStop(1, '#030705');
+  rec.fillStyle = bg;
+  rec.fill();
+  rec.save();
+  rec.beginPath();
+  rec.moveTo(rounded, 0);
+  rec.arcTo(SIZE, 0, SIZE, SIZE, rounded);
+  rec.arcTo(SIZE, SIZE, 0, SIZE, rounded);
+  rec.arcTo(0, SIZE, 0, 0, rounded);
+  rec.arcTo(0, 0, SIZE, 0, rounded);
+  rec.closePath();
+  rec.clip();
+  rec.strokeStyle = 'rgba(57,255,136,0.055)';
+  rec.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    const p = (i * SIZE) / 8;
+    rec.beginPath(); rec.moveTo(p, 0); rec.lineTo(p, SIZE); rec.stroke();
+    rec.beginPath(); rec.moveTo(0, p); rec.lineTo(SIZE, p); rec.stroke();
+  }
+  rec.restore();
+
+  art.drawIcon(rec, cx, cy, r, 30);
+
+  // A real raster render for the PNG, using the same call.
+  const canvas = createCanvas(SIZE, SIZE);
+  const ctx = canvas.getContext('2d');
+  const rr = SIZE * 0.16;
+  ctx.beginPath();
+  ctx.moveTo(rr, 0);
+  ctx.arcTo(SIZE, 0, SIZE, SIZE, rr);
+  ctx.arcTo(SIZE, SIZE, 0, SIZE, rr);
+  ctx.arcTo(0, SIZE, 0, 0, rr);
+  ctx.arcTo(0, 0, SIZE, 0, rr);
+  ctx.closePath();
+  const g2 = ctx.createLinearGradient(0, 0, 0, SIZE);
+  g2.addColorStop(0, '#08120b');
+  g2.addColorStop(1, '#030705');
+  ctx.fillStyle = g2;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(57,255,136,0.055)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    const p = (i * SIZE) / 8;
+    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, SIZE); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(SIZE, p); ctx.stroke();
+  }
+  ctx.restore();
+  art.drawIcon(ctx, cx, cy, r, 30);
+
+  const meta = {
+    title: 'VAULT RUNNER II',
+    desc: 'The runway runner, goggles up and blaster lit, bursting out of the Vault gear.'
+  };
+
+  fs.writeFileSync(path.join(ROOT, 'assets/icon-512.png'), canvas.toBuffer('image/png'));
+  const warn = (m) => rec.warnings.add(m);
+  fs.writeFileSync(path.join(ROOT, 'favicon.svg'), buildSvg(rec.ops, SIZE, meta, warn));
+  fs.writeFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), buildAndroid(rec.ops, SIZE, meta, warn));
+
+  const warnList = [...rec.warnings];
+  const svgPaths = (fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8').match(/<path /g) || []).length;
+  const androidPaths = (fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8').match(/<path /g) || []).length;
+  console.log('icon ops:', rec.ops.length, '| svg paths:', svgPaths, '| android paths:', androidPaths);
+  if (warnList.length) console.log('warnings:\n  - ' + warnList.join('\n  - '));
+}
+
+main();

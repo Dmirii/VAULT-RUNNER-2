@@ -6,11 +6,11 @@ on:
       version_code:
         description: 'Android versionCode (увеличивать +1 для каждого обновления в RuStore)'
         required: true
-        default: '3'
+        default: '4'
       version_name:
         description: 'Android versionName (видимая версия, например 2.0.0)'
         required: true
-        default: '2.0.0'
+        default: '2.1.0'
   push:
     branches:
       - main
@@ -36,6 +36,11 @@ jobs:
           node --check js/world.js
           node --check js/runner-art.js
           node --check js/game.js
+
+      - name: Regenerate launcher icon from the game rig
+        run: |
+          npm i --no-save @napi-rs/canvas
+          npm run icons
 
       - name: Run headless game smoke test
         run: node scripts/test-game.js

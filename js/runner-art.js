@@ -35,11 +35,17 @@ window.RunnerArt = (function () {
     brass: '#b98643',
     brassLight: '#e0b65c',
     brassDark: '#6b4525',
-    jacket: '#214531',
-    jacketLight: '#356548',
-    jacketDark: '#10251b',
-    jacketRim: '#6e9b74',
-    jacketShade: '#193526',
+    // Worn oxblood leather: the runner's flight jacket.
+    leather: '#6d3327',
+    leatherLight: '#8f4a34',
+    leatherDark: '#381a16',
+    leatherEdge: '#a8624a',
+    leatherShade: '#4a2119',
+    // Ribbed oxide-teal henley under the open jacket.
+    shirt: '#33605e',
+    shirtLight: '#4a807b',
+    shirtDark: '#1c3838',
+    // Amber signature stripe on the jacket hem and sleeves.
     stripe: '#ffb84d',
     stripeHot: '#ffe0a3',
     visor: '#39ff88',
@@ -47,25 +53,33 @@ window.RunnerArt = (function () {
     visorHot: '#d8ffea',
     cyan: '#38e8ff',
     cyanDeep: '#16758d',
-    skin: '#d69a70',
-    skinLight: '#efba8d',
-    skinShade: '#966044',
-    hair: '#211914',
-    hairLight: '#4a3527',
-    pants: '#2b3b35',
-    pantsLight: '#496052',
-    pantsDark: '#15231c',
-    boot: '#101814',
-    bootEdge: '#718374',
-    scarf: '#b83a36',
-    scarfDark: '#712127',
-    scarfLight: '#f06a55',
-    blaster: '#344b3e',
-    blasterDark: '#14231b',
-    blasterEdge: '#9db8a4',
+    // Weathered skin with a copper-russet beard.
+    skin: '#d29f74',
+    skinLight: '#f0c298',
+    skinShade: '#8d5f43',
+    stubble: '#5e4030',
+    hair: '#2c1a12',
+    hairLight: '#5d3520',
+    hairHot: '#8a5225',
+    pants: '#38332c',
+    pantsLight: '#544a3d',
+    pantsDark: '#211d17',
+    boot: '#141009',
+    bootEdge: '#775f42',
+    scarf: '#9d342c',
+    scarfDark: '#5c1a18',
+    scarfLight: '#d96b4c',
+    // Blaster: dark steel with brass furniture and cyan coils.
+    blaster: '#3d4a46',
+    blasterDark: '#161d1c',
+    blasterEdge: '#9fb3ac',
+    blasterBrass: '#b98643',
     muzzle: '#c9ffe0',
     steel: '#688078',
-    darkSteel: '#263b34'
+    darkSteel: '#263b34',
+    // Goggle glass: pale grey-cyan, pitted and dusty.
+    lens: '#7c8f8d',
+    lensLight: '#b9cdc7'
   };
 
   const CELL = 256;
@@ -303,7 +317,7 @@ window.RunnerArt = (function () {
     ctx.translate(mx, my);
     ctx.rotate(ang - Math.PI / 2);
     rr(ctx, -4.4, -7, 8.8, 14, 3);
-    fillStroke(ctx, front ? C.jacketDark : C.pantsDark, C.outline, 1);
+    fillStroke(ctx, front ? C.leatherDark : C.pantsDark, C.outline, 1);
     ctx.fillStyle = front ? C.brassDark : C.outlineSoft;
     ctx.fillRect(1.2, -5.5, 1.7, 11);
     ctx.restore();
@@ -339,10 +353,10 @@ window.RunnerArt = (function () {
   }
 
   function drawArm(ctx, arm, front) {
-    capsule(ctx, arm.sx, arm.sy, arm.kx, arm.ky, front ? 10 : 8, front ? C.jacketLight : C.jacketDark);
+    capsule(ctx, arm.sx, arm.sy, arm.kx, arm.ky, front ? 10.6 : 8.4, front ? C.leatherLight : C.leatherDark);
     // upper-arm seam / shoulder reinforcement
-    line(ctx, arm.sx + 1, arm.sy + 1, arm.kx, arm.ky, front ? C.jacketRim : C.jacketShade, 1);
-    capsule(ctx, arm.kx, arm.ky, arm.fx, arm.fy, 7, front ? C.jacket : C.jacketDark);
+    line(ctx, arm.sx + 1, arm.sy + 1, arm.kx, arm.ky, front ? C.leatherEdge : C.leatherShade, 1);
+    capsule(ctx, arm.kx, arm.ky, arm.fx, arm.fy, 7, front ? C.leather : C.leatherDark);
     // elbow disc
     ctx.fillStyle = front ? C.darkSteel : C.outlineSoft;
     ctx.strokeStyle = C.outline;
@@ -357,7 +371,7 @@ window.RunnerArt = (function () {
     ctx.translate(mx, my);
     ctx.rotate(arm.angle);
     rr(ctx, -6, -4.1, 12, 8.2, 3);
-    fillStroke(ctx, front ? C.jacketShade : C.outlineSoft, C.outline, 1);
+    fillStroke(ctx, front ? C.leatherShade : C.outlineSoft, C.outline, 1);
     ctx.fillStyle = C.stripe;
     ctx.fillRect(-3.5, -3, 7, 1.2);
     ctx.fillStyle = C.brassLight;
@@ -373,111 +387,343 @@ window.RunnerArt = (function () {
     line(ctx, arm.hx - 1.5, arm.hy, arm.hx + 2, arm.hy + 1, C.skinShade, 0.7);
   }
 
+  // Head rig for the VAULT RUNNER II driver: a weathered wasteland pilot in
+  // the spirit of the first game's portrait. Goggles are pushed up on the
+  // forehead, the brow is heavy, and the jaw carries a copper beard. The
+  // phosphor band appears only when the visor value is raised (focus, matrix
+  // dodge, victory), so the character does not read as a masked blob.
+  // Head rig for the VAULT RUNNER II driver: a weathered wasteland pilot in
+  // the spirit of the first game's portrait. Hard brow, protruding nose,
+  // copper beard, goggles pushed up on the forehead. The phosphor band only
+  // appears when the visor value is charged (focus, matrix dodge, victory),
+  // so the character never reads as a masked blob.
   function drawHead(ctx, p, x, y, scale) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scale, scale);
-    // neck with collar shadow
-    rr(ctx, -4, 8, 9, 7, 2);
+
+    // ---- neck, with the jacket collar shadow on top ----
+    rr(ctx, -4.6, 7.5, 9.6, 8.5, 2.4);
     fillStroke(ctx, C.skinShade, C.outline, 1.2);
     ctx.fillStyle = C.skin;
-    ctx.fillRect(-2, 8, 5, 3);
-    // face profile looking right
+    ctx.fillRect(-2.2, 7.5, 4.8, 4);
+    ctx.fillStyle = 'rgba(8,13,24,0.4)';
+    ctx.fillRect(-4.6, 9.4, 9.6, 2.4);
+    // tendon running into the jaw
+    line(ctx, 1.6, 8.2, 2.6, 5.2, 'rgba(141,95,67,0.55)', 0.8);
+
+    // ---- skull + jaw silhouette, three-quarter view facing right ----
     ctx.beginPath();
-    ctx.moveTo(-9, -10);
-    ctx.quadraticCurveTo(0, -16, 8, -10);
-    ctx.lineTo(11, -4);
-    ctx.lineTo(14, -1);
-    ctx.lineTo(11, 1);
-    ctx.lineTo(10, 6);
-    ctx.quadraticCurveTo(5, 12, -2, 11);
-    ctx.quadraticCurveTo(-9, 10, -11, 3);
+    ctx.moveTo(-10.0, -7.0);                            // left temple
+    ctx.quadraticCurveTo(-4.6, -13.8, 4.4, -12.0);      // forehead
+    ctx.lineTo(9.2, -7.4);                              // heavy brow ridge
+    ctx.lineTo(11.2, -5.2);                             // bridge of the nose
+    ctx.lineTo(14.0, -2.4);                             // nose tip
+    ctx.lineTo(11.4, -1.2);                             // under the nose
+    ctx.lineTo(12.2, 0.6);                              // philtrum
+    ctx.lineTo(11.4, 1.6);                              // upper lip
+    ctx.lineTo(11.8, 2.8);                              // lower lip
+    ctx.quadraticCurveTo(10.6, 6.6, 7.8, 8.6);          // chin
+    ctx.quadraticCurveTo(2.6, 12.4, -3.4, 11.2);        // jawline
+    ctx.quadraticCurveTo(-9.6, 9.6, -11.0, 2.0);        // under the ear
     ctx.closePath();
     fillStroke(ctx, C.skin, C.outline, 1.4);
-    // cheek / jaw shading
+
+    // far side of the face falls into shadow
     ctx.fillStyle = C.skinShade;
+    ctx.globalAlpha = 0.45;
     ctx.beginPath();
-    ctx.moveTo(5, 1);
-    ctx.quadraticCurveTo(11, 1, 10, 6);
-    ctx.quadraticCurveTo(7, 10, 2, 10);
-    ctx.quadraticCurveTo(7, 6, 5, 1);
+    ctx.moveTo(-10.6, -6.4);
+    ctx.quadraticCurveTo(-8.4, 0.6, -9.8, 6.4);
+    ctx.quadraticCurveTo(-6.4, 10.4, -1.6, 10.6);
+    ctx.quadraticCurveTo(-6.2, 4.0, -6.4, -4.0);
+    ctx.closePath();
     ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // cheekbone plane: lit on top, shaded where the beard starts
     ctx.fillStyle = C.skinLight;
     ctx.globalAlpha = 0.5;
-    ctx.beginPath(); ctx.ellipse(1, 5, 3.5, 2.2, -0.3, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
-    // ear and headset
-    ctx.fillStyle = C.skinLight;
-    ctx.beginPath(); ctx.ellipse(-8, 0, 3.2, 4.2, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = C.skinShade; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(-8, 0, 1.7, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = C.darkSteel;
-    ctx.beginPath(); ctx.arc(-9, -0.5, 2.2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = C.brass;
-    ctx.fillRect(-11, -1, 2, 2.5);
-    // swept hair
     ctx.beginPath();
-    ctx.moveTo(-11, -5);
-    ctx.quadraticCurveTo(-14, -14, -4, -16);
-    ctx.quadraticCurveTo(7, -19, 11, -10);
-    ctx.lineTo(9, -6);
-    ctx.lineTo(5, -10);
-    ctx.lineTo(1, -7);
-    ctx.lineTo(-3, -11);
-    ctx.lineTo(-7, -7);
-    ctx.closePath();
-    fillStroke(ctx, C.hair, C.outline, 1.2);
-    ctx.fillStyle = C.hairLight;
-    ctx.beginPath();
-    ctx.moveTo(-7, -12);
-    ctx.quadraticCurveTo(0, -16, 7, -11);
-    ctx.quadraticCurveTo(0, -13, -7, -9);
+    ctx.ellipse(2.2, 1.2, 4.6, 2.8, -0.32, 0, Math.PI * 2);
     ctx.fill();
-    line(ctx, -4, -14, 3, -15, 'rgba(224,182,92,0.35)', 0.8);
-    // brass-framed visor / goggles
-    if (p.blink) {
-      ctx.strokeStyle = C.brassDark;
-      ctx.lineWidth = 2.8;
-      ctx.beginPath(); ctx.moveTo(-6, -4); ctx.quadraticCurveTo(3, -6, 12, -3); ctx.stroke();
-      ctx.strokeStyle = C.visorDeep;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.moveTo(-5, -3); ctx.quadraticCurveTo(3, -5, 12, -3); ctx.stroke();
-    } else {
-      // outer brass housing
-      ctx.beginPath();
-      ctx.moveTo(-7, -7);
-      ctx.quadraticCurveTo(3, -10, 13, -6);
-      ctx.lineTo(14, -1);
-      ctx.quadraticCurveTo(3, -2, -7, -1);
-      ctx.closePath();
-      fillStroke(ctx, C.brassDark, C.outline, 1.5);
-      const grad = ctx.createLinearGradient(-5, -6, 12, 0);
-      grad.addColorStop(0, C.visorDeep);
-      grad.addColorStop(0.45, C.visor);
-      grad.addColorStop(1, C.visorHot);
-      ctx.beginPath();
-      ctx.moveTo(-6, -6);
-      ctx.quadraticCurveTo(3, -9, 12, -5);
-      ctx.lineTo(13, -1);
-      ctx.quadraticCurveTo(3, -3, -6, -2);
-      ctx.closePath();
-      fillStroke(ctx, grad, C.outline, 0.9);
-      // glass scan and frozen cyan highlight
-      ctx.fillStyle = 'rgba(216,255,234,' + (0.72 * p.visor) + ')';
-      ctx.fillRect(-2, -5.5, 8, 1.1);
-      ctx.fillStyle = 'rgba(56,232,255,' + (0.55 * p.visor) + ')';
-      ctx.fillRect(7, -4.7, 4, 0.8);
-      ctx.fillStyle = 'rgba(57,255,136,' + (0.22 * p.visor) + ')';
-      ctx.fillRect(-5, -1.5, 17, 1);
-      ctx.fillStyle = C.brassLight;
-      ctx.fillRect(-7, -7, 2, 2);
-      ctx.fillRect(11, -6, 2, 2);
+    ctx.globalAlpha = 0.62;
+    ctx.fillStyle = C.skinShade;
+    ctx.beginPath();
+    ctx.moveTo(7.6, 0.4);
+    ctx.quadraticCurveTo(10.4, 1.4, 9.6, 4.6);
+    ctx.quadraticCurveTo(7.6, 6.8, 5.4, 7.0);
+    ctx.quadraticCurveTo(7.4, 4.2, 7.6, 0.4);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // nose: shadow under the tip and a nostril
+    ctx.fillStyle = 'rgba(141,95,67,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(11.6, -1.0);
+    ctx.quadraticCurveTo(13.4, -0.6, 12.6, 0.6);
+    ctx.quadraticCurveTo(11.6, 1.0, 11.4, 0.2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(72,40,30,0.62)';
+    ctx.beginPath();
+    ctx.ellipse(12.1, 0.3, 0.9, 0.4, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232,180,137,0.7)';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(10.4, -5.0);
+    ctx.lineTo(13.0, -2.8);
+    ctx.stroke();
+
+    // a road scar across the left cheek
+    ctx.strokeStyle = 'rgba(196,132,102,0.85)';
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-3.6, -5.4);
+    ctx.quadraticCurveTo(-1.6, -3.4, -2.6, -0.6);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(90,52,38,0.5)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -5.2);
+    ctx.quadraticCurveTo(-1.2, -3.2, -2.2, -0.4);
+    ctx.stroke();
+
+    // ---- copper beard along the jaw, with hair strokes ----
+    ctx.fillStyle = C.stubble;
+    ctx.globalAlpha = 0.78;
+    ctx.beginPath();
+    ctx.moveTo(9.6, 2.2);
+    ctx.quadraticCurveTo(9.4, 6.6, 6.6, 9.2);
+    ctx.quadraticCurveTo(1.6, 12.6, -3.6, 11.0);
+    ctx.quadraticCurveTo(-8.8, 9.2, -10.0, 2.6);
+    ctx.quadraticCurveTo(-8.0, 7.6, -2.8, 8.8);
+    ctx.quadraticCurveTo(2.4, 9.6, 6.0, 6.2);
+    ctx.quadraticCurveTo(8.2, 4.2, 9.6, 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = C.hairHot;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 0.55;
+    for (let i = 0; i < 8; i++) {
+      const bx = -8.6 + i * 2.2;
+      const by = 8.4 - Math.abs(i - 3.4) * 0.55;
+      line(ctx, bx, by, bx + 0.9, by + 2.4 - Math.abs(i - 3) * 0.3, C.hairHot, 0.55);
     }
-    // mouth and chin detail
+    ctx.globalAlpha = 1;
+
+    // mouth sits on top of the beard, otherwise the moustache swallows it
+    line(ctx, 8.4, 3.2, 11.4, 2.8, 'rgba(48,24,18,0.85)', 0.9);
+    line(ctx, 8.8, 4.4, 10.8, 4.0, 'rgba(141,95,67,0.55)', 0.7);
+    line(ctx, 10.4, 1.6, 11.0, 2.8, 'rgba(48,24,18,0.55)', 0.6);
+    // a glint on the lower lip
+    line(ctx, 9.0, 4.6, 10.2, 4.3, 'rgba(232,180,137,0.5)', 0.6);
+
+    // ---- ear with the flight-headset earpiece ----
+    ctx.fillStyle = C.skinLight;
+    ctx.beginPath();
+    ctx.ellipse(-8.6, 0.6, 3.0, 4.1, 0.12, 0, Math.PI * 2);
+    ctx.fill();
     ctx.strokeStyle = C.skinShade;
     ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(5, 6); ctx.quadraticCurveTo(8, 7, 10, 5.5); ctx.stroke();
-    line(ctx, 7, 8.6, 9, 8, C.skinShade, 0.7);
+    ctx.beginPath();
+    ctx.arc(-8.4, 0.6, 1.6, -0.8, 2.6);
+    ctx.stroke();
+    ctx.fillStyle = C.darkSteel;
+    ctx.beginPath();
+    ctx.arc(-9.8, -0.2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.brass;
+    ctx.fillRect(-12.0, -0.8, 2.2, 2.4);
+    ctx.fillStyle = C.stripeHot;
+    ctx.fillRect(-11.5, -0.4, 1.1, 0.8);
+
+    // ---- eyes ----
+    // far eye, mostly lost in the shadow of the brow
+    if (!p.blink) {
+      ctx.fillStyle = '#d8ccb6';
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath();
+      ctx.ellipse(-4.0, -2.8, 1.25, 0.72, 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#46543f';
+      ctx.beginPath();
+      ctx.arc(-3.8, -2.8, 0.52, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(40,24,18,0.55)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-5.4, -3.3);
+      ctx.quadraticCurveTo(-4.0, -3.9, -2.6, -3.2);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = 'rgba(40,24,18,0.6)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-5.4, -3.0);
+      ctx.quadraticCurveTo(-4.0, -3.5, -2.6, -2.9);
+      ctx.stroke();
+    }
+    // the brow shelf casts a shadow across both sockets
+    ctx.fillStyle = 'rgba(58,34,24,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(-1.2, -3.4, 6.4, 1.8, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+    // near eye: narrow, sun-squinted, deep under the brow
+    if (p.blink) {
+      line(ctx, 4.2, -3.2, 8.0, -3.0, C.outline, 1.2);
+    } else {
+      ctx.fillStyle = '#efe3cd';
+      ctx.beginPath();
+      ctx.ellipse(6.0, -3.2, 1.6, 1.0, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#57705a';
+      ctx.beginPath();
+      ctx.arc(6.5, -3.2, 0.78, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.outline;
+      ctx.beginPath();
+      ctx.arc(6.7, -3.2, 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.beginPath();
+      ctx.arc(6.1, -3.6, 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      // heavy upper lid and the brow pressing down on it
+      ctx.strokeStyle = C.outline;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(4.2, -3.8);
+      ctx.quadraticCurveTo(6.2, -4.5, 7.9, -3.4);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(44,26,18,0.9)';
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.moveTo(3.0, -5.9);
+      ctx.quadraticCurveTo(6.0, -6.5, 8.4, -5.6);
+      ctx.stroke();
+      // crow's feet
+      line(ctx, 2.4, -4.6, 1.4, -4.2, 'rgba(141,95,67,0.8)', 0.6);
+      line(ctx, 8.2, -2.2, 9.2, -1.8, 'rgba(141,95,67,0.7)', 0.6);
+    }
+
+    // sunlit rim along the brow, cheekbone and jaw
+    ctx.strokeStyle = 'rgba(232,180,137,0.55)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(6.0, -10.4);
+    ctx.lineTo(9.0, -7.6);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(232,180,137,0.42)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(11.6, 0.0);
+    ctx.quadraticCurveTo(10.8, 5.2, 7.6, 8.2);
+    ctx.stroke();
+
+    // ---- windswept hair ----
+    ctx.beginPath();
+    ctx.moveTo(-10.6, -2.6);
+    ctx.quadraticCurveTo(-13.8, -10.4, -7.2, -14.6);
+    ctx.quadraticCurveTo(-3.0, -17.8, 1.6, -15.6);
+    ctx.quadraticCurveTo(7.2, -18.6, 9.8, -12.2);
+    ctx.quadraticCurveTo(12.4, -9.0, 8.6, -7.2);
+    ctx.lineTo(6.0, -10.6);
+    ctx.lineTo(3.0, -8.0);
+    ctx.lineTo(-1.2, -11.4);
+    ctx.lineTo(-4.8, -7.8);
+    ctx.lineTo(-8.0, -5.8);
+    ctx.closePath();
+    fillStroke(ctx, C.hair, C.outline, 1.2);
+    ctx.strokeStyle = C.hairLight;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(-7.0, -12.6); ctx.quadraticCurveTo(-2.0, -15.6, 3.0, -13.8); ctx.stroke();
+    ctx.strokeStyle = C.hairHot;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(-5.2, -13.8); ctx.quadraticCurveTo(-1.2, -16.0, 2.0, -14.8); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = C.hairLight;
+    ctx.beginPath(); ctx.moveTo(6.2, -14.8); ctx.quadraticCurveTo(9.4, -13.4, 9.8, -10.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-11.4, -6.0); ctx.quadraticCurveTo(-13.0, -9.4, -11.6, -12.4); ctx.stroke();
+    // wind-blown tuft, kept inside the hair mass so it never reads as antennae
+    ctx.strokeStyle = C.hair;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-3.0, -15.0); ctx.quadraticCurveTo(-5.6, -17.4, -9.0, -16.4); ctx.stroke();
+
+    // ---- flight goggles pushed up on the forehead ----
+    ctx.strokeStyle = C.leatherDark;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(-11.0, -5.2);
+    ctx.quadraticCurveTo(-6.6, -10.8, 1.0, -11.4);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(168,98,74,0.5)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-10.2, -6.0);
+    ctx.quadraticCurveTo(-6.2, -10.2, 0.6, -10.8);
+    ctx.stroke();
+    // buckles on the strap
+    ctx.fillStyle = C.brass;
+    ctx.fillRect(-9.6, -8.2, 1.6, 1.4);
+    ctx.fillRect(0.2, -11.2, 1.6, 1.4);
+    // two oval lenses, tilted with the head
+    for (let i = 0; i < 2; i++) {
+      const lx = -4.6 + i * 8.0;
+      const ly = -10.4 + i * 1.6;
+      const lr = 4.0 - i * 0.3;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(-0.22 + i * 0.06);
+      ctx.fillStyle = C.brassDark;
+      ctx.strokeStyle = C.outline;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.ellipse(0, 0, lr, lr * 0.82, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = C.lens;
+      ctx.beginPath(); ctx.ellipse(0, 0.1, lr - 1.0, lr * 0.82 - 0.9, 0, 0, Math.PI * 2); ctx.fill();
+      // dusty sky reflection
+      ctx.fillStyle = C.lensLight;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath(); ctx.ellipse(-0.9, -1.0, lr * 0.55, lr * 0.25, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(-lr * 0.5, lr * 0.35); ctx.lineTo(lr * 0.45, -lr * 0.3); ctx.stroke();
+      ctx.restore();
+    }
+    // brass bridge between the lenses
+    ctx.strokeStyle = C.brass;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-0.8, -9.8);
+    ctx.quadraticCurveTo(0.2, -9.2, 1.6, -9.1);
+    ctx.stroke();
+
+    // ---- phosphor focus band: only when the visor is charged ----
+    if (p.visor > 1.02) {
+      const glow = Math.min(1, (p.visor - 1) / 0.3);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = 'rgba(57,255,136,' + (0.45 * glow) + ')';
+      ctx.beginPath();
+      ctx.moveTo(-6.0, -4.4);
+      ctx.quadraticCurveTo(2.4, -6.2, 10.0, -3.2);
+      ctx.lineTo(10.2, -1.8);
+      ctx.quadraticCurveTo(2.4, -4.0, -5.8, -2.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(216,255,234,' + (0.85 * glow) + ')';
+      ctx.fillRect(-3.8, -3.9, 7.6, 0.8);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(57,255,136,' + (0.16 * glow) + ')';
+      ctx.beginPath();
+      ctx.ellipse(-6.4, -0.6, 2.6, 1.3, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
@@ -487,23 +733,37 @@ window.RunnerArt = (function () {
     const shoulderY = 35 + crouch * 15;
     ctx.save();
 
-    // jacket body
-    const grad = ctx.createLinearGradient(36, shoulderY, 65, hipY);
-    grad.addColorStop(0, C.jacketLight);
-    grad.addColorStop(0.45, C.jacket);
-    grad.addColorStop(1, C.jacketDark);
+    // jacket body: broad shoulders tapering into the waist, so the hero reads
+    // as an adult silhouette instead of a child-sized block
+    const grad = ctx.createLinearGradient(33, shoulderY, 68, hipY);
+    grad.addColorStop(0, C.leatherLight);
+    grad.addColorStop(0.42, C.leather);
+    grad.addColorStop(0.78, C.leatherShade);
+    grad.addColorStop(1, C.leatherDark);
     ctx.beginPath();
-    ctx.moveTo(40, shoulderY);
-    ctx.quadraticCurveTo(50, shoulderY - 4, 61, shoulderY + 1);
-    ctx.lineTo(63, hipY - 4);
-    ctx.quadraticCurveTo(59, hipY + 2, 51, hipY + 1);
-    ctx.lineTo(40, hipY + 1);
-    ctx.quadraticCurveTo(35, hipY - 2, 37, hipY - 8);
+    ctx.moveTo(35, shoulderY + 1.5);
+    ctx.quadraticCurveTo(42, shoulderY - 5.5, 50, shoulderY - 4.5);
+    ctx.quadraticCurveTo(58, shoulderY - 5.5, 64.5, shoulderY + 1.5);
+    ctx.quadraticCurveTo(66, shoulderY + 8, 64, hipY - 8);
+    ctx.lineTo(62.5, hipY - 3);
+    ctx.quadraticCurveTo(58, hipY + 2.6, 50.5, hipY + 1.8);
+    ctx.lineTo(38, hipY + 1.8);
+    ctx.quadraticCurveTo(33.4, hipY - 1.6, 34.6, hipY - 9);
     ctx.closePath();
-    fillStroke(ctx, grad, C.outline, 1.6);
+    fillStroke(ctx, grad, C.outline, 1.7);
+    // weathered leather: creases at the armpit and elbow of the fabric
+    ctx.strokeStyle = 'rgba(20,8,6,0.42)';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath(); ctx.moveTo(37.4, shoulderY + 6); ctx.quadraticCurveTo(40, shoulderY + 10, 39.4, shoulderY + 15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(62.2, shoulderY + 7); ctx.quadraticCurveTo(60.4, shoulderY + 12, 61, shoulderY + 17); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(44, hipY - 14); ctx.quadraticCurveTo(47, hipY - 11, 46, hipY - 7); ctx.stroke();
+    // scuffed highlight along the chest
+    ctx.strokeStyle = 'rgba(168,98,74,0.42)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(41, shoulderY + 3.4); ctx.quadraticCurveTo(46, shoulderY + 1.6, 50.6, shoulderY + 2.6); ctx.stroke();
 
     // ribbed undershirt visible under the open collar
-    ctx.fillStyle = C.jacketDark;
+    ctx.fillStyle = C.leatherDark;
     ctx.beginPath();
     ctx.moveTo(45, shoulderY + 1);
     ctx.lineTo(50, shoulderY + 7);
@@ -513,11 +773,11 @@ window.RunnerArt = (function () {
     ctx.closePath();
     ctx.fill();
     for (let i = 0; i < 3; i++) {
-      line(ctx, 47 + i * 2.4, shoulderY + 5, 47 + i * 2.4, shoulderY + 10, C.jacketRim, 0.6);
+      line(ctx, 47 + i * 2.4, shoulderY + 5, 47 + i * 2.4, shoulderY + 10, C.leatherEdge, 0.6);
     }
 
     // shoulder yoke / collar
-    ctx.fillStyle = C.jacketDark;
+    ctx.fillStyle = C.leatherDark;
     ctx.beginPath();
     ctx.moveTo(40, shoulderY);
     ctx.lineTo(46, shoulderY - 4);
@@ -528,7 +788,7 @@ window.RunnerArt = (function () {
     ctx.lineTo(42, shoulderY + 7);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = C.jacketRim;
+    ctx.strokeStyle = C.leatherEdge;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(41, shoulderY + 1); ctx.lineTo(47, shoulderY - 2); ctx.stroke();
     line(ctx, 55, shoulderY - 2, 60, shoulderY + 1, C.brassDark, 1);
@@ -538,7 +798,7 @@ window.RunnerArt = (function () {
     ctx.lineWidth = 0.9;
     ctx.beginPath(); ctx.moveTo(41, shoulderY + 9); ctx.lineTo(40, hipY - 4); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(59, shoulderY + 10); ctx.lineTo(60, hipY - 5); ctx.stroke();
-    ctx.strokeStyle = C.jacketRim;
+    ctx.strokeStyle = C.leatherEdge;
     ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(50, shoulderY + 8); ctx.lineTo(50, hipY - 1); ctx.stroke();
     ctx.fillStyle = C.stripeHot;
@@ -556,30 +816,33 @@ window.RunnerArt = (function () {
 
     // amber signature stripe with stitched lower edge
     ctx.fillStyle = C.stripe;
-    ctx.fillRect(38, 52 + crouch * 5, 25, 3.4);
+    ctx.fillRect(36, 52 + crouch * 5, 29, 3.4);
     ctx.fillStyle = C.stripeHot;
-    ctx.fillRect(39, 52 + crouch * 5, 22, 0.9);
+    ctx.fillRect(37, 52 + crouch * 5, 26, 0.9);
     ctx.fillStyle = C.brassDark;
-    for (let i = 0; i < 6; i++) ctx.fillRect(40 + i * 4, 55 + crouch * 5, 2, 0.7);
+    for (let i = 0; i < 7; i++) ctx.fillRect(38 + i * 4, 55 + crouch * 5, 2, 0.7);
 
     // belt / pouches
     ctx.fillStyle = C.outline;
-    ctx.fillRect(39, hipY - 3, 23, 3);
+    ctx.fillRect(37, hipY - 3, 27, 3);
     ctx.fillStyle = C.brass;
-    ctx.fillRect(48, hipY - 2.7, 4, 2.3);
+    ctx.fillRect(48.5, hipY - 2.7, 4.4, 2.4);
     ctx.fillStyle = C.stripeHot;
-    ctx.fillRect(49, hipY - 2.2, 2, 1.1);
-    rr(ctx, 53, hipY - 6, 8, 7, 1.5);
-    fillStroke(ctx, C.jacketDark, C.jacketRim, 0.8);
+    ctx.fillRect(49.4, hipY - 2.2, 2.2, 1.1);
+    rr(ctx, 55.5, hipY - 6.5, 8.5, 7.5, 1.5);
+    fillStroke(ctx, C.leatherDark, C.leatherEdge, 0.8);
     ctx.fillStyle = C.stripe;
-    ctx.fillRect(55, hipY - 4, 3, 2);
-    rr(ctx, 38, hipY - 6, 7, 7, 1.4);
-    fillStroke(ctx, C.jacketShade, C.brassDark, 0.8);
+    ctx.fillRect(57.5, hipY - 4, 3.2, 2);
+    rr(ctx, 35.5, hipY - 6.5, 7.5, 7.5, 1.4);
+    fillStroke(ctx, C.leatherShade, C.brassDark, 0.8);
 
-    // rim light on the right edge
-    ctx.strokeStyle = 'rgba(150,205,165,0.55)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(61, shoulderY + 3); ctx.lineTo(62, hipY - 5); ctx.stroke();
+    // warm rim light on the right edge, then the cold neon kicker behind
+    ctx.strokeStyle = 'rgba(255,184,77,0.5)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(61.4, shoulderY + 3); ctx.lineTo(62.4, hipY - 5); ctx.stroke();
+    ctx.strokeStyle = 'rgba(57,255,136,0.13)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(63.6, shoulderY + 8); ctx.lineTo(64.2, hipY - 9); ctx.stroke();
     ctx.restore();
     return { hipY: hipY, shoulderY: shoulderY };
   }
@@ -679,16 +942,16 @@ window.RunnerArt = (function () {
     ctx.restore();
 
     const shoulderY = 35 + crouch * 15;
-    const backArm = armRig(42, shoulderY + 5, p.armB, p.elbowB);
-    backArm.sx = 42; backArm.sy = shoulderY + 5;
-    const frontArm = armRig(57, shoulderY + 4, p.armF, p.elbowF);
-    frontArm.sx = 57; frontArm.sy = shoulderY + 4;
+    const backArm = armRig(40.5, shoulderY + 5, p.armB, p.elbowB);
+    backArm.sx = 40.5; backArm.sy = shoulderY + 5;
+    const frontArm = armRig(59, shoulderY + 4, p.armF, p.elbowF);
+    frontArm.sx = 59; frontArm.sy = shoulderY + 4;
     drawArm(ctx, backArm, false);
     drawArm(ctx, frontArm, true);
 
     drawTorso(ctx, p);
     drawBlaster(ctx, frontArm.hx, frontArm.hy, p.muzzle, frontArm.angle);
-    drawHead(ctx, p, 50, shoulderY - 11, 0.9);
+    drawHead(ctx, p, 50.5, shoulderY - 11.5, 0.9);
     ctx.restore();
     ctx.restore();
   }
@@ -897,99 +1160,81 @@ window.RunnerArt = (function () {
     ctx.lineWidth = Math.max(0.6, r * 0.018);
     ctx.beginPath(); ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2); ctx.stroke();
 
-    // shoulders / jacket, cut large so the silhouette reads at 16-32 px
-    const g = ctx.createLinearGradient(0, -r * 0.12, 0, r * 0.72);
-    g.addColorStop(0, C.jacketLight);
-    g.addColorStop(0.45, C.jacket);
-    g.addColorStop(1, C.jacketDark);
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.61, r * 0.7);
-    ctx.quadraticCurveTo(-r * 0.55, r * 0.08, -r * 0.22, -r * 0.06);
-    ctx.lineTo(r * 0.19, -r * 0.07);
-    ctx.quadraticCurveTo(r * 0.52, r * 0.03, r * 0.62, r * 0.7);
-    ctx.closePath();
-    fillStroke(ctx, g, C.outline, r * 0.035);
-    // shoulder rim and panel seams
-    ctx.strokeStyle = C.jacketRim;
-    ctx.lineWidth = Math.max(0.7, r * 0.018);
-    ctx.beginPath(); ctx.moveTo(-r * 0.52, r * 0.12); ctx.lineTo(-r * 0.2, -r * 0.02); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(r * 0.2, -r * 0.02); ctx.lineTo(r * 0.52, r * 0.13); ctx.stroke();
-    // amber signature stripe
-    ctx.fillStyle = C.stripe;
-    ctx.fillRect(-r * 0.58, r * 0.37, r * 1.16, r * 0.11);
-    ctx.fillStyle = C.stripeHot;
-    ctx.fillRect(-r * 0.52, r * 0.37, r * 1.02, r * 0.028);
-    ctx.fillStyle = C.brassDark;
-    for (let i = 0; i < 5; i++) ctx.fillRect(-r * 0.46 + i * r * 0.21, r * 0.47, r * 0.1, r * 0.025);
-    // zipper and collar
-    ctx.fillStyle = C.jacketDark;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.21, -r * 0.04);
-    ctx.lineTo(0, r * 0.18);
-    ctx.lineTo(r * 0.19, -r * 0.05);
-    ctx.lineTo(r * 0.08, -r * 0.14);
-    ctx.lineTo(-r * 0.09, -r * 0.13);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = C.jacketRim;
-    ctx.lineWidth = Math.max(0.7, r * 0.018);
-    ctx.beginPath(); ctx.moveTo(0, r * 0.16); ctx.lineTo(0, r * 0.66); ctx.stroke();
-    ctx.fillStyle = C.stripeHot;
-    ctx.fillRect(-r * 0.012, r * 0.18, r * 0.024, r * 0.055);
-    // belt and pouches
-    ctx.fillStyle = C.outline;
-    ctx.fillRect(-r * 0.54, r * 0.58, r * 1.08, r * 0.055);
-    ctx.fillStyle = C.brass;
-    ctx.fillRect(-r * 0.04, r * 0.57, r * 0.09, r * 0.07);
-    ctx.fillStyle = C.jacketDark;
-    ctx.fillRect(r * 0.28, r * 0.52, r * 0.18, r * 0.13);
-    ctx.fillRect(-r * 0.46, r * 0.52, r * 0.16, r * 0.12);
+    // ---- the runner bursting out of the gear ----
+    // A phosphor glow behind the figure separates the leather silhouette from
+    // the dark chamber, and keeps the hero visible at 16 px.
+    const glow = ctx.createRadialGradient(r * 0.04, r * 0.08, r * 0.05, r * 0.04, r * 0.08, r * 0.72);
+    glow.addColorStop(0, 'rgba(57,255,136,0.32)');
+    glow.addColorStop(0.55, 'rgba(57,255,136,0.1)');
+    glow.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2); ctx.fill();
 
-    // scarf: collar and wind-swept tail to the left
-    ctx.fillStyle = C.scarfDark;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.15, -r * 0.08);
-    ctx.bezierCurveTo(-r * 0.45, -r * 0.24, -r * 0.56, -r * 0.02, -r * 0.8, -r * 0.13);
-    ctx.lineTo(-r * 0.66, r * 0.05);
-    ctx.bezierCurveTo(-r * 0.44, r * 0.13, -r * 0.36, r * 0.02, -r * 0.12, r * 0.09);
-    ctx.closePath();
-    fillStroke(ctx, C.scarf, C.outline, r * 0.026);
-    ctx.fillStyle = C.scarfLight;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.18, -r * 0.03);
-    ctx.lineTo(-r * 0.67, -r * 0.08);
-    ctx.lineTo(-r * 0.56, r * 0.025);
-    ctx.lineTo(-r * 0.15, r * 0.045);
-    ctx.closePath(); ctx.fill();
-    rr(ctx, -r * 0.18, -r * 0.1, r * 0.38, r * 0.17, r * 0.05);
-    fillStroke(ctx, C.scarf, C.outline, r * 0.024);
-    ctx.fillStyle = C.brassLight;
-    ctx.fillRect(r * 0.1, -r * 0.04, r * 0.07, r * 0.09);
-
-    // neck and head — deliberately oversized for small-icon legibility
-    rr(ctx, -r * 0.1, -r * 0.25, r * 0.21, r * 0.2, r * 0.04);
-    fillStroke(ctx, C.skinShade, C.outline, r * 0.022);
+    // speed arcs behind him, drawn before the figure so they read as motion
     ctx.save();
-    ctx.translate(r * 0.015, -r * 0.39);
-    ctx.scale(r / 45, r / 45);
-    const p = poseFor('idle', tick || 30);
-    p.blink = 0;
-    p.visor = 1.2;
-    drawHead(ctx, p, 0, 0, 1.18);
+    ctx.strokeStyle = 'rgba(255,184,77,0.5)';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const y = -r * 0.22 + i * r * 0.2;
+      const len = r * (0.42 - i * 0.06);
+      ctx.lineWidth = Math.max(0.7, r * (0.035 - i * 0.005));
+      ctx.globalAlpha = 0.75 - i * 0.15;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.08 - len, y);
+      ctx.lineTo(-r * 0.1, y - r * 0.02);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // exhaust sparks off the boots
+    ctx.fillStyle = 'rgba(57,255,136,0.55)';
+    for (let i = 0; i < 5; i++) {
+      const bx = -r * 0.3 - i * r * 0.11;
+      const by = r * 0.56 - (i % 2) * r * 0.05;
+      ctx.fillRect(bx, by, r * (0.09 + (i % 3) * 0.03), Math.max(0.7, r * 0.022));
+    }
     ctx.restore();
 
-    // pulse blaster held across the lower-right chamber
+    // the hero himself: same rig as gameplay, so the icon cannot drift from
+    // the sprite. Feet land on the launch line; the scarf and blaster are
+    // allowed to break past the rim, which sells the "bursting out" idea.
     ctx.save();
-    ctx.translate(r * 0.3, r * 0.38);
-    ctx.rotate(-0.18);
-    ctx.scale(r / 122, r / 122);
-    drawBlaster(ctx, 0, 0, (tick || 0) % 60 < 20 ? 1 : 0, 0);
+    ctx.translate(r * 0.02, -r * 0.30);
+    draw(ctx, 'run', (tick || 0) + 8, 0, 0, r * 1.46, r * 1.46, false, 1);
+    ctx.restore();
+
+    // The front half of the rim is redrawn over the figure. That single
+    // overlap is what reads as "emerging from the gear" instead of "sticker on
+    // a circle", and it keeps his boots from floating over the brass.
+    ctx.save();
+    ctx.lineCap = 'butt';
+    const a0 = Math.PI * 0.18;
+    const a1 = Math.PI * 0.82;
+    ctx.strokeStyle = '#6b4525';
+    ctx.lineWidth = r * 0.17;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.955, a0, a1); ctx.stroke();
+    ctx.strokeStyle = C.brass;
+    ctx.lineWidth = r * 0.055;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.955, a0, a1); ctx.stroke();
+    ctx.strokeStyle = '#8a5a24';
+    ctx.lineWidth = r * 0.085;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.855, a0, a1); ctx.stroke();
+    // phosphor spill where the chamber light hits his legs
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(57,255,136,0.14)';
+    ctx.lineWidth = Math.max(1, r * 0.06);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.73, a0, Math.PI); ctx.stroke();
     ctx.restore();
 
     // green floor / launch line, echoing the original icon
     ctx.fillStyle = 'rgba(57,255,136,0.9)';
-    ctx.fillRect(-r * 0.59, r * 0.65, r * 1.18, Math.max(1, r * 0.038));
-    ctx.fillStyle = 'rgba(216,255,234,0.8)';
-    ctx.fillRect(-r * 0.3, r * 0.65, r * 0.6, Math.max(0.6, r * 0.014));
+    ctx.fillRect(-r * 0.6, r * 0.64, r * 1.2, Math.max(1, r * 0.038));
+    ctx.fillStyle = 'rgba(216,255,234,0.85)';
+    ctx.fillRect(-r * 0.16, r * 0.64, r * 0.66, Math.max(0.6, r * 0.014));
+    // dust kicked up where he breaks the line
+    ctx.fillStyle = 'rgba(255,184,77,0.35)';
+    for (let i = 0; i < 4; i++) {
+      ctx.fillRect(-r * 0.62 + i * r * 0.09, r * 0.6 - (i % 2) * r * 0.05, r * 0.07, Math.max(0.6, r * 0.018));
+    }
     ctx.restore();
     return true;
   }
@@ -1064,19 +1309,36 @@ window.RunnerArt = (function () {
     ctx.translate(size / 2, size / 2);
     const s = size / 34;
     ctx.scale(s, s);
-    rr(ctx, -18, 11, 36, 14, 6);
-    const g = ctx.createLinearGradient(0, 10, 0, 25);
-    g.addColorStop(0, C.jacketLight);
-    g.addColorStop(1, C.jacketDark);
-    fillStroke(ctx, g, C.outline, 1.3);
-    ctx.fillStyle = C.stripe;
-    ctx.fillRect(-17, 19, 34, 2.6);
+    // Head and shoulders framed for a square: the face sits slightly above
+    // centre, shoulders fill the bottom edge, nothing is cropped.
+    ctx.translate(0, 4.6 + Math.sin((tick / 60) * 2.4) * 0.45);
+    rr(ctx, -19, 6.4, 38, 16, 6);
+    const g = ctx.createLinearGradient(0, 6, 0, 23);
+    g.addColorStop(0, C.leatherLight);
+    g.addColorStop(1, C.leatherDark);
+    fillStroke(ctx, g, C.outline, 1.4);
+    // open jacket over the teal henley
+    ctx.fillStyle = C.shirt;
+    ctx.beginPath();
+    ctx.moveTo(-4.6, 7.2); ctx.lineTo(4.2, 7.2); ctx.lineTo(3.4, 19); ctx.lineTo(-3.8, 19);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.stripe;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(-17.4, 17.4); ctx.lineTo(17.4, 17.4); ctx.stroke();
+    ctx.strokeStyle = C.stripeHot;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.moveTo(-17.4, 16.6); ctx.lineTo(17.4, 16.6); ctx.stroke();
+    // collar of the scarf, tucked under the jaw
     ctx.fillStyle = C.scarf;
     ctx.beginPath();
-    ctx.moveTo(-10, 9); ctx.lineTo(8, 9); ctx.lineTo(6, 15); ctx.lineTo(-7, 15);
+    ctx.moveTo(-8.4, 5.0); ctx.lineTo(6.6, 5.0); ctx.lineTo(5.4, 9.6); ctx.lineTo(-6.4, 9.6);
     ctx.closePath(); ctx.fill();
-    ctx.translate(0, Math.sin(tick / 60 * 2.4) * 0.6);
-    drawHead(ctx, p, 0, 0, 1.05);
+    ctx.fillStyle = C.scarfLight;
+    ctx.fillRect(-6.6, 5.8, 10.6, 0.9);
+    // zipper pull
+    ctx.fillStyle = C.brass;
+    ctx.fillRect(-0.7, 9.4, 1.6, 2.6);
+    drawHead(ctx, p, 0, -1.1, 0.56);
     ctx.restore();
   }
 

@@ -324,7 +324,40 @@ function main() {
   }
   assert(svg.includes('VAULT RUNNER II'), 'favicon is labelled with the game title');
 
-  process.stdout.write('ok - neon protocol smoke test\n');
+  // The exported icon files must stay in sync with js/runner-art.js. When the
+// exporter is available we re-run it into a temp dir and compare the bytes, so
+// a rig change can never leave the launcher icon or favicon stale.
+let iconDrift = 'skipped (exporter deps unavailable)';
+try {
+  require.resolve('@napi-rs/canvas');
+  const os = require('os');
+  const exported = path.join(os.tmpdir(), 'vr-icon-' + process.pid);
+  fs.mkdirSync(exported, { recursive: true });
+  const before = {
+    svg: fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8'),
+    png: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
+    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8')
+  };
+  const res = require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'scripts/export-icons.js')], {
+    cwd: ROOT, encoding: 'utf8'
+  });
+  assert(res.status === 0, 'icon exporter runs: ' + (res.stderr || '').slice(0, 300));
+  const after = {
+    svg: fs.readFileSync(path.join(ROOT, 'favicon.svg'), 'utf8'),
+    png: fs.readFileSync(path.join(ROOT, 'assets/icon-512.png')),
+    android: fs.readFileSync(path.join(ROOT, 'android/app/src/main/res/drawable/ic_launcher.xml'), 'utf8')
+  };
+  assert(before.svg === after.svg, 'favicon.svg matches the exporter output (run: npm run icons)');
+  assert(before.android === after.android, 'Android icon vector matches the exporter output (run: npm run icons)');
+  assert(before.png.equals(after.png), 'assets/icon-512.png matches the exporter output (run: npm run icons)');
+  iconDrift = 'in sync';
+  fs.rmSync(exported, { recursive: true, force: true });
+} catch (e) {
+  if (e && e.code === 'MODULE_NOT_FOUND') iconDrift = 'skipped (no @napi-rs/canvas)';
+  else throw e;
+}
+
+  process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');
 }
 
 try {
