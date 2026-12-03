@@ -264,11 +264,15 @@ function main() {
     assert(pp.hp === 3, 'checkpoint heals');
   }
 
-  // Finish line.
+  // Finish line. Arriving with the boat clock running and a spare body in hand
+  // opens the finale choice first -- so the plain "finish completes level" case
+  // is the one where no spare body is left. Everything else here is unchanged.
   game.start();
   game.player().x = game.level().finishX + 10;
   game.matrixOn();
   game.tick(1 / 60);
+  assert.strictEqual(game.state(), 'fork', 'the lift asks first when a body is in hand');
+  game.resolveFork('burn');
   assert.strictEqual(game.state(), 'won', 'finish completes level');
   assert(game.score() > 0, 'win adds score');
   assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
@@ -423,15 +427,21 @@ function main() {
     .map((c, i) => ({ c: c, i: i }))
     .filter(o => o.c.type === 'cell' || o.c.type === 'ammo');
   assert(lanePickups.length > 0, 'there is something to pick up on the ground');
+  // The runner is placed on the lane *tile* the pickup shares, one step away,
+  // not an arbitrary 90 px: a pit two tiles to the left would otherwise drop
+  // the body before it ever got there, which says nothing about the pickup.
   for (const o of lanePickups) {
     game.start();
     const rp2 = game.player();
     rp2.invuln = 60;
-    rp2.x = o.c.x - 90;
-    rp2.y = o.c.y + 6;
-    for (let f = 0; f < 90 && !game.level().collectibles[o.i].taken; f++) {
+    rp2.x = o.c.x - 30;
+    rp2.y = o.c.y + 25;
+    rp2.vx = 0;
+    rp2.vy = 0;
+    for (let f = 0; f < 120 && !game.level().collectibles[o.i].taken; f++) {
       rp2.vx = 300;
       game.tick(1 / 60);
+      if (rp2.y > o.c.y + 200) break;   // fell: this tile is a pit edge
     }
     assert(game.level().collectibles[o.i].taken, 'running into a ' + o.c.type + ' takes it');
   }
@@ -544,6 +554,196 @@ function main() {
   }
   assert(game.cameo().seen, 'approaching the port reveals him');
   assert.strictEqual(game.state(), 'playing', 'the cameo is not a fight');
+
+  // --- Agent John, in code -------------------------------------------------
+  game.start();
+  const fights = game.fights();
+  assert(Array.isArray(fights) && fights.length === 2, 'two agent fights on the level');
+  assert.strictEqual(fights[0].kind, 'copy', 'the first fight is the copy');
+  assert.strictEqual(fights[1].kind, 'glitch', 'the second fight is the glitch');
+  assert(fights[0].x < fights[1].x, 'the fights are in order along the level');
+  assert(fights[1].x < game.level().cameo.x, 'the last fight is before the port');
+  const stats = game.agentStats();
+  assert(stats.copy.hp === 24 && stats.glitch.hp === 32, 'the two bosses have their own health');
+
+  // Arena floor: he is a person, he needs ground, and so does the runner.
+  for (const f of fights) {
+    const tx = Math.floor(f.x / 48);
+    for (let d = -5; d <= 5; d++) {
+      assert(isSolid(tx + d, game.level().groundRow), 'arena floor is solid @' + (tx + d));
+      assert(!isSolid(tx + d, game.level().groundRow - 1), 'arena air is clear @' + (tx + d));
+      assert(!isSolid(tx + d, game.level().groundRow - 2), 'arena air is clear two tiles up @' + (tx + d));
+    }
+  }
+
+  // Walking into the first arena starts the fight, and he starts invulnerable
+  // for the length of his entrance.
+  game.start();
+  const f0 = game.fights()[0];
+  const fp = game.player();
+  fp.invuln = 60;
+  fp.x = f0.x - 160;
+  fp.y = f0.y - 23;
+  for (let f = 0; f < 30 && game.agents().length === 0; f++) {
+    fp.vx = 240;
+    game.tick(1 / 60);
+  }
+  let agent = game.agents()[0];
+  assert(agent, 'the fight starts when the runner reaches the arena');
+  assert.strictEqual(agent.state, 'intro', 'he lands before he fights');
+  assert.strictEqual(agent.hp, 24, 'the copy starts at full health');
+  assert(game.fight(), 'the fight is registered');
+
+  // Shooting him during the intro does nothing, and the intro ends by itself.
+  fp.fireCooldown = 0;
+  fp.dir = 1;
+  game.fire();
+  for (let f = 0; f < 8; f++) game.tick(1 / 60);
+  assert.strictEqual(agent.hp, 24, 'he cannot be hurt during his entrance');
+  for (let f = 0; f < 150; f++) game.tick(1 / 60);
+  assert.strictEqual(agent.state !== 'intro', true, 'the entrance ends');
+
+  // Damage lands, and the recover window is worth more than a normal hit.
+  const hpBefore2 = agent.hp;
+  agent.state = 'fight';
+  game.bullets().push({ x: agent.x - 8, y: agent.y - 6, vx: 400, vy: 0, r: 5, friendly: true, life: 1, damage: 2, pierce: false, hit: [] });
+  game.tick(1 / 60);
+  assert.strictEqual(agent.hp, hpBefore2 - 2, 'a normal hit does its damage');
+  agent.state = 'recover';
+  agent.recover = 1;
+  const hpBefore3 = agent.hp;
+  game.bullets().push({ x: agent.x - 8, y: agent.y - 6, vx: 400, vy: 0, r: 5, friendly: true, life: 1, damage: 2, pierce: false, hit: [] });
+  game.tick(1 / 60);
+  assert.strictEqual(agent.hp, hpBefore3 - 3, 'the recover window multiplies damage');
+
+  // Killing him ends the fight, pays out and leaves a spare body behind.
+  const livesBeforeFight = game.lives();
+  agent.hp = 1;
+  agent.state = 'fight';
+  game.bullets().push({ x: agent.x - 8, y: agent.y - 6, vx: 400, vy: 0, r: 5, friendly: true, life: 1, damage: 2, pierce: false, hit: [] });
+  game.tick(1 / 60);
+  assert(f0.done, 'the fight is marked done');
+  // The body lingers for its death flash, so "gone" means "not alive".
+  assert(game.agents().every(a => !a.alive), 'he is gone');
+  assert.strictEqual(game.lives(), Math.min(3, livesBeforeFight + 1), 'the copy leaves a spare body');
+  assert(!game.fight(), 'no fight is registered any more');
+
+  // He cannot be stomped and he does not leave his arena.
+  game.start();
+  const f1 = game.fights()[0];
+  const p3 = game.player();
+  p3.invuln = 60;
+  p3.x = f1.x - 120;
+  p3.y = f1.y - 23;
+  for (let f = 0; f < 20; f++) { p3.vx = 240; game.tick(1 / 60); }
+  const ag2 = game.agents()[0];
+  assert(ag2, 'second fight starts');
+  ag2.state = 'fight';
+  for (let f = 0; f < 240; f++) {
+    p3.x = f1.x + 30;                 // park the runner in the middle of the arena
+    p3.invuln = 60;
+    game.tick(1 / 60);
+  }
+  assert(ag2.x >= f1.from && ag2.x <= f1.to + 20, 'he stays inside his arena');
+
+  // --- the tail -----------------------------------------------------------
+  game.start();
+  assert.strictEqual(game.tail(), 0, 'the run starts quiet');
+  game.takeWeapon('shotgun');
+  game.player().fireCooldown = 0;
+  game.fire();
+  assert(game.tail() > 0, 'a shotgun blast leaves a trail');
+  game.start();
+  game.player().fireCooldown = 0;
+  game.fire();
+  assert.strictEqual(game.tail(), 0, 'the blaster is quiet');
+
+  // Three loud beats and he arrives, once.
+  game.start();
+  const p4 = game.player();
+  p4.invuln = 90;
+  for (let k = 0; k < 3; k++) {
+    game.addTail(1);
+    for (let f = 0; f < 90; f++) game.tick(1 / 60);   // let the cooldown drain
+  }
+  const hunters = game.agents().filter(a => a.pursuit);
+  assert(hunters.length <= 1, 'he catches up at most once at a time');
+  if (hunters.length) {
+    assert(hunters[0].hp < 24, 'a pursuit is a skirmish, not a boss');
+    assert(game.pursuit(), 'the pursuit is tracked');
+  }
+
+  // --- the arena is shut ---------------------------------------------------
+  // He raises a wall of code at the far edge while he lives: a boss you can
+  // sprint past is a decoration.
+  game.start();
+  const arena = game.fights()[0];
+  const runner = game.player();
+  runner.invuln = 1e9;
+  runner.x = arena.x - 60;
+  runner.y = arena.y - 23;
+  for (let f = 0; f < 4; f++) game.tick(1 / 60);
+  assert(game.agents().some(a => a.alive), 'the fight starts when he is close');
+  for (let f = 0; f < 240; f++) {
+    runner.invuln = 1e9;
+    runner.vx = 400;
+    game.tick(1 / 60);
+  }
+  assert(runner.x <= arena.to - 17, 'the wall holds the runner inside the arena');
+  assert(game.agents().some(a => a.alive), 'and he is still standing there');
+
+  // --- the choice ---------------------------------------------------------
+  // At the lift, with a spare body and the boat still there, the game stops and
+  // asks. Both answers end the chapter; they just end it differently.
+  const reachLift = () => {
+    game.start();
+    const p = game.player();
+    p.invuln = 1e9;
+    p.x = game.level().finishX - 30 * 48;
+    p.y = (game.level().groundRow - 1) * 48;
+    for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
+    p.x = game.level().finishX + 10;
+    game.tick(1 / 60);
+    return p;
+  };
+  reachLift();
+  assert.strictEqual(game.state(), 'fork', 'the lift asks the question');
+  assert(game.fork(), 'the fork is recorded');
+  const livesAtFork = game.lives();
+  game.resolveFork('give');
+  assert.strictEqual(game.state(), 'won', 'giving the echo still ends the chapter');
+  assert.strictEqual(game.lives(), livesAtFork - 1, 'giving spends the spare body');
+  assert.strictEqual(game.fork().chosen, 'give', 'the choice is remembered');
+
+  reachLift();
+  const livesAtFork2 = game.lives();
+  game.resolveFork('burn');
+  assert.strictEqual(game.state(), 'won', 'burning it also ends the chapter');
+  assert.strictEqual(game.lives(), 0, 'burning spends every body');
+  assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
+
+  // --- the boat -----------------------------------------------------------
+  game.start();
+  assert.strictEqual(game.boat(), null, 'the clock is not running at the start');
+  const p5 = game.player();
+  p5.invuln = 1e9;
+  p5.x = game.level().finishX - 30 * 48;
+  p5.y = (game.level().groundRow - 1) * 48;   // on the lane, not in the void
+  p5.vx = 0;
+  p5.vy = 0;
+  for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
+  assert(game.boat(), 'reaching the port starts the boat clock');
+  const left0 = game.boat().left;
+  for (let f = 0; f < 60; f++) game.tick(1 / 60);
+  assert(game.boat().left < left0, 'the clock counts down');
+
+  // Missing it ends the chapter, and it is not a death.
+  const b = game.boat();
+  b.left = 0.02;
+  game.tick(1 / 60);
+  for (let f = 0; f < 4 && game.state() === 'playing'; f++) game.tick(1 / 60);
+  assert.strictEqual(game.state(), 'lost', 'the boat leaves without you');
+  assert.strictEqual(game.missedBoat(), true, 'the miss is recorded');
 
   // Audio API surface.
   assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');

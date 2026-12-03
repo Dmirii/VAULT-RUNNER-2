@@ -152,7 +152,15 @@ window.VRWorld = (function () {
           enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         }
         if (rnd() < 0.11) {
-          collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+          // A coin at chest height that nothing blocks: it is on the lane, so
+          // it is collected by running, and it never sits under a ledge lip.
+          const clear = get(tx, GROUND_ROW - 2) === 0 && get(tx - 1, GROUND_ROW - 2) === 0;
+          collectibles.push({
+            type: 'coin',
+            x: (tx + 0.5) * TILE,
+            y: clear ? (GROUND_ROW - 1) * TILE : (GROUND_ROW - 2) * TILE,
+            taken: false
+          });
         }
       }
     }
@@ -245,6 +253,77 @@ window.VRWorld = (function () {
     let cameoX = (LEVEL_WIDTH_TILES - 24) * TILE;
     for (let k = 0; k < 40 && !ground(Math.floor(cameoX / TILE)); k++) cameoX -= TILE;
     const cameo = { x: cameoX, y: (GROUND_ROW - 1) * TILE, seen: false };
+
+    // --- agent fights ------------------------------------------------------
+    // Two of them, at the end of the two hostile sectors, on flat open ground
+    // with room to dodge: a fight in a corridor is not a fight, it is a wall.
+    // The arena is marked so the renderer can draw the ring and the test can
+    // prove both bodies fit.
+    const agentFights = [];
+    const fightMarks = [
+      { kind: 'copy', at: 0.62 },     // end of KRYPTON
+      { kind: 'glitch', at: 0.88 }    // end of ARGON, before the port
+    ];
+    // A fight needs floor, not a corridor. Score every candidate by how much
+    // clear ground it has either side (the minimum of the two wins: a ledge with
+    // a pit on one side is not an arena), then prefer the spot closest to the
+    // sector mark so the fight still lands where the story expects it.
+    function arenaScore(c) {
+      let left = 0;
+      while (left < 9 && ground(c - left - 1) && get(c - left - 1, GROUND_ROW - 1) === 0) left++;
+      let right = 0;
+      while (right < 9 && ground(c + right + 1) && get(c + right + 1, GROUND_ROW - 1) === 0) right++;
+      return Math.min(left, right);
+    }
+    const taken = [];
+    for (let f = 0; f < fightMarks.length; f++) {
+      const mark = Math.round(LEVEL_WIDTH_TILES * fightMarks[f].at);
+      let best = null, bestScore = -1, bestDist = 0;
+      // Search close to the mark first; only widen if the sector simply has no
+      // open floor there. The two fights must never collapse onto one spot, and
+      // an arena already claimed by the other fight is out of bounds.
+      for (const radius of [24, 60]) {
+        for (let c = Math.max(24, mark - radius); c < Math.min(LEVEL_WIDTH_TILES - 26, mark + radius); c++) {
+          if (!ground(c) || get(c, GROUND_ROW - 1) !== 0) continue;
+          if (taken.some(t => Math.abs(t - c) < 22)) continue;
+          const sc = arenaScore(c);
+          const dist = Math.abs(c - mark);
+          if (sc > bestScore || (sc === bestScore && dist < bestDist)) {
+            best = c; bestScore = sc; bestDist = dist;
+          }
+        }
+        if (best != null && bestScore >= 2) break;
+      }
+      if (best == null) best = mark;
+      taken.push(best);
+      // Level the stage. A boss fight on a two-tile ledge is unwinnable, and the
+      // generator happily drops pits in the middle of an arena. Five tiles
+      // either side get a floor and clear air above it; this is the one place in
+      // the level where the world is edited after generation, and it is done
+      // before anything else reads the tiles.
+      for (let d = -6; d <= 6; d++) {
+        set(best + d, GROUND_ROW, 1);
+        for (let ty = GROUND_ROW + 1; ty < ROWS; ty++) set(best + d, ty, 1);
+        // Three rows of clear air: the runner is two tiles tall and he jumps.
+        // A ledge over the arena would make the fight a crawl.
+        set(best + d, GROUND_ROW - 1, 0);
+        set(best + d, GROUND_ROW - 2, 0);
+        set(best + d, GROUND_ROW - 3, 0);
+      }
+      agentFights.push({
+        kind: fightMarks[f].kind,
+        x: (best + 0.5) * TILE,
+        y: (GROUND_ROW - 1) * TILE,
+        from: (best - 4) * TILE,
+        to: (best + 4) * TILE,
+        arena: 5,
+        // Where the camera parks: the centre of the arena. A fight at the edge
+        // of the screen hides either the wall or the boss, and both of them are
+        // the fight.
+        camX: (best + 0.5) * TILE,
+        done: false
+      });
+    }
 
     // Finish gate.
     const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
@@ -353,8 +432,12 @@ window.VRWorld = (function () {
     // simply running over it, never by stopping and jumping at air.
     const placed = [];
     const LANE_Y = (GROUND_ROW - 1) * TILE;   // same line as the ground coins
+    // A ledge whose lip is right above the lane stops a runner dead: the body
+    // has to jump, and a pickup placed there is a pickup you walk past. Skip
+    // those tiles so aid is always something you run over.
+    const ledgeAbove = (sx) => get(sx - 1, GROUND_ROW - 2) !== 0 || get(sx, GROUND_ROW - 2) !== 0;
     for (let sx = 24; sx < LEVEL_WIDTH_TILES - 18; sx++) {
-      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0) continue;
+      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || ledgeAbove(sx)) continue;
       if (placed.some(px => Math.abs(px - sx) < 14)) continue;
       const roll = rnd();
       if (roll < 0.035) {
@@ -446,6 +529,7 @@ window.VRWorld = (function () {
       decor: decor,
       signs: signs,
       cameo: cameo,
+      agentFights: agentFights,
       finishX: finishX,
       // The broken machine from part 1 sits on tiles 1-5; the hero starts just
       // clear of the torn door, so the opening reads as "already climbed out
