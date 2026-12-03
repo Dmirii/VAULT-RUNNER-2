@@ -16,8 +16,8 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.4.0',
-      code: gen ? gen.code : 7,
+      version: gen ? gen.version : '2.5.0',
+      code: gen ? gen.code : 8,
       iconHash: gen ? gen.iconHash : '—'
     };
   })();
@@ -88,9 +88,22 @@
   let sectorBanner = 0;
   // Opening beat: the story hands off from part 1 here, so the first seconds of
   // a run caption the wreck instead of dropping the player in cold.
-  let introTime = 0;
-  const INTRO_LINE = 'МАШИНА БОЛЬШЕ НЕ ЕДЕТ · ПЕШКОМ ДО ПОРТА';
-  const INTRO_SUB = 'У ПРИЧАЛА ЖДЁТ КАТЕР «ПРОРЫВ»';
+  // Legend card, shown over the opening seconds: it explains what happened at
+  // the end of part 1 and what the player is looking at.
+  let legendTime = 0;
+  // The legend can be re-read from the pause screen; a small button toggles it.
+  let showLegendPaused = false;
+  const LEGEND_SECONDS = 9;
+  const LEGEND = {
+    kicker: 'ПРОТОКОЛ ЗАВЕРШЁН',
+    title: 'ЧАСТЬ I · ARGON — ЗАВЕРШЕНА',
+    body: [
+      'Последний заряд кончился у самых ворот убежища.',
+      'Машина ещё цела — но больше не едет.',
+      'Его путь лежит к порту: у причала ждёт катер «Прорыв».'
+    ],
+    foot: 'ЧАСТЬ II · NEON'
+  };
   // Parts are named after gases. Part 2 is NEON: the gas the vault glows with.
   const PART_GAS = 'NEON';
   let buttons = [];
@@ -246,7 +259,8 @@
     camera.y = 0;
     lastSectorIdx = 0;
     sectorBanner = 0;
-    introTime = 0;
+    legendTime = 0;
+    showLegendPaused = false;
   }
 
   function startGame() {
@@ -567,7 +581,7 @@
     ambientTime += dt * (1 - 0.94 * Math.min(1, focusFx));
     if (state !== 'playing') return;
     levelTime += dt;
-    if (introTime < 6) introTime += dt;
+    if (legendTime < LEGEND_SECONDS) legendTime += dt;
 
     const p = player;
     const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
@@ -1220,37 +1234,55 @@
   // the opening shot of part 2: the hero climbs out of the best car that ever
   // ran, and the wreck stays behind on the start runway as a silhouette.
   // Drawn in world space through worldToScreen so it sits in the level.
-  function drawWreckCaption() {
-    if (introTime <= 0 || introTime > 6) return;
-    const a = introTime < 0.6 ? introTime / 0.6 : introTime > 4.6 ? Math.max(0, (6 - introTime) / 1.4) : 1;
-    const p = worldToScreen(level.spawnX - 3.2 * TILE, (level.groundRow || 9) * TILE);
-    const s = TILE * scale;
-    if (p.x > cw + 200 || p.x + s * 5 < -200) return;
-    const size = Math.max(9, Math.round(s * 0.20));
+  // ---- legend card ---------------------------------------------------------
+  // Shown once per run, over the opening seconds, and also available from the
+  // pause screen. Kept text-only and calm: it is the hand-off from part 1, not
+  // a tutorial.
+  function legendAlpha() {
+    if (legendTime <= 0 || legendTime > LEGEND_SECONDS) return 0;
+    const fadeIn = Math.min(1, legendTime / 0.7);
+    const fadeOut = Math.min(1, Math.max(0, (LEGEND_SECONDS - legendTime) / 1.2));
+    return Math.max(0, Math.min(fadeIn, fadeOut));
+  }
+
+  function drawLegendCard(alpha, cx, cy) {
+    const w = Math.min(cw * 0.62, 560);
+    const h = 190;
+    const x = cx - w / 2;
+    const y = cy - h / 2;
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, a));
-    const font = (px) => '800 ' + px + 'px ui-monospace, Menlo, Consolas, monospace';
-    ctx.font = font(size);
-    const tw1 = ctx.measureText(INTRO_LINE).width;
-    ctx.font = font(Math.round(size * 0.82));
-    const tw2 = ctx.measureText(INTRO_SUB).width;
-    const tw = Math.max(tw1, tw2);
-    const bx = Math.max(12, p.x + s * 0.2);
-    const by = p.y - s * 1.55;
-    const boxH = size * 2.6;
-    ctx.fillStyle = 'rgba(3,10,6,0.84)';
-    ctx.fillRect(bx - 7, by - size * 1.05, tw + 14, boxH);
-    ctx.strokeStyle = 'rgba(255,184,77,0.55)';
+    ctx.globalAlpha = alpha;
+    // panel
+    ctx.fillStyle = 'rgba(5,12,9,0.94)';
+    ctx.strokeStyle = 'rgba(255,184,77,0.65)';
+    ctx.lineWidth = 1.5;
+    roundRect(x, y, w, h, 6);
+    ctx.fill();
+    ctx.stroke();
+    // brass corner ticks, matching the vault chrome
+    ctx.strokeStyle = '#b98643';
+    ctx.lineWidth = 2;
+    const tick = 14;
+    for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(px + dx * tick, py);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px, py + dy * tick);
+      ctx.stroke();
+    }
+    const pad = 18;
+    text(LEGEND.kicker, x + pad, y + 26, 11, '#ffb84d', 'left', 800);
+    text(LEGEND.title, cx, y + 52, 15, '#39ff88', 'center', 900);
+    ctx.strokeStyle = 'rgba(57,255,136,0.25)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(bx - 7, by - size * 1.05, tw + 14, boxH);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = font(size);
-    ctx.fillStyle = '#ffd79a';
-    ctx.fillText(INTRO_LINE, bx, by);
-    ctx.font = font(Math.round(size * 0.82));
-    ctx.fillStyle = '#9ad7b4';
-    ctx.fillText(INTRO_SUB, bx, by + size * 1.15);
+    ctx.beginPath();
+    ctx.moveTo(x + pad, y + 64);
+    ctx.lineTo(x + w - pad, y + 64);
+    ctx.stroke();
+    for (let i = 0; i < LEGEND.body.length; i++) {
+      text(LEGEND.body[i], x + pad, y + 84 + i * 21, 11, '#cfe9d8', 'left', 600);
+    }
+    text(LEGEND.foot, x + w - pad, y + h - 16, 10, '#76a686', 'right', 800);
     ctx.restore();
   }
 
@@ -1276,12 +1308,11 @@
     ctx.beginPath();
     ctx.ellipse(p.x + dw * 0.5, p.y + 1.5, dw * 0.47, s * 0.13, 0, 0, Math.PI * 2);
     ctx.fill();
-    // the sprite: mirrored so the engine points the way he has to walk
-    ctx.translate(p.x + dw, p.y - dh);
-    ctx.scale(-1, 1);
+    // The sprite already faces the direction of travel: he drove in from the
+    // left, so the nose points right, the way he now has to walk.
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(wreckSprite, 0, 0, dw, dh);
+    ctx.drawImage(wreckSprite, p.x, p.y - dh, dw, dh);
     ctx.restore();
 
     // heat still venting off the exposed engine, drawn over the sprite
@@ -2084,6 +2115,11 @@
   function drawPaused() {
     ctx.fillStyle = 'rgba(2,6,4,0.7)';
     ctx.fillRect(0, 0, cw, ch);
+    if (showLegendPaused) {
+      drawLegendCard(1, cw / 2, ch * 0.42);
+      text('L — НАЗАД К ПАУЗЕ · P / ESC — ПРОДОЛЖИТЬ', cw / 2, ch * 0.42 + 120, 10, '#76a686', 'center', 700);
+      return;
+    }
     const w = Math.min(cw - 36, 360);
     const h = Math.min(ch - 60, 320);
     const x = (cw - w) / 2;
@@ -2095,6 +2131,8 @@
     drawButton('resume', 'ПРОДОЛЖИТЬ', cx - bw / 2, y + h * 0.38, bw, Math.max(44, h * 0.15), true);
     drawButton('restart', 'ЗАНОВО', cx - bw / 2, y + h * 0.6, bw, Math.max(38, h * 0.12), false);
     drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.79, bw, Math.max(34, h * 0.09), false);
+    // the story stays readable for the whole run
+    text(showLegendPaused ? 'L — СКРЫТЬ ИСТОРИЮ' : 'L — ИСТОРИЯ', cx, y + h + 14, 10, '#76a686', 'center', 700);
   }
 
   function draw() {
@@ -2111,7 +2149,6 @@
     drawBeacons();
     drawTiles();
     drawWreck();
-    drawWreckCaption();
     drawCheckpoints();
     drawFinish();
     drawCollectibles();
@@ -2143,6 +2180,10 @@
     }
     ctx.restore();
 
+    if (state === 'playing' && legendTime < LEGEND_SECONDS) {
+      const a = legendAlpha();
+      if (a > 0.01) drawLegendCard(a, cw / 2, ch * 0.42);
+    }
     if (state !== 'menu') drawHUD();
     if (state === 'menu') drawMenu();
     else if (state === 'gameover') drawGameOver();
@@ -2239,6 +2280,9 @@
       if (state === 'playing' || state === 'paused') togglePause();
     }
     if (c === 'KeyN') A.nextTrack();
+    if (c === 'KeyL' && (state === 'paused' || state === 'playing')) {
+      showLegendPaused = !showLegendPaused;
+    }
   }
 
   function onKeyUp(e) {
