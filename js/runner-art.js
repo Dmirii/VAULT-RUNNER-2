@@ -128,7 +128,7 @@ window.RunnerArt = (function () {
   // drawings reads as a machine. Cells are square and the body is centred,
   // because a floating enemy has no ground line to pin.
   const ENEMY_SHEETS = {
-    sentry: { src: 'assets/sentry.png?v=6d08348a', cols: 4, cell: 120, fig: 108, fps: 7 }
+    sentry: { src: 'assets/sentry.png?v=2cf9363d', cols: 4, cell: 120, fig: 108, fps: 7 }
   };
 
   let tintCache = Object.create(null);

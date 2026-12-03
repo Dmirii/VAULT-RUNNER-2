@@ -890,6 +890,59 @@ function main() {
   assert.strictEqual(game.lives(), 0, 'burning spends every body');
   assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
 
+  // --- between locations ----------------------------------------------------
+  // Walking into a new sector stops the runner, dims the road and names the
+  // place. It has to fire on a real crossing, not on a teleport (tests and the
+  // debug handle jump the level), and it has to let go on its own.
+  {
+    game.start();
+    const walker = game.player();
+    walker.invuln = 1e9;
+    // burn the opening hand-off card without walking anywhere
+    for (let f = 0; f < 60 * 10; f++) {
+      walker.invuln = 1e9;
+      walker.vx = 0;
+      game.tick(1 / 60);
+      if (game.preamble()) { game.skipPreamble(); }
+    }
+    assert.strictEqual(game.preamble(), null, 'the first card was dismissed');
+
+    // a teleport must NOT open a card: it is how the tests move the runner
+    const sector2 = sandbox.VRWorld.SECTORS[1].from * 48 + 20;
+    walker.x = sector2;
+    game.tick(1 / 60);
+    assert.strictEqual(game.preamble(), null, 'a teleport does not open the card');
+
+    // a real step across the boundary does
+    // walk him across: the runner moves a few pixels per tick, never jumps
+    walker.x = sector2 - 60;
+    game.tick(1 / 60);
+    for (let f = 0; f < 30 && !game.preamble(); f++) {
+      walker.invuln = 1e9;
+      walker.x += 6;
+      walker.vx = 0;
+      game.tick(1 / 60);
+    }
+    assert(game.preamble(), 'crossing the boundary opens the card');
+    assert.strictEqual(game.preamble().idx, 1, 'and it is the right sector');
+    const cardT = game.preamble().t;
+
+    // the world is held while it is up: he does not move
+    const heldX = walker.x;
+    walker.vx = 300;
+    for (let f = 0; f < 20; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
+    assert(Math.abs(walker.x - heldX) < 1, 'the runner is held while the card is up');
+    assert(game.preamble().t > cardT, 'and the card is counting down');
+
+    // it lets go on its own
+    for (let f = 0; f < 60 * 5; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
+    assert.strictEqual(game.preamble(), null, 'the card closes by itself');
+    walker.vx = 300;
+    const before = walker.x;
+    for (let f = 0; f < 10; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
+    assert(walker.x > before, 'and the runner moves again');
+  }
+
   // --- pickups are objects, not tokens --------------------------------------
   // The same pickup draws differently per sector: a shard in the ruins, a cap in
   // the wasteland, a fuel cell on the road. The rule lives in drawCollectibles,

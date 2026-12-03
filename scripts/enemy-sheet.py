@@ -188,10 +188,12 @@ def contour(im, colour=(4, 10, 8), width=3, strength=0.9):
 
 
 def rim_light(im, colour=(255, 176, 84), width=3, strength=0.85):
-    """A warm edge under the silhouette, so the machine never sinks into the deck.
+    """A thin warm edge along the top-left of the silhouette and a cool one
+    bottom-right.
 
-    Drawn as a blurred dilation of the alpha ring placed *behind* the art: the
-    body stays charcoal and only the outline picks up the sector's lamp.
+    The first version wrapped the whole alpha ring in amber, which at 60 px read
+    as a furry outline -- the machine looked like a glowing plush toy. A light
+    that only touches one side reads as a lamp, not as a halo.
     """
     from PIL import ImageFilter
     alpha = im.split()[3]
@@ -204,10 +206,13 @@ def rim_light(im, colour=(255, 176, 84), width=3, strength=0.85):
     for y in range(h):
         for x in range(w):
             if gp[x, y] > 0 and ap[x, y] == 0:
-                rp[x, y] = gp[x, y]
-    ring = ring.filter(ImageFilter.GaussianBlur(width * 0.9))
+                # only the outer-facing corners: up-left is the key light
+                d = (x / max(1, w)) + (y / max(1, h))
+                if d < 0.95:
+                    rp[x, y] = gp[x, y]
+    ring = ring.filter(ImageFilter.GaussianBlur(width * 0.55))
     glow = Image.new('RGBA', im.size, colour + (0,))
-    glow.putalpha(ring.point(lambda v: int(v * strength)))
+    glow.putalpha(ring.point(lambda v: int(v * strength * 0.55)))
     out = Image.new('RGBA', im.size, (0, 0, 0, 0))
     out.alpha_composite(glow)
     out.alpha_composite(im)
