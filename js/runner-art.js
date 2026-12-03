@@ -131,6 +131,60 @@ window.RunnerArt = (function () {
     sentry: { src: 'assets/sentry.png?v=2cf9363d', cols: 4, cell: 120, fig: 108, fps: 7 }
   };
 
+  // --- pickups -------------------------------------------------------------
+  // Everything the player can touch is illustrated, like the hero and the
+  // machines: a procedural polygon in the sector's own palette read as part of
+  // the scenery, and loot that looks like the wall is loot nobody picks up.
+  // One atlas, one cell size, one shared ground anchor (scripts/loot-sheet.py).
+  const LOOT_SHEET = { src: 'assets/loot.png?v=357898fc', cell: 96, cols: 9 };
+  const LOOT_CELLS = {
+    shard: 0,   // scrap money in NEON: broken glass in a brass frame
+    cap: 1,     // scrap money in ASH: a bottle cap
+    fuel: 2,    // scrap money on the ROAD: a fuel cell
+    focus: 3,   // the crystal, cyan
+    health: 4,  // medkit canister
+    ammo: 5,    // cartridge box
+    life: 6,    // a spare body in a tube
+    crate_shotgun: 7,   // weapon crate, amber stencil
+    crate_rail: 8       // weapon crate, cyan stencil
+  };
+
+  function lootReady(kind) {
+    const img = images[LOOT_SHEET.src];
+    return !!(img && img.complete && img.naturalWidth);
+  }
+
+  // Bounce and a slow turn, the same body language for every pickup, so the
+  // player learns one rule ("it moves, therefore it is mine") instead of five.
+  function drawLoot(ctx, kind, tick, x, y, hpx, alpha, opts) {
+    if (!ctx) return false;
+    const idx = LOOT_CELLS[kind];
+    if (idx == null) return false;
+    const img = images[LOOT_SHEET.src];
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const t = (tick || 0) / 60;
+    opts = opts || {};
+    const s = LOOT_SHEET.cell;
+    const k = hpx / (s * 0.86);
+    const dw = s * k;
+    const dh = s * k;
+    const bob = Math.sin(t * 2.2 + (opts.seed || 0)) * hpx * 0.055;
+    const turn = Math.cos(t * 1.7 + (opts.seed || 0));
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // The atlas sits on a shared ground line, so y is where it touches down.
+    ctx.translate(x, y + bob);
+    // A crystal can turn; a canister only sways. Squashing everything to zero
+    // width would read as a glitch, not as a spin.
+    const squeeze = 0.55 + 0.45 * Math.abs(turn);
+    ctx.scale(squeeze, 1);
+    ctx.drawImage(img, idx * s, 0, s, s, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
   let tintCache = Object.create(null);
 
   function rr(ctx, x, y, w, h, r) {
@@ -1321,7 +1375,8 @@ window.RunnerArt = (function () {
   function loadSheets() {
     if (typeof Image === 'undefined') return false;
     let ok = true;
-    const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'), prefix(ENEMY_SHEETS, 'enemy:'));
+    const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'), prefix(ENEMY_SHEETS, 'enemy:'),
+      { 'loot:atlas': LOOT_SHEET });
     for (const anim in all) {
       const src = all[anim].src;
       if (images[src]) continue;
@@ -1487,6 +1542,9 @@ window.RunnerArt = (function () {
     AGENT_SHEETS: AGENT_SHEETS,
     drawEnemy: drawEnemy,
     enemyReady: enemyReady,
+    drawLoot: drawLoot,
+    lootReady: lootReady,
+    LOOT_CELLS: LOOT_CELLS,
     ENEMY_SHEETS: ENEMY_SHEETS,
     heroBustReady: heroBustReady,
     iconReady: iconReady,

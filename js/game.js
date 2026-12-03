@@ -2589,103 +2589,54 @@
     return SECTORS[W.sectorIndexAtTile(Math.floor(x / TILE))] || SECTORS[0];
   }
 
-  // A data shard: a sliver of green glass with a lit edge, turning slowly.
-  function drawShard(px, py, r, tint, seed) {
-    const spin = 0.55 + 0.45 * Math.abs(Math.cos(time * 2.6 + seed));
-    ctx.fullWidth = 0;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.scale(spin, 1);
-    ctx.shadowColor = tint;
-    ctx.shadowBlur = 12 * scale;
-    ctx.fillStyle = 'rgba(10,16,14,0.92)';
-    ctx.strokeStyle = tint;
-    ctx.lineWidth = 1.3 * scale;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.25);
-    ctx.lineTo(r * 0.72, -r * 0.1);
-    ctx.lineTo(r * 0.34, r * 1.2);
-    ctx.lineTo(-r * 0.34, r * 1.2);
-    ctx.lineTo(-r * 0.72, -r * 0.1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // the lit facet: it is a piece of a running program
-    ctx.globalAlpha = 0.55 + 0.35 * Math.abs(Math.sin(time * 4 + seed));
-    ctx.fillStyle = tint;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.1);
-    ctx.lineTo(r * 0.3, -r * 0.15);
-    ctx.lineTo(0, r * 0.9);
-    ctx.lineTo(-r * 0.24, -r * 0.15);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Bottle caps: money you can hear in a pocket. Struck, notched, brass.
-  function drawCap(px, py, r, tint, seed) {
-    const spin = 0.32 + 0.68 * Math.abs(Math.cos(time * 3.4 + seed));
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.scale(spin, 1);
-    ctx.shadowColor = tint;
-    ctx.shadowBlur = 9 * scale;
-    ctx.fillStyle = '#5d3f16';
-    ctx.strokeStyle = tint;
-    ctx.lineWidth = 1.2 * scale;
-    ctx.beginPath();
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2;
-      const rr2 = i % 2 === 0 ? r : r * 0.84;
-      const x = Math.cos(a) * rr2;
-      const y = Math.sin(a) * rr2;
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = tint;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2a1b08';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // A fuel cell: a capped cylinder with a lit window. Rotates a little, never
-  // spins -- it is heavy, and the road is not a cartoon.
-  function drawFuelCell(px, py, r, tint, seed) {
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(Math.sin(time * 1.6 + seed) * 0.18);
-    ctx.shadowColor = tint;
-    ctx.shadowBlur = 12 * scale;
-    ctx.fillStyle = '#2a1410';
-    roundRect(-r * 0.62, -r * 1.1, r * 1.24, r * 2.2, r * 0.3);
-    ctx.fill();
-    ctx.strokeStyle = tint;
-    ctx.lineWidth = 1.3 * scale;
-    ctx.stroke();
-    // the window: fuel sloshing, because a lit window is what makes it loot
-    ctx.fillStyle = tint;
-    ctx.globalAlpha = 0.75;
-    const fill = 0.55 + 0.12 * Math.sin(time * 2.2 + seed);
-    ctx.fillRect(-r * 0.3, -r * 0.75 + (1 - fill) * r * 1.3, r * 0.6, fill * r * 1.3);
-    ctx.globalAlpha = 1;
-    // caps
-    ctx.fillStyle = '#c9c2b4';
-    ctx.fillRect(-r * 0.72, -r * 1.18, r * 1.44, r * 0.22);
-    ctx.fillRect(-r * 0.72, r * 0.98, r * 1.44, r * 0.22);
-    ctx.restore();
-  }
-
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
-  // can never exist in the world without a look.
+  // can never exist in the world without a look. The look is illustrated
+  // (assets/loot.png), not procedural: everything the player can touch has to
+  // be drawn like the hero and the machines, never in the level's own shapes
+  // and never in the level's own palette.
+  function lootArtKind(def, c) {
+    if (def.kind === 'credits') {
+      // Money looks like where you found it: a shard in the ruins, a bottle
+      // cap in the wasteland, a fuel cell on the road. One pickup, three
+      // objects -- the sector decides, so the loot always belongs to the place.
+      const sec = pickupSector(c.x);
+      if (sec.id === 'matrix') return 'shard';
+      if (sec.id === 'rad') return 'cap';
+      return 'fuel';
+    }
+    if (def.kind === 'focus') return 'focus';
+    if (def.kind === 'health') return 'health';
+    if (def.kind === 'ammo') return 'ammo';
+    if (def.kind === 'life') return 'life';
+    return null;
+  }
+
+  // Loot height in world pixels. Big enough to read as an object rather than a
+  // dot, small enough not to fight the hero (he is ~72 px).
+  function lootHeight(kind) {
+    if (kind === 'life') return 40;
+    if (kind === 'health' || kind === 'ammo') return 30;
+    if (kind === 'focus') return 27;
+    return 26;
+  }
+
   function drawCollectibles() {
+    // A soft halo under every pickup: the one thing all of them share, so the
+    // rule "glowing with a ring under it = mine" is learnable in one screen.
+    const halo = function (p, kind, def) {
+      const tint = def.color;
+      ctx.save();
+      const pulse = 0.55 + 0.35 * Math.sin(time * 2.4 + p.x * 0.01);
+      ctx.globalAlpha = 0.30 * pulse;
+      ctx.shadowColor = tint;
+      ctx.shadowBlur = 22 * scale;
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = 1.4 * scale;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2, 15 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
     const list = level.collectibles;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
@@ -2693,137 +2644,84 @@
       const def = PICKUPS[c.type];
       if (!def) continue;
       if (c.x < camera.x - 90 || c.x > camera.x + viewW + 90) continue;
-      const bob = Math.sin(time * (c.type === 'echo' ? 1.8 : 3) + i) * (c.type === 'echo' ? 5 : 4);
+      const bob = Math.sin(time * (c.type === 'echo' ? 1.8 : 3) + i) * (c.type === 'echo' ? 3 : 2);
       const p = worldToScreen(c.x, c.y + bob);
-      const r = 9 * scale;
+      const kind = lootArtKind(def, c);
+      const h = lootHeight(kind) * scale;
       ctx.save();
-      if (def.kind === 'credits') {
-        // Money looks like where you found it: a shard in the ruins, a bottle
-        // cap in the wasteland, a fuel cell on the fury road. One pickup, three
-        // objects -- the sector decides, so the loot always belongs to the place.
-        const sec = pickupSector(c.x);
-        if (sec.id === 'matrix') drawShard(p.x, p.y, r, '#e6eee9', i);
-        else if (sec.id === 'rad') drawCap(p.x, p.y, r, def.color, i);
-        else drawFuelCell(p.x, p.y, r, '#ff8e3c', i);
-      } else if (def.kind === 'focus') {
-        // Focus is the same glass as the money, only bigger and cyan: a whole
-        // block of program instead of a sliver of it.
-        drawShard(p.x, p.y, r * 1.25, '#38e8ff', i * 1.7);
-      } else if (def.kind === 'health') {
-        // a med cell: red cross on a dark capsule, readable at 12 px
-        const w = r * 1.5;
-        const h = r * 1.9;
-        ctx.shadowColor = def.color;
-        ctx.shadowBlur = 14 * scale;
-        ctx.fillStyle = '#241010';
-        roundRect(p.x - w / 2, p.y - h / 2, w, h, 3 * scale);
-        ctx.fill();
-        ctx.strokeStyle = def.color;
-        ctx.lineWidth = 1.6 * scale;
-        ctx.stroke();
-        ctx.fillStyle = def.color;
-        const t = r * 0.36;
-        ctx.fillRect(p.x - t / 2, p.y - r * 0.55, t, r * 1.1);
-        ctx.fillRect(p.x - r * 0.55, p.y - t / 2, r * 1.1, t);
-      } else if (def.kind === 'ammo') {
-        // a box of rounds: two brass cartridges poking out
-        const w = r * 1.7;
-        const h = r * 1.25;
-        ctx.shadowColor = '#9ce6b8';
-        ctx.shadowBlur = 10 * scale;
-        ctx.fillStyle = '#1d1a12';
-        roundRect(p.x - w / 2, p.y - h / 2, w, h, 2 * scale);
-        ctx.fill();
-        ctx.strokeStyle = '#cfe9d8';
-        ctx.lineWidth = 1.2 * scale;
-        ctx.stroke();
-        ctx.fillStyle = '#ffb84d';
-        ctx.fillRect(p.x - w * 0.3, p.y - h * 0.72, w * 0.22, h * 0.8);
-        ctx.fillRect(p.x + w * 0.08, p.y - h * 0.72, w * 0.22, h * 0.8);
-      } else if (def.kind === 'life') {
-        // an echo: a ghost copy of him, small, breathing, half in code
-        const hh = 26 * scale;
-        ctx.globalAlpha = 0.55 + 0.25 * Math.sin(time * 3 + i);
-        ctx.shadowColor = def.color;
-        ctx.shadowBlur = 20 * scale;
-        if (!window.RunnerArt || !window.RunnerArt.draw ||
-            !window.RunnerArt.draw(ctx, 'idle', time * 60 + i * 200, p.x, p.y - hh * 0.2, hh, hh, false, 1, def.color)) {
+      if (kind) {
+        halo(p, kind, def);
+        const drawn = window.RunnerArt && window.RunnerArt.drawLoot &&
+          window.RunnerArt.drawLoot(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.42,
+            h, c.type === 'echo' ? 0.85 + 0.15 * Math.sin(time * 2 + i) : 1, { seed: i * 1.3 });
+        if (!drawn) {
+          // Before the atlas decodes (a cold first second) a bright token stands
+          // in: never an invisible pickup, never a procedural fake either.
           ctx.fillStyle = def.color;
+          ctx.shadowColor = def.color;
+          ctx.shadowBlur = 12 * scale;
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y, r * 0.8, r * 1.4, 0, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, 4.5 * scale, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.globalAlpha = 1;
       }
       ctx.restore();
     }
   }
-
   function drawCrates() {
+    // A crate is a pickup, so it is drawn like one: an illustrated box with its
+    // weapon colour burnt into it, a halo under it and a slow bob. The old
+    // version was a glowing rectangle with a line on it -- furniture.
     const list = level.crates || [];
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (p_crateOffscreen(c)) continue;
       const p = worldToScreen(c.x, c.y);
       const s = scale;
-      const w = 34 * s;
-      const h = 26 * s;
       const wdef = WEAPONS[c.weapon];
+      const kind = c.weapon === 'rail' ? 'crate_rail' : 'crate_shotgun';
+      const h = 44 * s;
       ctx.save();
       if (c.open) {
-        // opened: the lid lies flat and the glow is gone, so a cleared crate
-        // never looks like a missed one
-        ctx.globalAlpha = 0.42;
-        ctx.fillStyle = '#1a2418';
-        roundRect(p.x - w / 2, p.y - h * 0.55, w, h * 0.55, 3 * s);
-        ctx.fill();
-        ctx.strokeStyle = '#3a4a3a';
-        ctx.lineWidth = 1.2 * s;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(p.x - w / 2, p.y - h * 0.55);
-        ctx.lineTo(p.x + w / 2, p.y - h * 0.2);
-        ctx.stroke();
+        // Opened: the box stands open and dim, so a cleared crate never looks
+        // like a missed one.
+        const art = window.RunnerArt;
+        const drawn = art && art.drawLoot &&
+          art.drawLoot(ctx, kind, time * 60, p.x, p.y + 4 * s, h * 0.9, 0.34, { seed: i });
+        if (!drawn) {
+          ctx.globalAlpha = 0.42;
+          ctx.fillStyle = '#1a2418';
+          roundRect(p.x - w * 0.5, p.y - h * 0.3, 34 * s, 10 * s, 3 * s);
+          ctx.fill();
+        }
         ctx.restore();
         continue;
       }
-      const bob = Math.sin(time * 2.4 + i) * 2 * s;
-      ctx.translate(0, bob);
+      // the same halo every pickup wears: "ring on the floor = pick me up"
+      const pulse = 0.55 + 0.35 * Math.sin(time * 2.4 + i);
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.strokeStyle = wdef.color;
       ctx.shadowColor = wdef.color;
-      ctx.shadowBlur = 18 * s;
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.shadowBlur = 26 * s;
+      ctx.lineWidth = 1.6 * s;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 2, w * 0.52, 4 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#14200f';
-      roundRect(p.x - w / 2, p.y - h, w, h, 3 * s);
-      ctx.fill();
-      ctx.strokeStyle = wdef.color;
-      ctx.lineWidth = 1.8 * s;
+      ctx.ellipse(p.x, p.y + 2 * s, 26 * s, 8 * s, 0, 0, Math.PI * 2);
       ctx.stroke();
-      // stencilled code on the lid
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = wdef.color;
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(p.x - w * 0.2, p.y - h * 0.62, w * 0.4, 2 * s);
-      ctx.fillRect(p.x - w * 0.2, p.y - h * 0.42, w * 0.24, 2 * s);
       ctx.globalAlpha = 1;
-      // the weapon silhouette on the front of the box
-      ctx.strokeStyle = wdef.color;
-      ctx.lineWidth = 2 * s;
-      ctx.beginPath();
-      if (c.weapon === 'rail') {
-        ctx.moveTo(p.x - w * 0.28, p.y - h * 0.2);
-        ctx.lineTo(p.x + w * 0.28, p.y - h * 0.2);
-        ctx.moveTo(p.x + w * 0.2, p.y - h * 0.2);
-        ctx.lineTo(p.x + w * 0.2, p.y - h * 0.05);
-      } else {
-        ctx.moveTo(p.x - w * 0.26, p.y - h * 0.18);
-        ctx.lineTo(p.x + w * 0.26, p.y - h * 0.18);
-        ctx.moveTo(p.x + w * 0.05, p.y - h * 0.18);
-        ctx.lineTo(p.x + w * 0.05, p.y - h * 0.05);
+      ctx.shadowBlur = 0;
+      const bob = Math.sin(time * 2.4 + i) * 2 * s;
+      const art = window.RunnerArt;
+      const drawn = art && art.drawLoot &&
+        art.drawLoot(ctx, kind, time * 60 + i * 30, p.x, p.y + 4 * s + bob, h, 1, { seed: i });
+      if (!drawn) {
+        // cold start, before the atlas decodes: the old readable box
+        ctx.fillStyle = '#14200f';
+        roundRect(p.x - 17 * s, p.y - 26 * s, 34 * s, 26 * s, 3 * s);
+        ctx.fill();
+        ctx.strokeStyle = wdef.color;
+        ctx.lineWidth = 1.8 * s;
+        ctx.stroke();
       }
-      ctx.stroke();
       ctx.restore();
     }
   }
@@ -3273,21 +3171,31 @@
         const h = e.h * s;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.6, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#18261d';
-        roundRect(-w / 2, -h / 2, w, h, 5 * s);
-        ctx.fill();
-        ctx.strokeStyle = '#ff4d5a';
-        ctx.lineWidth = 1.4 * s;
-        ctx.stroke();
-        ctx.fillStyle = '#ff4d5a';
-        ctx.shadowColor = '#ff4d5a';
-        ctx.shadowBlur = 8 * s;
-        ctx.fillRect(-7 * s * e.dir, -h * 0.22, 5 * s, 3 * s);
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ff4d5a';
-        ctx.globalAlpha = 0.6;
-        ctx.fillRect(-w * 0.36, h * 0.36, w * 0.22, 4 * s);
-        ctx.fillRect(w * 0.14, h * 0.36, w * 0.22, 4 * s);
+        // A walker is a silhouette in the level's own darks with a red eye. It
+        // is a placeholder, and it looks like one: the drawn version lands with
+        // its own sheet (v3.2). Deliberately NOT the placeholders' palette --
+        // anything the player fights has to be legible as a body, not a panel.
+        const art = window.RunnerArt;
+        const artH = (e.h || 34) + 20;
+        const drawn = art && art.enemyReady && art.enemyReady('walker') &&
+          art.drawEnemy(ctx, 'walker', time * 60 + i * 60, 0, -artH * 0.1 * s, artH * s, e.dir < 0, 1);
+        if (!drawn) {
+          ctx.fillStyle = '#1a1216';
+          roundRect(-w / 2, -h / 2, w, h, 5 * s);
+          ctx.fill();
+          ctx.strokeStyle = '#d9645a';
+          ctx.lineWidth = 1.4 * s;
+          ctx.stroke();
+          ctx.fillStyle = '#ff4d5a';
+          ctx.shadowColor = '#ff4d5a';
+          ctx.shadowBlur = 8 * s;
+          ctx.fillRect(-7 * s * e.dir, -h * 0.22, 5 * s, 3 * s);
+          ctx.shadowBlur = 0;
+          // legs, so the silhouette reads as something that walks
+          ctx.fillStyle = '#2a1c22';
+          ctx.fillRect(-w * 0.36, h * 0.36, w * 0.22, 4 * s);
+          ctx.fillRect(w * 0.14, h * 0.36, w * 0.22, 4 * s);
+        }
       } else if (e.type === 'turret') {
         // Sentry: illustrated, four frames. The frame is chosen by state rather
         // than by a clock, because the tell has to be the drawing -- a player
