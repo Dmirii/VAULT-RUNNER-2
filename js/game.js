@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.9.1',
+      version: gen ? gen.version : '2.9.2',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -345,6 +345,20 @@
   function stateSet(key, value) {
     try { localStorage.setItem(STATE_PREFIX + key, String(value)); } catch (e) { /* ignore */ }
   }
+
+  // The full set of things a run may have flipped. Everything here is reset on a
+  // reload -- either because it lives only in the tab (god, audio) or because the
+  // build stamp wipes it (record). The list exists so the reset is provable.
+  function defaultOptions() {
+    return {
+      music: true,
+      sfx: true,
+      god: false,
+      best: 0,
+      legend: true
+    };
+  }
+  let options = defaultOptions();
 
   function loadBest() {
     try {
@@ -3928,6 +3942,8 @@
     if (c === 'KeyM') {
       A.setMusicEnabled(!A.isMusicEnabled());
       A.setEnabled(A.isEnabled());
+      options.music = A.isMusicEnabled();
+      options.sfx = A.isEnabled();
     }
     if (c === 'KeyP' || c === 'Escape') {
       if (state === 'playing' || state === 'paused') togglePause();
@@ -3979,6 +3995,18 @@
     if (document.hidden && state === 'playing') togglePause();
     last = 0;
   });
+  // Back / forward in the browser can restore the page from the back-forward
+  // cache: no reload happens, so nothing above runs and a cheat or a half-run
+  // would come back to life. Treat a restore as a refresh: god off, back to the
+  // menu. The record is already stamped by build, so it follows the same rule.
+  window.addEventListener('pageshow', function (e) {
+    if (!e || !e.persisted) return;
+    god = false;
+    godTyped = '';
+    goMenu();
+    best = loadBest();
+    last = 0;
+  });
 
   // QA / debug handle
   try {
@@ -4028,6 +4056,14 @@
       // exercises the real typed word rather than a back door.
       typeWord: typeGodLetter,
       god: function () { return god; },
+      options: function () { return { music: A.isMusicEnabled(), sfx: A.isEnabled(), god: god, best: best, legend: true }; },
+      defaults: function () { return defaultOptions(); },
+      restore: function () {
+        god = false;
+        godTyped = '';
+        goMenu();
+        best = loadBest();
+      },
       toggleGod: toggleGod,
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
