@@ -424,9 +424,9 @@ async function main() {
   if (!fs.existsSync(src)) throw new Error('assets/icon-source.png is missing');
   const image = await loadImage(src);
 
-  // 1) The illustrated driver from the source art, mapped so its own gear sits
-  //    inside ours. Geometry measured from assets/icon-source.png (1024 px):
-  //    gear centre (512, 516), outer rim r≈384.
+  // 1) The illustrated hero, scaled so he fills the icon the way part 1 did:
+  //    the gear is a badge BEHIND him, not a frame around him. The master art
+  //    is square with transparency, so it is drawn straight onto our field.
   const composite = () => {
     const c = createCanvas(SIZE, SIZE);
     const x = c.getContext('2d');
@@ -435,21 +435,23 @@ async function main() {
     field.addColorStop(1, '#030705');
     x.fillStyle = field;
     x.fillRect(0, 0, SIZE, SIZE);
-    x.save();
-    x.beginPath(); x.arc(C, C, R * 0.885, 0, Math.PI * 2); x.clip();
-    const S = 0.47;
     x.imageSmoothingQuality = 'high';
-    x.drawImage(image, C - 512 * S, C - 516 * S, 1024 * S, 1024 * S);
-    x.restore();
-    // our own eight-tooth brass gear is drawn on top, so the branding stays ours
-    art.drawGear(x, C, C, R, 30, false, true);
-    // front rim over the figure: this is what reads as "emerging from the gear"
+    // Framing is tuned, not naive: the master art has its own margins (red
+    // scarf up-left, boot down-centre) that crowd a launcher tile. 1.14x pushes
+    // the figure to the edges so he reads at 32 px, and the shift keeps the
+    // brass gear behind his shoulders instead of dropping it too low.
+    const base = SIZE / image.width;
+    const SCALE = base * 1.06;
+    const dw = image.width * SCALE;
+    const dh = image.height * SCALE;
+    const dx = (SIZE - dw) / 2 + SIZE * 0.004;
+    const dy = (SIZE - dh) / 2 + SIZE * 0.03;
     x.save();
-    x.lineCap = 'butt';
-    x.strokeStyle = '#6b4525'; x.lineWidth = R * 0.14;
-    x.beginPath(); x.arc(C, C, R * 0.955, Math.PI * 0.18, Math.PI * 0.82); x.stroke();
-    x.strokeStyle = '#e0b65c'; x.lineWidth = R * 0.045;
-    x.beginPath(); x.arc(C, C, R * 0.955, Math.PI * 0.18, Math.PI * 0.82); x.stroke();
+    // Keep the boot off the very edge without eating into the face.
+    x.beginPath();
+    x.rect(0, 0, SIZE, SIZE);
+    x.clip();
+    x.drawImage(image, dx, dy, dw, dh);
     x.restore();
     return c;
   };

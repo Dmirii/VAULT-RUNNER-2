@@ -16,8 +16,8 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.2.0',
-      code: gen ? gen.code : 5,
+      version: gen ? gen.version : '2.3.0',
+      code: gen ? gen.code : 6,
       iconHash: gen ? gen.iconHash : '—'
     };
   })();
@@ -90,6 +90,8 @@
   // a run caption the wreck instead of dropping the player in cold.
   let introTime = 0;
   const INTRO_LINE = 'МАШИНА БОЛЬШЕ НЕ ЕДЕТ · ПЕШКОМ ДО ЛИФТА';
+  // Parts are named after gases. Part 2 is NEON: the gas the vault glows with.
+  const PART_GAS = 'NEON';
   let buttons = [];
   let touch = { left: false, right: false, jump: false, fire: false, focus: false, dodge: false };
   let keys = Object.create(null);
@@ -1972,7 +1974,12 @@
       roundRect(cw / 2 - bw / 2, ch * 0.19, bw, 42, 5);
       ctx.fill(); ctx.stroke();
       text(sec.name, cw / 2, ch * 0.19 + 15, 13, sec.accent, 'center', 900);
-      text(sec.id === 'matrix' ? 'НЕОН · КОД · ДОЖДЬ' : sec.id === 'rad' ? 'ПЫЛЬ · РАДИАЦИЯ · РУИНЫ' : 'ГАРЬ · РЖАВЧИНА · ЯРОСТЬ', cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
+      const gasLine = {
+        matrix: 'NEON · КОД · ДОЖДЬ',
+        rad: 'KRYPTON · ПЫЛЬ · РАДИАЦИЯ',
+        fury: 'ARGON · ГАРЬ · ЯРОСТЬ'
+      };
+      text(gasLine[sec.id] || 'NEON', cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
       ctx.restore();
     }
     // Tiny scrolling ASCII uplink line under the track name.
@@ -2078,6 +2085,7 @@
     }
     const titleX = Math.min(cx + w * 0.12, x + w - 120);
     text('VAULT RUNNER II', titleX, y + h * 0.13, Math.min(38, w * 0.082), '#39ff88', 'center', 900);
+    // Gas naming for the chapters: VAULT RUNNER II · NEON
     text('NEON PROTOCOL', titleX, y + h * 0.13 + Math.min(32, w * 0.07), Math.min(19, w * 0.043), '#ffb84d', 'center', 800);
     text('2.5D ПЛАТФОРМЕР · ЦИФРОВОЙ ФОКУС', cx, y + h * 0.29, Math.min(11, w * 0.027), '#76a686', 'center', 700);
 

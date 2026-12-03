@@ -1,5 +1,9 @@
 # VAULT RUNNER II: NEON PROTOCOL
 
+Части называются по газам: **I — неон** (руины у убежища), **II — NEON**
+(`NEON PROTOCOL`, шифр убежища), дальше по уровню идут **KRYPTON** и **ARGON**.
+Названия газов стоят в баннерах секторов и в меню.
+
 2.5D-платформер в духе Mario с видом сбоку: главный герой — гонщик из первой
 части VAULT RUNNER (куртка с янтарной полосой, зелёный визор, импульсный
 бластер). Это вторая часть — **VAULT RUNNER II**: заголовок окна, название
@@ -155,7 +159,7 @@ Gradle 8.10.2.
 cd android
 gradle assembleDebug                                  # тестовый APK
 gradle assembleRelease bundleRelease \
-  -PversionCode=5 -PversionName=2.2.0                 # release APK + AAB
+  -PversionCode=6 -PversionName=2.3.0                 # release APK + AAB
 ```
 
 Подпись release включается, если в окружении заданы:

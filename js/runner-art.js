@@ -1092,11 +1092,29 @@ window.RunnerArt = (function () {
     // first-frame fallback.
     ensureIcon();
     if (iconReady()) {
-      const d = r * 1.04 / 0.385;
+      const d = r * 1.04 / 0.385 * 0.94;
       ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      // The icon file is a rounded square with a dark field. In the menu that
+      // field must not read as a pasted rectangle, so the square is clipped to
+      // a disc just outside the gear teeth (they reach ~1.18r). The corners of
+      // the file fall away and the medallion blends into the panel.
+      // Soft round mask: the square's dark field fades out into the panel, so
+      // there is no visible edge even where the illustration is cropped.
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2);
+      ctx.clip();
       ctx.drawImage(iconImage, cx - d / 2, cy - d / 2, d, d);
+      ctx.restore();
+      // feather the crop: a ring of the panel background over the hard edge
+      const fade = ctx.createRadialGradient(cx, cy, r * 0.92, cx, cy, r * 1.26);
+      fade.addColorStop(0, 'rgba(6,14,11,0)');
+      fade.addColorStop(0.55, 'rgba(6,14,11,0.55)');
+      fade.addColorStop(1, 'rgba(6,14,11,1)');
+      ctx.save();
+      ctx.fillStyle = fade;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.32, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
       return true;
     }

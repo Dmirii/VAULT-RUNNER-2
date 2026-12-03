@@ -13,7 +13,8 @@ window.VRWorld = (function () {
   const SECTORS = [
     {
       id: 'matrix',
-      name: 'СЕКТОР 01 · НЕОНОВЫЕ РУИНЫ',
+      name: 'СЕКТОР 01 · НЕОН · РУИНЫ',
+      gas: 'NEON',
       from: 0,
       to: 78,
       skyTop: '#020604',
@@ -28,7 +29,8 @@ window.VRWorld = (function () {
     },
     {
       id: 'rad',
-      name: 'СЕКТОР 02 · РАДИОАКТИВНАЯ ПУСТОШЬ',
+      name: 'СЕКТОР 02 · КРИПТОН · ПУСТОШЬ',
+      gas: 'KRYPTON',
       from: 78,
       to: 158,
       skyTop: '#0b0703',
@@ -43,7 +45,8 @@ window.VRWorld = (function () {
     },
     {
       id: 'fury',
-      name: 'СЕКТОР 03 · ШОССЕ ЯРОСТИ',
+      name: 'СЕКТОР 03 · АРГОН · ШОССЕ ЯРОСТИ',
+      gas: 'ARGON',
       from: 158,
       to: LEVEL_WIDTH_TILES,
       skyTop: '#0b0303',
