@@ -2448,9 +2448,9 @@
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
     drawWeaponChip(pad, top + 62, 150);
-    text('СЧЁТ ' + score, pad, top + 80, 13, '#d7f5e1', 'left', 800);
-    text('₵ ' + coins + '  ◆ ' + gems, pad, top + 100, 12, '#ffb84d', 'left', 700);
-    text('РЕКОРД ' + Math.max(best, score), pad, top + 119, 10, '#76a686', 'left', 700);
+    text('СЧЁТ ' + score, pad, top + 96, 13, '#d7f5e1', 'left', 800);
+    text('₵ ' + coins + '  ◆ ' + gems, pad, top + 116, 12, '#ffb84d', 'left', 700);
+    text('РЕКОРД ' + Math.max(best, score), pad, top + 135, 10, '#76a686', 'left', 700);
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
     const sector = currentSector();
@@ -2472,7 +2472,7 @@
     // to the middle of the screen, so the label drops below it instead of
     // colliding with the HP bar and the track name.
     const wideHud = cw >= 640;
-    const statusY = top + (wideHud ? 20 : 142);
+    const statusY = top + (wideHud ? 20 : 156);
     if (player.matrix) {
       text('◉ ЦИФРОВОЙ ФОКУС · 0.30×', cw / 2, statusY, wideHud ? 14 : 12, '#63f5d2', 'center', 900);
     } else if (player.dodge > 0) {
