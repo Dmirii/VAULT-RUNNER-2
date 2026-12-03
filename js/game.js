@@ -16,7 +16,7 @@
   const BUILD = (function () {
     const gen = (typeof window !== 'undefined' && window.VRBuild) || null;
     return {
-      version: gen ? gen.version : '2.7.0',
+      version: gen ? gen.version : '2.8.0',
       code: gen ? gen.code : 9,
       iconHash: gen ? gen.iconHash : '—'
     };
@@ -82,6 +82,20 @@
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
   let lifelineUsed = false; // the second chance has already been spent
+  // --- the agent, and how loudly you are running --------------------------
+  // Tail is pressure, not stealth: loud play makes him arrive sooner.
+  const TAIL_MAX = 3;
+  let tail = 0;
+  let tailCooldown = 0;
+  let tailIdle = 0;
+  let agentFight = null;       // the fight in progress, if any
+  let pursuit = null;          // he caught up outside an arena
+  // The boat is not waiting for a fight: it leaves on a schedule.
+  const BOAT_SECONDS = 90;     // countdown once the finale starts
+  const CHASE_SECONDS = 25;    // last stretch: the deck gives way behind you
+  let boat = null;             // {left, started, collapsed}
+  let fork = null;             // the one choice in the game
+  let missedBoat = false;
   let deaths = 0;
   let best = 0;
   let newBest = false;
@@ -130,6 +144,11 @@
     echo: ['Тело в запасе. Плохо это или хорошо — потом.'],
     ammo: ['Патроны. Хоть что-то.'],
     finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.'],
+    agentIn: ['Он. Уже здесь.', 'Ну здравствуй.', 'Ты меня дождался.'],
+    agentWin: ['У меня ещё есть тела.', 'Это ничего не меняет.', 'До порта.'],
+    tail: ['Он идёт по следу.', 'Ещё немного шума — и он будет здесь.'],
+    boat: ['Катер уходит по расписанию. Не для меня.', 'Сорок минут. Дальше он уйдёт сам.'],
+    chase: ['Настил не держит. Беги.'],
     cameo: [
       'Он уже здесь. Стоит и ждёт.',
       'Стоит так, будто порт его.',
@@ -167,6 +186,22 @@
     }
   };
   const WEAPON_ORDER = ['blaster', 'shotgun', 'rail'];
+
+  // --- Agent John ----------------------------------------------------------
+  // He is not a bullet sponge: the fight is about reading him. Every attack
+  // has a telegraph, every attack has an opening, and the numbers below are
+  // tuned so a full clip of the blaster is not enough but a rail shot into the
+  // window nearly is.
+  const AGENT = {
+    copy: {
+      hp: 24, speed: 190, shoot: 1.15, telegraph: 0.42, windup: 0.5,
+      dash: 470, recover: 1.1, lag: 0.6, reward: 2000
+    },
+    glitch: {
+      hp: 32, speed: 165, shoot: 1.4, telegraph: 0.55, windup: 0.7,
+      dash: 400, recover: 0.9, lag: 0.5, reward: 3000, swap: 7
+    }
+  };
 
   const LEGEND_SECONDS = 9;
   const LEGEND = {
@@ -351,6 +386,14 @@
     deaths = 0;
     echoes = 1;          // one spare body from the start
     lifelineUsed = false;
+    tail = 0;
+    tailCooldown = 0;
+    tailIdle = 0;
+    agentFight = null;
+    pursuit = null;
+    boat = null;
+    fork = null;
+    missedBoat = false;
     newBest = false;
     levelTime = 0;
     say('start');
@@ -370,6 +413,7 @@
   }
 
   function togglePause() {
+    if (state === 'fork') return;   // the choice is not pausable
     if (state === 'playing') {
       state = 'paused';
       if (player && player.matrix) matrixOff();
@@ -381,6 +425,70 @@
       A.setGameState(true);
       A.startMusic();
     }
+  }
+
+  // --- the boat -------------------------------------------------------------
+  // Three ways the finale can end, and only one of them is a fight.
+  function boardBoat() {
+    if (state !== 'playing') return;
+    state = 'won';
+    if (player.matrix) matrixOff();
+    // A boat you caught is worth more than a boat that waited: the countdown
+    // that is left on the clock is the margin you brought.
+    score += 5000 + Math.floor((boat ? boat.left : 0) * 40) + player.hp * 500;
+    if (score > best) { best = score; saveBest(best); newBest = true; }
+    A.setGameState(false);
+    A.win();
+  }
+
+  function missBoat() {
+    if (state !== 'playing') return;
+    missedBoat = true;
+    if (player.matrix) matrixOff();
+    if (score > best) { best = score; saveBest(best); newBest = true; }
+    state = 'lost';
+    A.setGameState(false);
+    A.gameOver();
+  }
+
+  // The choice only exists at the lift door, with a spare body and a boat still
+  // at the pier: it is a decision about a body, not a prompt on the last tiles.
+  function liftReady() {
+    return player.x > level.finishX - 6 * TILE;
+  }
+
+  // The one choice in the game: a spare body, or the cabin.
+  function openFork() {
+    if (fork || state !== 'playing') return;
+    state = 'fork';
+    if (player && player.matrix) matrixOff();
+    fork = { chosen: null };
+    A.suspend();
+  }
+
+  function resolveFork(choice) {
+    if (!fork) return false;
+    fork.chosen = choice;
+    A.resume();
+    A.setGameState(true);
+    if (choice === 'give') {
+      // He takes a body and leaves the port to you. The run ends here, but the
+      // port is yours -- and that is the point.
+      echoes = Math.max(0, echoes - 1);
+      say('agentWin');
+      state = 'won';
+      score += 4000;
+      if (score > best) { best = score; saveBest(best); newBest = true; }
+      A.win();
+      return true;
+    }
+    // Burn it: the cabin is yours, the body is not.
+    echoes = 0;
+    state = 'won';
+    score += 5000 + player.hp * 500;
+    if (score > best) { best = score; saveBest(best); newBest = true; }
+    A.win();
+    return true;
   }
 
   function completeLevel() {
@@ -509,6 +617,38 @@
     if (d.kind === 'health' && p.hp >= p.maxHp) say('cell');
     if (d.kind === 'life') say('echo');
     return true;
+  }
+
+  // ---- tail -----------------------------------------------------------------
+  // Loud play makes him arrive sooner. This is pressure, not stealth: nothing
+  // here punishes a player for fighting, it just moves the appointment up.
+  function addTail(amount, why) {
+    if (state !== 'playing' || agentFight) return;
+    if (tailCooldown > 0) return;
+    tail = Math.min(TAIL_MAX, tail + amount);
+    if (tail >= TAIL_MAX && !pursuit) {
+      tailCooldown = 12;
+      startPursuit();
+      return;
+    }
+    if (tail > 0) tailCooldown = 1.2;
+    if (tail === 2) say('tail');
+  }
+
+  // He catches up anywhere, once. The fight is the same body; the difference is
+  // that it has no arena, so it is a chase with shooting, not a duel.
+  function startPursuit() {
+    const fight = agentFight || { kind: 'copy', x: player.x, y: player.y, from: player.x - 300, to: player.x + 300, done: false };
+    const agent = spawnAgent(fight, 'copy');
+    agent.pursuit = true;
+    agent.hp = 12;                       // a skirmish, not a boss
+    agent.maxHp = 12;
+    enemies.push(agent);
+    pursuit = { agent: agent, fight: fight };
+    camera.shake = 8;
+    say('agentIn');
+    addFloater('ОН ДОГНАЛ', player.x, player.y - 80, '#ffb84d');
+    A.checkpoint();
   }
 
   function addFloater(text, x, y, color) {
@@ -723,6 +863,240 @@
     return true;
   }
 
+  // ---- the agent -----------------------------------------------------------
+  // One body per fight. `mode` is the only thing the rest of the game cares
+  // about: 'copy' repeats the runner's input after a lag, 'glitch' is two
+  // bodies that trade places and lie to you about which is which.
+  function spawnAgent(fight, kind) {
+    const def = AGENT[kind] || AGENT.copy;
+    const fromLeft = player.x < fight.x;
+    const agent = {
+      type: 'agent',
+      kind: kind,
+      x: fight.x + (fromLeft ? 150 : -150),
+      y: fight.y,
+      baseY: fight.y,
+      w: 30,
+      h: 48,
+      vx: 0,
+      vy: 0,
+      dir: fromLeft ? -1 : 1,
+      hp: def.hp,
+      maxHp: def.hp,
+      alive: true,
+      onGround: false,
+      hurtFlash: 0,
+      state: 'intro',
+      stateTime: 0,
+      lag: def.lag,
+      history: [],
+      shootTimer: 1.2,
+      telegraph: 0,
+      dash: 0,
+      dashCool: 2.4,
+      recover: 0,
+      phase: 0,
+      // the glitch twin: a second body that lies
+      twin: null,
+      swapTimer: def.swap || 0,
+      // he does not shoot on the frame he appears
+      intro: 1.5
+    };
+    if (kind === 'glitch') {
+      agent.twin = {
+        x: agent.x + (fromLeft ? -110 : 110), y: agent.y, vx: 0, vy: 0,
+        dir: -agent.dir, hp: 1, alive: true, ghost: true, hurtFlash: 0
+      };
+    }
+    return agent;
+  }
+
+  // The agent does not "walk to the player": it commits. Dash, or shoot, or
+  // keep a distance while the telegraph charges. Every branch has a window.
+  function updateAgent(e, dt, p) {
+    const def = AGENT[e.kind] || AGENT.copy;
+    e.stateTime += dt;
+    e.hurtFlash = Math.max(0, e.hurtFlash - dt);
+    e.telegraph = Math.max(0, e.telegraph - dt);
+    e.recover = Math.max(0, e.recover - dt);
+    e.dashCool = Math.max(0, e.dashCool - dt);
+    const dx = p.x - e.x;
+    const dir = dx < 0 ? -1 : 1;
+    const dist = Math.abs(dx);
+
+    if (e.state === 'intro') {
+      // land, straighten up, look at you. Nothing can hurt him yet.
+      e.dir = dir;
+      e.vy += W.GRAVITY * dt;
+      moveBody(e, dt, false);
+      if (e.stateTime > e.intro) {
+        e.state = 'fight';
+        e.stateTime = 0;
+      }
+      return;
+    }
+
+    if (e.state === 'recover') {
+      // The window. He stands in it, breathing, and takes extra damage.
+      e.vx *= 0.86;
+      e.vy += W.GRAVITY * dt;
+      moveBody(e, dt, false);
+      if (e.recover <= 0) {
+        e.state = 'fight';
+        e.stateTime = 0;
+      }
+      return;
+    }
+
+    if (e.state === 'dash') {
+      e.vx = e.dir * def.dash;
+      e.vy += W.GRAVITY * dt;
+      moveBody(e, dt, false);
+      if (e.vx === 0 || e.stateTime > 0.55) {
+        e.state = 'recover';
+        e.stateTime = 0;
+        e.recover = def.recover;
+        e.dashCool = 2.4 + Math.random();
+        burst(e.x, e.y + e.h * 0.4, '#ffb84d', 10, 120);
+      }
+      return;
+    }
+
+    // --- fight: keep the range, shoot on the clock, dash when it is time ---
+    e.dir = dir;
+    if (e.kind === 'copy') {
+      // He mirrors the runner: hold the same distance he last saw you keep,
+      // and jump when you jump. That is why the fight reads as a duel.
+      const want = 190;
+      const targetVx = dist > want + 40 ? def.speed : (dist < want - 40 ? -def.speed : 0);
+      e.vx += (targetVx - e.vx) * Math.min(1, dt * 4);
+      if (e.vx > 0 && dir < 0) e.vx = -Math.abs(e.vx);
+      if (e.vx < 0 && dir > 0) e.vx = Math.abs(e.vx);
+    } else {
+      // The glitch paces and lets the twin do the lying.
+      e.phase += dt * 2.4;
+      e.vx += (Math.sin(e.phase) * 90 - e.vx) * Math.min(1, dt * 3);
+    }
+    e.vy += W.GRAVITY * dt;
+    moveBody(e, dt, false);
+
+    // Never leave the arena. A pursuit has no walls, but a fight does: without
+    // the leash he follows the runner out of the level and the duel becomes a
+    // corridor. The body is clamped, not the AI, so he never jitters at the edge.
+    const fight = agentFight;
+    if (fight) {
+      const pad = 14;
+      if (e.x < fight.from + pad) { e.x = fight.from + pad; e.vx = Math.abs(e.vx); }
+      if (e.x > fight.to - pad) { e.x = fight.to - pad; e.vx = -Math.abs(e.vx); }
+    } else if (pursuit && Math.abs(e.x - p.x) > 260) {
+      // A pursuit that falls too far behind simply gives up.
+      e.alive = false;
+      pursuit = null;
+      tail = 0;
+      tailCooldown = 25;
+      addFloater('УШЁЛ', e.x, e.y - 40, '#76a686');
+    }
+
+    if (e.dashCool <= 0 && dist > 70 && dist < 340) {
+      e.state = 'dash';
+      e.stateTime = 0;
+      e.dir = dir;
+      e.telegraph = 0;
+      return;
+    }
+
+    if (e.telegraph > 0) {
+      if (e.telegraph <= 0.0001) {
+        // fired: a single amber round, aimed where you stood
+        const dy = p.y - e.y - 6;
+        const len = Math.hypot(dx, dy) || 1;
+        bullets.push({
+          x: e.x + dir * 16, y: e.y - 6,
+          vx: (dx / len) * 420, vy: (dy / len) * 420,
+          r: 5, friendly: false, life: 3, color: '#ffb84d', fromAgent: true
+        });
+        A.enemyShoot();
+        e.shootTimer = def.shoot;
+      }
+      return;
+    }
+    e.shootTimer -= dt;
+    if (e.shootTimer <= 0 && dist < 560) {
+      e.telegraph = def.telegraph;
+      e.shootTimer = def.shoot;
+    }
+
+    // --- the twin ---------------------------------------------------------
+    if (e.twin && e.twin.alive) {
+      const tw = e.twin;
+      tw.x += Math.sin(time * 1.7 + 1) * 24 * dt;
+      tw.y = e.y;
+      tw.dir = -e.dir;
+      e.swapTimer -= dt;
+      if (e.swapTimer <= 0) {
+        e.swapTimer = def.swap;
+        // Trade places: the real one steps into the twin's body and out again.
+        // The twin never takes damage, and the real one is the one that keeps
+        // shooting -- that is the tell, and it is honest.
+        const tx = tw.x;
+        tw.x = e.x;
+        e.x = tx;
+        e.phase += 1.7;
+        burst(e.x, e.y, '#38e8ff', 14, 160);
+        A.gem();
+      }
+    }
+  }
+
+  function startAgentFight(fight) {
+    if (!fight || fight.done || agentFight) return;
+    const kind = fight.kind;
+    const agent = spawnAgent(fight, kind);
+    enemies.push(agent);
+    agentFight = fight;
+    fight.agent = agent;
+    A.checkpoint();
+    say('agentIn');
+    camera.shake = 6;
+    addFloater(kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ', agent.x, agent.y - 70, '#ffb84d');
+  }
+
+  function endAgentFight(agent) {
+    if (agent.pursuit) {
+      // A skirmish has no reward and no speech: he simply is not there any more
+      // until the next time the tail fills up.
+      score += 400;
+      pursuit = null;
+      tail = 0;
+      tailCooldown = 20;
+      addFloater('+400', agent.x, agent.y - 30, '#ffb84d');
+      burst(agent.x, agent.y, '#ffb84d', 24, 260);
+      return null;
+    }
+    if (!agentFight) return agent;
+    const def = AGENT[agent.kind] || AGENT.copy;
+    agentFight.done = true;
+    score += def.reward || 1500;
+    addFloater('+' + (def.reward || 1500), agent.x, agent.y - 30, '#ffb84d');
+    burst(agent.x, agent.y, '#ffb84d', 40, 340);
+    for (const other of enemies) {
+      if (other.twin) other.twin.alive = false;
+    }
+    if (agent.twin) agent.twin.alive = false;
+    // He does not die. He leaves, and he says so.
+    say('agentWin');
+    if (agentFight.kind === 'copy') {
+      // a spare body: he leaves one behind
+      echoes = Math.min(3, echoes + 1);
+      addFloater('СЛЕПОК +1', agent.x, agent.y - 54, '#b8ffe0');
+    }
+    const done = agentFight;
+    agentFight = null;
+    // The next time he arrives, it is on his own terms.
+    tail = 0;
+    return done;
+  }
+
   function spendAmmo() {
     const w = weaponStats();
     if (w.id === 'blaster') return true;
@@ -747,6 +1121,9 @@
     const w = weaponStats();
     player.fireCooldown = w.cooldown;
     player.muzzleTimer = w.id === 'rail' ? 0.2 : 0.12;
+    // Only the loud barrels count: the blaster is the quiet option, which is
+    // what makes "play loud" a decision instead of a button.
+    if (w.id !== 'blaster') addTail(1, w.id);
     const bx = player.x + player.dir * 24;
     const by = player.y - 8;
 
@@ -804,6 +1181,8 @@
     // Ambient weather is part of the time-slow read: rain, dust and fog nearly
     // stop while the runner stays responsive.
     ambientTime += dt * (1 - 0.94 * Math.min(1, focusFx));
+    // A choice is not a pause: the boat keeps ticking behind the panel.
+    if (state === 'fork') return;
     if (state !== 'playing') return;
     levelTime += dt;
     if (legendTime < LEGEND_SECONDS) legendTime += dt;
@@ -986,14 +1365,91 @@
       A.checkpoint();
     }
 
-    if (p.x > level.finishX) completeLevel();
+    // --- the appointment ---------------------------------------------------
+    // Walking into a fight arena starts it. Walking into it while another fight
+    // is already running cannot happen: the arenas are far apart.
+    const fights = level.agentFights || [];
+    for (let i = 0; i < fights.length; i++) {
+      const f = fights[i];
+      if (f.done || agentFight) continue;
+      if (Math.abs(p.x - f.x) < 120) startAgentFight(f);
+    }
+    // While he is alive the arena is shut: he raises a wall of code at the far
+    // edge, and you finish the conversation before you leave the room. Without
+    // this a runner can simply sprint past both bosses, which makes them
+    // decoration instead of an exam.
+    if (agentFight && player.x > agentFight.to - 18) {
+      player.x = agentFight.to - 18;
+      if (player.vx > 0) player.vx = 0;
+      if (!agentFight.walled) {
+        agentFight.walled = true;
+        addFloater('СТЕНА КОДА', player.x, player.y - 60, '#ffb84d');
+      }
+    }
+    // The wall is rebuilt every frame while the fight lasts, so it survives the
+    // camera and the physics: it is a rule, not a sprite.
+
+    // The tail: standing still and shooting both count as noise, but the clock
+    // is slow enough that a careful runner never sees him twice.
+    if (tailCooldown > 0) tailCooldown = Math.max(0, tailCooldown - dt);
+    if (!agentFight && !pursuit) {
+      if (Math.abs(p.vx) < 20 && p.onGround) {
+        tailIdle += dt;
+        if (tailIdle > 10) { tailIdle = 0; addTail(1, 'idle'); }
+      } else {
+        tailIdle = 0;
+      }
+    }
+
+    // --- the boat ----------------------------------------------------------
+    // The finale is a schedule, not a duel. The port sends the boat on its own
+    // timer so nothing can be waiting for it; the only question is whether the
+    // runner is aboard.
+    if (!boat && level.finishX && p.x > level.finishX - 34 * TILE) {
+      boat = { left: BOAT_SECONDS, started: true, collapsed: false, announced: false };
+      say('boat');
+    }
+    if (boat && boat.left > 0) {
+      boat.left = Math.max(0, boat.left - dt);
+      if (!boat.announced && boat.left < CHASE_SECONDS) {
+        boat.announced = true;
+        say('chase');
+        camera.shake = 10;
+      }
+      if (boat.left <= 0 && state === 'playing') missBoat();
+    }
+
+    // --- the chase --------------------------------------------------------
+    // Over the last stretch the deck gives way behind the runner. It is not a
+    // timed hazard: it only ever removes floor he has already left, so a runner
+    // who keeps moving is never trapped by it.
+    if (boat && boat.left < CHASE_SECONDS) {
+      const behind = Math.floor((p.x - 150) / TILE);
+      for (let tx = Math.max(1, behind - 2); tx <= behind; tx++) {
+        if (tx < 2) continue;
+        if (level.tiles[level.groundRow * level.width + tx] !== 0) {
+          level.tiles[level.groundRow * level.width + tx] = 0;
+          if (Math.random() < 0.25) burst((tx + 0.5) * TILE, level.groundRow * TILE, '#c88a3a', 4, 90);
+        }
+      }
+    }
+
+    if (p.x > level.finishX) {
+      // The one choice in the game: he is at the cabin, the boat is still there,
+      // and you have a spare body. Give it, or burn it.
+      if (echoes > 0 && boat && boat.left > 0 && liftReady()) { openFork(); return; }
+      if (boat && boat.left > 0) boardBoat();
+      else completeLevel();
+    }
 
     // Enemies
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (!e.alive) continue;
       if (e.hurtFlash > 0) e.hurtFlash = Math.max(0, e.hurtFlash - dt);
-      if (e.type === 'walker') {
+      if (e.type === 'agent') {
+        updateAgent(e, wdt, p);
+      } else if (e.type === 'walker') {
         e.vy += W.GRAVITY * wdt;
         e.vx = e.dir * 48;
         const oldX = e.x;
@@ -1090,6 +1546,15 @@
       }
 
       // Player stomp / contact
+      if (e.type === 'agent') {
+        // You cannot stand on him. He is a person, and he hits back.
+        if (p.invuln <= 0 && e.state !== 'intro' &&
+            Math.abs(e.x - p.x) < (e.w + p.w) / 2 + 2 && Math.abs(e.y - p.y) < (e.h + p.h) / 2 + 2) {
+          killPlayer('agent');
+          if (state !== 'playing') return;
+        }
+        continue;
+      }
       if (p.invuln <= 0 && Math.abs(e.x - p.x) < (e.w + p.w) / 2 - 4 && Math.abs(e.y - p.y) < (e.h + p.h) / 2 - 4) {
         const stomp = p.vy > 120 && (p.y + p.h / 2) < e.y + e.h * 0.35;
         if (stomp) {
@@ -1131,12 +1596,24 @@
               if (!b.pierce) b.life = 0;
               continue;
             }
-            e.hp = (e.hp == null ? 1 : e.hp) - (b.damage || 1);
+            let dmg = b.damage || 1;
+            if (e.type === 'agent') {
+              // The window is the whole fight: hit him while he is recovering
+              // and every round counts for more.
+              if (e.state === 'recover') dmg = Math.round(dmg * 1.5);
+              if (e.state === 'intro') dmg = 0;
+            }
+            e.hp = (e.hp == null ? 1 : e.hp) - dmg;
             e.hurtFlash = 0.16;
             if (b.hit) b.hit.push(e);
             if (e.hp <= 0) {
               e.alive = false;
               e.deathTimer = 0.35;
+              if (e.type === 'agent') {
+                endAgentFight(e);
+                A.stomp();
+                continue;
+              }
               const reward = e.type === 'drone' || e.type === 'hound' ? 200 : e.type === 'turret' ? 250 : 150;
               score += reward;
               A.stomp();
@@ -1211,7 +1688,14 @@
 
     // Camera follow.
     const lookAhead = p.dir * Math.min(150, Math.abs(p.vx) * 0.45);
-    const targetX = Math.max(0, Math.min(level.width * TILE - viewW, p.x - viewW * 0.38 + lookAhead));
+    let targetX = Math.max(0, Math.min(level.width * TILE - viewW, p.x - viewW * 0.38 + lookAhead));
+    // A boss fight frames the stage, not the runner: follow the fight's camera
+    // mark so the wall and the whole arena stay on screen while he dashes at
+    // you. Outside a fight the camera is the usual over-the-shoulder chase.
+    if (agentFight && agentFight.camX != null) {
+      const fovX = Math.max(0, Math.min(level.width * TILE - viewW, agentFight.camX - viewW * 0.5));
+      targetX = targetX * 0.25 + fovX * 0.75;
+    }
     camera.x += (targetX - camera.x) * Math.min(1, dt * 5.5);
     const worldH = ch / scale;
     const targetY = Math.max(-420, Math.min(120, p.y - worldH * 0.68));
@@ -2067,6 +2551,27 @@
     ctx.restore();
   }
 
+  // When the boat clock starts, the sky over the port changes: the evening
+  // closes in instead of a text popup doing the talking.
+  function drawDusk() {
+    if (!boat) return;
+    const k = Math.max(0, Math.min(1, boat.left / BOAT_SECONDS));
+    const alpha = 0.16 + 0.3 * (1 - k);
+    ctx.save();
+    ctx.fillStyle = 'rgba(10,4,10,' + alpha.toFixed(3) + ')';
+    ctx.fillRect(0, 0, cw, ch);
+    // a low sun sitting on the horizon once the chase starts
+    if (k < 0.35) {
+      const sy = ch * 0.78;
+      const g = ctx.createRadialGradient(cw * 0.5, sy, 4, cw * 0.5, sy, ch * 0.7);
+      g.addColorStop(0, 'rgba(255,120,60,' + (0.20 * (1 - k / 0.35)).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,120,60,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+    ctx.restore();
+  }
+
   function drawBeacons() {
     // The goal is a lift shaft, not an arbitrary flag: a tall mast with a
     // rotating phosphor lamp, visible from the start of the level.
@@ -2184,6 +2689,49 @@
 
   // Agent John, waiting at the port. Drawn on the same anchor and at the same
   // size as the runner, because being the same man is the whole point.
+  // The wall of code: the visual half of the rule that keeps the fight a fight.
+  // Five columns of falling glyphs, scrolling at different speeds -- a buffer he
+  // refuses to flush, not a fence.
+  function drawArenaWall() {
+    if (!agentFight) return;
+    const wx = agentFight.to - 18;
+    if (wx < camera.x - 60 || wx > camera.x + viewW + 60) return;
+    const bottom = (level.groundRow - 1) * TILE;
+    const top = bottom - 6.4 * TILE;
+    const bot = worldToScreen(wx, bottom);
+    const tp = worldToScreen(wx, top);
+    const h = bot.y - tp.y;
+    const w = 34 * scale;
+    const rows = 26;
+    const stepY = h / rows;
+    ctx.save();
+    // A wide, dim field of falling glyphs: it has to read as "the buffer closes"
+    // at a glance, without becoming a fence that hides the man behind it.
+    const gr = ctx.createLinearGradient(bot.x - w, 0, bot.x + w, 0);
+    gr.addColorStop(0, 'rgba(255,184,77,0)');
+    gr.addColorStop(0.5, 'rgba(255,184,77,0.10)');
+    gr.addColorStop(1, 'rgba(255,184,77,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(bot.x - w, tp.y, w * 2, h);
+    for (let c = 0; c < 11; c++) {
+      const fx = (c / 10) * 2 - 1;
+      const cx = bot.x + fx * w * 0.86;
+      const speed = 26 + ((c * 37) % 46);
+      const off = (time * speed + c * 13) % stepY;
+      for (let r = -1; r < rows; r++) {
+        const y = tp.y + r * stepY + off;
+        if (y < tp.y || y > bot.y) continue;
+        const f = (y - tp.y) / h;
+        const a = (0.10 + 0.34 * Math.abs(Math.sin(time * 2.1 + c * 1.3 + f * 5))) * (0.55 + 0.45 * (1 - Math.abs(fx)));
+        ctx.fillStyle = 'rgba(255,' + (196 + ((c * 11) % 34)) + ',128,' + a.toFixed(3) + ')';
+        const gw = ((c + r) % 3 === 0 ? 5 : 3) * scale;
+        const gh = ((c + r) % 4 === 0 ? 1.4 : 2.4) * scale;
+        ctx.fillRect(cx - gw * 0.5, y, gw, gh);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawCameo() {
     const c = level.cameo;
     if (!c) return;
@@ -2218,6 +2766,119 @@
     }
   }
 
+  // ---- the agent on screen -------------------------------------------------
+  // He is drawn from the same sheets as the runner, so the silhouette does the
+  // work: the only things added are the tells the fight depends on -- the
+  // telegraph glow before a dash, and the amber charge before a shot.
+  function drawAgentBody(e, p, s) {
+    const size = 58 * s;
+    const feetY = p.y + 23 * s;
+    const drawY = feetY - size * 0.58;
+    let anim = 'idle';
+    let tick = time * 60;
+    if (e.state === 'dash') anim = 'dodge';
+    else if (e.state === 'recover') anim = 'hurt';
+    else if (e.telegraph > 0) anim = 'shoot';
+    else if (!e.onGround) anim = e.vy < 0 ? 'jump' : 'fall';
+    else if (Math.abs(e.vx) > 20) anim = 'run';
+
+    ctx.save();
+    // Ground shadow: he is a body, not a sticker.
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, feetY + 3 * s, 16 * s, 4 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // He is charcoal on a dark level, so he carries his own light: a low amber
+    // halo behind the body. Without it the boss is a silhouette you cannot
+    // find, and a fight you cannot see is not a fight.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(p.x, p.y - 8 * s, 2, p.x, p.y - 8 * s, 52 * s);
+    halo.addColorStop(0, 'rgba(255,184,77,0.18)');
+    halo.addColorStop(0.55, 'rgba(255,150,60,0.07)');
+    halo.addColorStop(1, 'rgba(255,150,60,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 8 * s, 52 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // The twin: a colder, flickering copy. It is drawn first and never takes
+    // damage -- hitting it is information, not a mistake.
+    if (e.twin && e.twin.alive) {
+      const tp = worldToScreen(e.twin.x, e.twin.y);
+      const flick = 0.35 + 0.35 * Math.abs(Math.sin(time * 9));
+      if (window.RunnerArt && window.RunnerArt.drawAgent) {
+        window.RunnerArt.drawAgent(ctx, 'idle', time * 60, tp.x, drawY, size, size, false, flick, '#38e8ff');
+      }
+      // error tag over the copy
+      text('ERR-0', tp.x, drawY - 10 * s, 8 * s, 'rgba(56,232,255,0.8)', 'center', 800);
+    }
+
+    // The tell: a bead of amber at the muzzle while he charges. It sits behind
+    // the body so it never paints a lamp on his chest.
+    if (e.state === 'fight' && e.telegraph > 0) {
+      const k = 1 - Math.min(1, e.telegraph / 0.6);
+      const mx = p.x + e.dir * 24 * s;
+      const my = p.y - 9 * s;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(mx, my, 1, mx, my, (4 + 10 * k) * s);
+      g.addColorStop(0, 'rgba(255,232,180,' + (0.26 + 0.34 * k) + ')');
+      g.addColorStop(1, 'rgba(255,184,77,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(mx, my, (4 + 10 * k) * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (e.hurtFlash > 0) {
+      ctx.globalAlpha = 0.7;
+    }
+    // No tinted pass over the body: the sheets already carry an amber rim edge
+    // from scripts/agent-sheet.py, and a screen-blended copy washed his chest
+    // into a lamp. The halo behind him is the only added light.
+    let ok = window.RunnerArt && window.RunnerArt.drawAgent &&
+      window.RunnerArt.drawAgent(ctx, anim, tick, p.x, drawY, size, size, e.dir < 0, 1);
+    if (!ok) {
+      ctx.fillStyle = '#2a2420';
+      roundRect(p.x - 11 * s, p.y - 22 * s, 22 * s, 44 * s, 5 * s);
+      ctx.fill();
+      ctx.strokeStyle = '#ffb84d';
+      ctx.lineWidth = 1.2 * s;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    if (e.state === 'dash' || (e.dashCool <= 0.5 && e.state === 'fight')) {
+      // the wind-up: eyes go flat, plates snap open
+      const hot = e.state === 'dash';
+      ctx.strokeStyle = hot ? 'rgba(255,232,180,0.55)' : 'rgba(255,184,77,0.28)';
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      // A short arc at his feet, on the side he is about to move: the movement
+      // is telegraphed by direction, not by a halo around the whole body.
+      ctx.arc(p.x, p.y + 14 * s, 15 * s, (e.dir > 0 ? -0.5 : Math.PI - 0.5), (e.dir > 0 ? 0.5 : Math.PI + 0.5));
+      ctx.stroke();
+    }
+
+    // Name plate, only while he is actually fighting.
+    if (agentFight && (e.state !== 'intro')) {
+      const label = e.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
+      text(label, p.x, drawY - 34 * s, 9 * s, '#ffb84d', 'center', 800);
+      // his health, as a thin bar: a boss bar in the corner would be a different
+      // game, and this one is a duel.
+      const bw = 46 * s;
+      const frac = Math.max(0, e.hp / e.maxHp);
+      ctx.fillStyle = 'rgba(3,8,5,0.85)';
+      ctx.fillRect(p.x - bw / 2, drawY - 27 * s, bw, 4 * s);
+      ctx.fillStyle = e.state === 'recover' ? '#ffe2a8' : '#ffb84d';
+      ctx.fillRect(p.x - bw / 2, drawY - 27 * s, bw * frac, 4 * s);
+    }
+    ctx.restore();
+  }
+
   function drawEnemies() {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -2225,6 +2886,10 @@
       if (e.x < camera.x - 100 || e.x > camera.x + viewW + 100) continue;
       const p = worldToScreen(e.x, e.y);
       const s = scale;
+      if (e.type === 'agent') {
+        drawAgentBody(e, p, s);
+        continue;
+      }
       ctx.save();
       ctx.translate(p.x, p.y);
       if (e.hurtFlash > 0) ctx.globalAlpha = 0.55;
@@ -2651,9 +3316,20 @@
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
     drawWeaponChip(pad, top + 62, 150);
-    text('СЧЁТ ' + score, pad, top + 96, 13, '#d7f5e1', 'left', 800);
-    text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 116, 12, '#ffb84d', 'left', 700);
-    text('РЕКОРД ' + Math.max(best, score), pad, top + 135, 10, '#76a686', 'left', 700);
+    // The tail: three marks, filled by noise. It sits under the gun because it
+    // is the price of the gun, and it is the only HUD element that ever moves
+    // on its own.
+    const tailY = top + 88;
+    text('ХВОСТ', pad, tailY, 8, tail > 0 ? '#ffb84d' : '#4f7460', 'left', 800);
+    for (let i = 0; i < TAIL_MAX; i++) {
+      const filled = i < tail;
+      ctx.fillStyle = filled ? '#ffb84d' : 'rgba(255,184,77,0.16)';
+      if (i === TAIL_MAX - 1 && tail >= TAIL_MAX) ctx.fillStyle = '#ff4d5a';
+      ctx.fillRect(pad + 44 + i * 11, tailY - 4, 8, 7);
+    }
+    text('СЧЁТ ' + score, pad, top + 108, 13, '#d7f5e1', 'left', 800);
+    text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 128, 12, '#ffb84d', 'left', 700);
+    text('РЕКОРД ' + Math.max(best, score), pad, top + 146, 10, '#76a686', 'left', 700);
 
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
     const sector = currentSector();
@@ -2661,6 +3337,33 @@
     // The track button and the checkpoint counter share the right column, so
     // the counter has to sit below the button instead of under it.
     text('ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1), cw - pad, top + 76, 9, '#5f8a70', 'right', 700);
+
+    // The boat: a schedule, not a boss bar. It goes red for the last stretch.
+    if (boat && boat.left > 0) {
+      const mm = Math.floor(boat.left / 60);
+      const ss = Math.floor(boat.left % 60);
+      const stamp = 'КАТЕР ' + mm + ':' + (ss < 10 ? '0' : '') + ss;
+      const urgent = boat.left < CHASE_SECONDS;
+      const col = urgent ? (Math.sin(time * 12) > 0 ? '#ff4d5a' : '#ffb84d') : '#ffb84d';
+      // Under the checkpoint counter, never under the track button: that button
+      // is drawn after this and would paint over the only clock in the game.
+      // A dark plate behind the clock, because it lands over the ASCII uplink
+      // line and the lift sign, and a countdown you have to look for is not a
+      // countdown.
+      const bw = 110;
+      ctx.fillStyle = 'rgba(3,8,5,0.92)';
+      roundRect(cw - pad - bw, top + 84, bw, urgent ? 42 : 30, 4);
+      ctx.fill();
+      ctx.strokeStyle = urgent ? 'rgba(255,77,90,0.7)' : 'rgba(255,184,77,0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      text(stamp, cw - pad - 8, top + 99, 12, col, 'right', 800);
+      ctx.fillStyle = 'rgba(255,184,77,0.22)';
+      ctx.fillRect(cw - pad - bw + 8, top + 108, bw - 16, 2);
+      ctx.fillStyle = urgent ? '#ff4d5a' : '#ffb84d';
+      ctx.fillRect(cw - pad - bw + 8, top + 108, (bw - 16) * (boat.left / BOAT_SECONDS), 2);
+      if (urgent) text('БЕГИ', cw - pad - 8, top + 118, 9, '#ff4d5a', 'right', 900);
+    }
 
     // music next button
     buttons.push({ id: 'track', x: cw - pad - 110, y: top + 38, w: 110, h: 26 });
@@ -2838,13 +3541,62 @@
     const y = (ch - h) / 2;
     panel(x, y, w, h);
     const cx = cw / 2;
-    text('ПРОТОКОЛ ПРОЙДЕН', cx, y + h * 0.14, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
+    const gave = fork && fork.chosen === 'give';
+    text(gave ? 'ПОРТ ТВОЙ' : 'НА БОРТУ', cx, y + h * 0.14, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
+    if (gave) text('слепок ушёл вместе с ним', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
+    else text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
     text(String(score), cx, y + h * 0.3, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
     text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.41, 12, '#9ce6b8', 'center', 700);
     text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.49, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
     const bw = w * 0.68;
     drawButton('restart', 'ПРОЙТИ СНОВА', cx - bw / 2, y + h * 0.64, bw, Math.max(44, h * 0.12), true);
     drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.82, bw, Math.max(36, h * 0.09), false);
+  }
+
+  // The boat left. This is not "you died": the run happened, the score counts,
+  // the port simply keeps its schedule.
+  function drawLost() {
+    ctx.fillStyle = 'rgba(2,6,4,0.78)';
+    ctx.fillRect(0, 0, cw, ch);
+    const w = Math.min(cw - 32, 460);
+    const h = Math.min(ch - 40, 420);
+    const x = (cw - w) / 2;
+    const y = (ch - h) / 2;
+    panel(x, y, w, h);
+    const cx = cw / 2;
+    text('КАТЕР УШЁЛ', cx, y + h * 0.12, Math.min(24, w * 0.058), '#ffb84d', 'center', 900);
+    text('23:40 · ПРИЧАЛ ЗАКРЫТ', cx, y + h * 0.2, 10, '#76a686', 'center', 800);
+    text(String(score), cx, y + h * 0.34, Math.min(44, w * 0.11), '#d7f5e1', 'center', 900);
+    text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.44, 12, newBest ? '#ffb84d' : '#76a686', 'center', 800);
+    // the honest line: the schedule did not care how far you got
+    text('Он ушёл по расписанию.', cx, y + h * 0.53, 11, '#9ce6b8', 'center', 700);
+    text('Джон остался на причале.', cx, y + h * 0.59, 11, '#9ce6b8', 'center', 700);
+    const bw = w * 0.68;
+    drawButton('restart', 'ЕЩЁ ЗАБЕГ', cx - bw / 2, y + h * 0.69, bw, Math.max(44, h * 0.12), true);
+    drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.85, bw, Math.max(34, h * 0.09), false);
+  }
+
+  // The one choice. Two buttons, no timer on the panel itself -- the boat clock
+  // is still ticking in the HUD behind it, which is the whole pressure.
+  function drawFork() {
+    ctx.fillStyle = 'rgba(2,6,4,0.78)';
+    ctx.fillRect(0, 0, cw, ch);
+    const w = Math.min(cw - 32, 520);
+    const h = Math.min(ch - 40, 400);
+    const x = (cw - w) / 2;
+    const y = (ch - h) / 2;
+    panel(x, y, w, h);
+    const cx = cw / 2;
+    text('ОН У ЛЮКА', cx, y + h * 0.1, Math.min(22, w * 0.05), '#ffb84d', 'center', 900);
+    text('Катер ещё здесь. У тебя есть запасное тело.', cx, y + h * 0.18, 11, '#d7f5e1', 'center', 700);
+    text('Он просит одно. Всего одно.', cx, y + h * 0.24, 11, '#9ce6b8', 'center', 700);
+    const bw = w * 0.8;
+    const bh = Math.max(50, h * 0.15);
+    drawButton('give', 'ОТДАТЬ СЛЕПОК', cx - bw / 2, y + h * 0.36, bw, bh, true);
+    text('он получает тело и уходит · порт твой', cx, y + h * 0.36 + bh + 14, 9, '#76a686', 'center', 700);
+    drawButton('burn', 'СЖЕЧЬ СЛЕПОК', cx - bw / 2, y + h * 0.62, bw, bh, false);
+    text('жизнь сгорит · кабина твоя', cx, y + h * 0.62 + bh + 14, 9, '#76a686', 'center', 700);
+    text('КАТЕР ' + Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + h * 0.92, 10, '#ffb84d', 'center', 800);
   }
 
   function drawPaused() {
@@ -2878,6 +3630,7 @@
     }
     buttons = [];
     drawBackground();
+    drawDusk();
 
     // World drawing uses worldToScreen() projection (no extra transform).
     drawSigns();
@@ -2889,6 +3642,7 @@
     drawFinish();
     drawCollectibles();
     drawCameo();
+    drawArenaWall();
     drawEnemies();
     for (let i = 0; i < afterimages.length; i++) {
       const a = afterimages[i];
@@ -2928,6 +3682,8 @@
     if (state === 'menu') drawMenu();
     else if (state === 'gameover') drawGameOver();
     else if (state === 'won') drawWon();
+    else if (state === 'lost') drawLost();
+    else if (state === 'fork') drawFork();
     else if (state === 'paused') drawPaused();
 
     if (camera.flash > 0) {
@@ -2958,6 +3714,7 @@
     if (id === 'track') { A.nextTrack(); return; }
     if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') return;
     A.click();
+    if (id === 'give' || id === 'burn') { resolveFork(id); return; }
     if (id === 'start' || id === 'restart') startGame();
     else if (id === 'resume') togglePause();
     else if (id === 'menu') goMenu();
@@ -2997,7 +3754,7 @@
     keys[c] = true;
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
     if (c === 'Enter') {
-      if (state === 'menu' || state === 'gameover' || state === 'won') startGame();
+      if (state === 'menu' || state === 'gameover' || state === 'won' || state === 'lost') startGame();
       else if (state === 'paused') togglePause();
     }
     if (c === 'Space' || c === 'ArrowUp' || c === 'KeyW') {
@@ -3099,8 +3856,20 @@
       lives: function () { return echoes; },
       pickups: function () { return PICKUPS; },
       cameo: function () { return level ? level.cameo : null; },
+      fights: function () { return level ? level.agentFights : []; },
+      agents: function () { return enemies.filter(function (e) { return e.type === 'agent'; }); },
+      tail: function () { return tail; },
+      addTail: addTail,
+      fight: function () { return agentFight; },
+      pursuit: function () { return pursuit; },
+      boat: function () { return boat; },
+      fork: function () { return fork; },
+      resolveFork: resolveFork,
+      missedBoat: function () { return missedBoat; },
+      agentStats: function () { return AGENT; },
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
+      camera: function () { return { x: camera.x, y: camera.y, scale: scale, viewW: viewW }; },
       screenPos: function () {
         if (!player) return null;
         return { x: (player.x - camera.x) * scale, y: (player.y - camera.y) * scale, scale: scale };
