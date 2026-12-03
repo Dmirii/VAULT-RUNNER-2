@@ -493,6 +493,58 @@ function main() {
   assert.strictEqual(game.player().hp, game.player().maxHp, 'the spare body comes back at full HP');
   assert.strictEqual(game.state(), 'playing', 'the spare body keeps the run alive');
 
+  // --- Agent John ---------------------------------------------------------
+  // He is the hero's duplicate, so his sheets are the hero's own cells
+  // re-coloured: same silhouette, same timing. The test pins that promise.
+  const art2 = sandbox.RunnerArt;
+  assert(art2.AGENT_SHEETS, 'the agent has his own sheets');
+  const agentStates = ['idle', 'run', 'jump', 'fall', 'shoot', 'land', 'hurt', 'duck', 'dodge'];
+  for (const name of agentStates) {
+    const sh = art2.AGENT_SHEETS[name];
+    assert(sh, 'agent state is illustrated: ' + name);
+    assert(/^assets\/john-[a-z]+\.png(\?v=[0-9a-f]{8})?$/.test(sh.src), 'agent points at his own sheet: ' + name);
+    // Same cells as the hero's sheet, because it *is* the hero's sheet.
+    const heroName = { idle: 'idle', run: 'run', jump: 'jump', fall: 'fall', shoot: 'shoot',
+      land: 'land', hurt: 'hurt', duck: 'duck', dodge: 'dodge' }[name];
+    const hero = art2.SHEETS[heroName];
+    assert.strictEqual(sh.cell, hero.cell, 'agent cell matches the hero: ' + name);
+    assert.strictEqual(sh.ch, hero.ch, 'agent cell height matches the hero: ' + name);
+    assert.strictEqual(sh.ground, hero.ground, 'agent stands on the hero ground line: ' + name);
+    assert.strictEqual(sh.fig, hero.fig, 'agent is the hero height: ' + name);
+  }
+  // Without a decoded PNG he reports "not yet" instead of throwing, so a slow
+  // phone shows the level and the boss appears a frame later.
+  assert.strictEqual(typeof art2.drawAgent, 'function', 'drawAgent exists');
+  assert.strictEqual(art2.drawAgent(artCtx, 'idle', 0, 10, 10, 58, 58, false, 1), false,
+    'agent draw waits for its file');
+  assert.strictEqual(art2.agentReady(), false, 'agent reports not-ready without a browser image');
+  for (const f of ['assets/john-run.png', 'assets/john-air.png', 'assets/john-misc.png', 'assets/john-act.png']) {
+    const bytes = fs.readFileSync(path.join(ROOT, f));
+    assert(bytes.slice(1, 4).toString() === 'PNG', f + ' is a real PNG');
+    assert(bytes.length > 5000, f + ' carries artwork');
+  }
+
+  // The cameo: John is already standing near the port, before any fight code.
+  game.start();
+  const cameo = game.cameo();
+  assert(cameo, 'the level has a cameo spot');
+  assert(cameo.x < game.level().finishX, 'the cameo is before the port');
+  assert(cameo.x > game.level().finishX - 40 * 48, 'the cameo is near the port, not at the start');
+  const cameoTx = Math.floor(cameo.x / 48);
+  const cameoRow = Math.floor((cameo.y + 24) / 48);
+  assert(isSolid(cameoTx, cameoRow), 'the cameo stands on solid ground');
+  assert(!cameo.seen, 'he has not been seen yet');
+  const cp2 = game.player();
+  cp2.invuln = 60;
+  cp2.x = cameo.x - 200;
+  cp2.y = cameo.y - 20;
+  for (let f = 0; f < 20 && !game.cameo().seen; f++) {
+    cp2.vx = 0;
+    game.tick(1 / 60);
+  }
+  assert(game.cameo().seen, 'approaching the port reveals him');
+  assert.strictEqual(game.state(), 'playing', 'the cameo is not a fight');
+
   // Audio API surface.
   assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');
   assert.strictEqual(typeof sandbox.VRAudio.nextTrack, 'function');
