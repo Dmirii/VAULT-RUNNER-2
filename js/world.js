@@ -18,6 +18,14 @@ window.VRWorld = (function () {
       id: 'matrix',
       name: 'СЕКТОР 01 · НЕОН · РУИНЫ',
       air: 'NEON · КОД · ДОЖДЬ',
+      // Spoken by the runner, standing still, the moment he walks in. This is
+      // the game's only exposition: no narrator, no text crawl, just a man who
+      // has to cross the place telling himself what he is looking at.
+      preamble: [
+        'Руины. Здесь сеть ещё жива — дождь из кода идёт сам по себе.',
+        'Держись настила. Всё, что ниже, уже не существует.'
+      ],
+      preLine: 'Назад в руины. Дождь из кода всё ещё идёт.',
       from: 0,
       to: 78,
       skyTop: '#020604',
@@ -34,6 +42,11 @@ window.VRWorld = (function () {
       id: 'rad',
       name: 'СЕКТОР 02 · ПЕПЕЛ · ПУСТОШЬ',
       air: 'ПЕПЕЛ · ПЫЛЬ · РАДИАЦИЯ',
+      preamble: [
+        'Пустошь. Пепел вместо снега, и ветер несёт его в одну сторону.',
+        'Радиация по щиколотку. Здесь живут те, кто не успел уйти.'
+      ],
+      preLine: 'Назад в пустошь. Пепел лежит, как лёг.',
       from: 78,
       to: 158,
       skyTop: '#0b0703',
@@ -50,6 +63,11 @@ window.VRWorld = (function () {
       id: 'fury',
       name: 'СЕКТОР 03 · ГАРЬ · ШОССЕ ЯРОСТИ',
       air: 'ГАРЬ · РЖАВЧИНА · ЯРОСТЬ',
+      preamble: [
+        'Шоссе. Гарь, ржавчина и те, кто гонится за таким же катером.',
+        'До порта — один рывок. Если успею до отправки.'
+      ],
+      preLine: 'Назад на шоссе. Порт всё ещё ждёт.',
       from: 158,
       to: LEVEL_WIDTH_TILES,
       skyTop: '#0b0303',

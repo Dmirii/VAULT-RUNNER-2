@@ -111,6 +111,13 @@
   let levelTime = 0;
   let lastSectorIdx = 0;
   let sectorBanner = 0;
+  // Between locations the runner stops, the world is held, and he says what he
+  // is walking into. It is a pause with a point: the player reads the place
+  // before it starts shooting at him.
+  const PRE_SECONDS = 3.4;
+  let preamble = null;        // { sec, t, shown, lines }
+  let preambleSeen = [false, false, false];
+  let lastPlayerX = null;
   // Opening beat: the story hands off from part 1 here, so the first seconds of
   // a run caption the wreck instead of dropping the player in cold.
   // Legend card, shown over the opening seconds: it explains what happened at
@@ -136,7 +143,8 @@
   //   echo     -> a life. The story is about copies; a spare body is the loot
   //               that belongs to it.
   const PICKUPS = {
-    coin: { kind: 'credits', value: 1, score: 25, color: '#ffb84d', label: '+25', radius: 16 },
+    // Ivory, not green: the sector it drops in is already green.
+    coin: { kind: 'credits', value: 1, score: 25, color: '#e6eee9', label: '+25', radius: 16 },
     gem: { kind: 'focus', value: 25, score: 250, color: '#38e8ff', label: 'ФОКУС +25', radius: 18 },
     cell: { kind: 'health', value: 1, score: 150, color: '#ff4d5a', label: '+HP', radius: 19 },
     ammo: { kind: 'ammo', value: 6, score: 100, color: '#cfe9d8', label: '+6 ПАТРОНОВ', radius: 17 },
@@ -497,6 +505,9 @@
     lastSectorIdx = 0;
     sectorBanner = 0;
     legendTime = 0;
+    preamble = null;
+    preambleSeen = [false, false, false];
+    lastPlayerX = player ? player.x : null;
     showLegendPaused = false;
   }
 
@@ -1326,16 +1337,46 @@
 
     const p = player;
     const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
+    // A teleport is not a walk: tests and the debug handle jump the runner
+    // across the level, and a card that froze the world mid-jump would hang
+    // them. Measured against the sector boundary as well as against the last
+    // frame: two jumps in a row would make the second one look like a stroll.
+    const boundary = SECTORS[sectorIdx] ? (SECTORS[sectorIdx].from * TILE) : 0;
+    const stepped = Math.abs(p.x - (lastPlayerX == null ? p.x : lastPlayerX));
+    const crossedOnFoot = Math.abs(p.x - boundary) < TILE * 3 && stepped < TILE * 3;
+    lastPlayerX = p.x;
     if (sectorIdx !== lastSectorIdx) {
       lastSectorIdx = sectorIdx;
-      sectorBanner = 3.2;
+      // The card already names the place, so the little banner would only
+      // repeat it on top of the card. If this sector was already introduced
+      // (walking back), the banner is all he gets -- no card twice.
+      if (crossedOnFoot && startPreamble(sectorIdx)) sectorBanner = 0;
+      else sectorBanner = 3.2;
       // Each sector has its own procedural track; switch silently so the
       // checkpoint sting stays clean.
       A.setTrack(sectorIdx, true);
       A.checkpoint();
-      addFloater(SECTORS[sectorIdx].name, p.x, p.y - 90, SECTORS[sectorIdx].accent);
+      const sec = SECTORS[sectorIdx];
+      const repeat = preambleSeen[sectorIdx] && !(preamble && preamble.idx === sectorIdx);
+      addFloater(repeat ? sec.preLine : sec.name, p.x, p.y - 90, sec.accent);
     }
     if (sectorBanner > 0) sectorBanner = Math.max(0, sectorBanner - dt);
+
+    // The preamble holds the world: he stops, the place is named, then he goes
+    // on. Nothing the player owns moves while the card is up.
+    if (preamble) {
+      preamble.t += dt;
+      if (preamble.t >= PRE_SECONDS) endPreamble();
+      // The countdown in the card footer is the only thing moving; the road
+      // resumes on the exact frame it closes.
+      return;
+    }
+    // The first location gets its card right after the hand-off card, so the
+    // opening is: who I am, then where I am.
+    if (!preambleSeen[0] && legendTime >= LEGEND_SECONDS && state === 'playing') {
+      startPreamble(0);
+      return;
+    }
     const focusActive = p.matrix;
     const bulletTime = focusActive || p.dodge > 0;
     const worldScale = p.dodge > 0 ? 0.16 : (focusActive ? 0.3 : 1);
@@ -2196,6 +2237,116 @@
     return Math.max(0, Math.min(fadeIn, fadeOut));
   }
 
+  // The preamble card: the same chrome as the hand-off card, because it is the
+  // same narrator -- the hero, standing still, telling you what this is.
+  function startPreamble(idx, force) {
+    const sec = SECTORS[idx] || SECTORS[0];
+    if (preambleSeen[idx] && !force) return false;
+    preambleSeen[idx] = true;
+    preamble = { sec: sec, idx: idx, t: 0 };
+    if (player) {
+      player.vx = 0;
+      player.jumps = 0;
+    }
+    if (player && player.matrix) matrixOff();
+    A.checkpoint();
+    return true;
+  }
+
+  function endPreamble() {
+    preamble = null;
+  }
+
+  function drawPreambleCard(alpha) {
+    if (!preamble) return;
+    const sec = preamble.sec;
+    const appear = Math.min(1, preamble.t / 0.35);
+    const w = Math.min(cw * 0.78, 700);
+    const lines = sec.preamble || [];
+    const h = 176 + lines.length * 22;
+    const x = cw / 2 - w / 2;
+    const y = ch * 0.5 - h / 2;
+    ctx.save();
+    ctx.globalAlpha = alpha * appear;
+    // Dim the road behind him: the card is a moment, not an overlay.
+    ctx.fillStyle = 'rgba(2,6,4,0.55)';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.fillStyle = 'rgba(5,12,9,0.95)';
+    ctx.strokeStyle = sec.accent;
+    ctx.lineWidth = 1.6;
+    roundRect(x, y, w, h, 6);
+    ctx.fill();
+    ctx.stroke();
+    // brass corner ticks, the vault chrome
+    ctx.strokeStyle = '#b98643';
+    ctx.lineWidth = 2;
+    const tick = 16;
+    for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(px + dx * tick, py);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px, py + dy * tick);
+      ctx.stroke();
+    }
+    // The hero, alive, delivering it: he breathes and blinks the whole time.
+    const faceH = h * 1.02;
+    const faceX = x + w * 0.17;
+    const faceY = y + h * 0.5;
+    let alive = false;
+    if (window.RunnerArt && window.RunnerArt.drawCompanion) {
+      const tickMs = preamble.t * 60;
+      alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
+        blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
+        glance: Math.sin(tickMs / 90) * 0.7
+      });
+    }
+    if (!alive) {
+      // The bust is a big image and on a slow first load it is not decoded yet
+      // when the first card lands. The runner himself fits the slot, so show
+      // him instead of an empty ring -- a portrait frame with nobody in it
+      // reads as a bug, not as a style.
+      // The rig hangs from its hips, not from its feet: the body spans roughly
+      // -0.42h..+0.58h around the anchor, so the anchor sits a touch high.
+      const standH = h * 0.9;
+      const standDrawn = window.RunnerArt && window.RunnerArt.draw &&
+        window.RunnerArt.draw(ctx, 'idle', preamble.t * 60, faceX, faceY - h * 0.06,
+          standH, standH, false, 1, null);
+      if (!standDrawn) {
+        ctx.strokeStyle = 'rgba(57,255,136,0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(faceX, faceY, faceH * 0.42, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    const colX = x + w * 0.31;
+    ctx.strokeStyle = 'rgba(255,184,77,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(colX, y + 20);
+    ctx.lineTo(colX, y + h - 20);
+    ctx.stroke();
+
+    const tx = colX + 20;
+    // Which leg of the road this is, without a row of pips cluttering the card.
+    text('СМЕНА ЛОКАЦИИ · ' + (preamble.idx + 1) + '/' + SECTORS.length, tx, y + 28, 9, '#ffb84d', 'left', 800);
+    text(sec.name, tx, y + 52, 17, sec.accent, 'left', 900);
+    text(sec.air || '', tx, y + 68, 9, '#76a686', 'left', 700);
+    ctx.strokeStyle = 'rgba(57,255,136,0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tx, y + 78);
+    ctx.lineTo(x + w - 18, y + 78);
+    ctx.stroke();
+    for (let i = 0; i < lines.length; i++) {
+      text(lines[i], tx, y + 100 + i * 22, 12, '#cfe9d8', 'left', 600);
+    }
+    // It leaves on its own, so say when instead of hiding the control.
+    const left = Math.max(0, PRE_SECONDS - preamble.t);
+    text('ДАЛЬШЕ · ' + left.toFixed(1) + ' С', x + w - 18, y + h - 16, 8, '#76a686', 'right', 700);
+    ctx.restore();
+  }
+
   function drawLegendCard(alpha, cx, cy) {
     const w = Math.min(cw * 0.70, 640);
     const h = 214;
@@ -2235,12 +2386,19 @@
       });
     }
     if (!alive) {
-      // no portrait yet: keep the frame honest instead of leaving a hole
-      ctx.strokeStyle = 'rgba(57,255,136,0.18)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(faceX, faceY, faceH * 0.42, 0, Math.PI * 2);
-      ctx.stroke();
+      // No decoded bust yet: stand the game's own runner in the frame. An
+      // empty ring with a scrollbar of text beside it reads as a broken image.
+      const standH = h * 0.92;
+      const standDrawn = window.RunnerArt && window.RunnerArt.draw &&
+        window.RunnerArt.draw(ctx, 'idle', (legendTime > 0 ? legendTime : time) * 60,
+          faceX, faceY - h * 0.06, standH, standH, false, 1, null);
+      if (!standDrawn) {
+        ctx.strokeStyle = 'rgba(57,255,136,0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(faceX, faceY, faceH * 0.42, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     // a phosphor floor line under his boots ties him to the vault palette
     ctx.strokeStyle = 'rgba(57,255,136,0.35)';
@@ -2440,7 +2598,7 @@
     ctx.scale(spin, 1);
     ctx.shadowColor = tint;
     ctx.shadowBlur = 12 * scale;
-    ctx.fillStyle = 'rgba(12,34,22,0.9)';
+    ctx.fillStyle = 'rgba(10,16,14,0.92)';
     ctx.strokeStyle = tint;
     ctx.lineWidth = 1.3 * scale;
     ctx.beginPath();
@@ -2544,7 +2702,7 @@
         // cap in the wasteland, a fuel cell on the fury road. One pickup, three
         // objects -- the sector decides, so the loot always belongs to the place.
         const sec = pickupSector(c.x);
-        if (sec.id === 'matrix') drawShard(p.x, p.y, r, '#39ff88', i);
+        if (sec.id === 'matrix') drawShard(p.x, p.y, r, '#e6eee9', i);
         else if (sec.id === 'rad') drawCap(p.x, p.y, r, def.color, i);
         else drawFuelCell(p.x, p.y, r, '#ff8e3c', i);
       } else if (def.kind === 'focus') {
@@ -3543,7 +3701,15 @@
         hurt: hurt,
         glance: Math.sin(time * 0.7) * 0.6
       });
-    if (!ok) { ctx.restore(); return false; }
+    if (!ok) {
+      // Same rule as the cards: if the bust has not decoded yet, the runner
+      // stands in his own frame rather than leaving an empty chip.
+      const standH = chipH * 0.9;
+      const drew = window.RunnerArt && window.RunnerArt.draw &&
+        window.RunnerArt.draw(ctx, 'idle', time * 60, x + chipW / 2,
+          y + chipH * 0.46, standH, standH, false, 1, null);
+      if (!drew) { ctx.restore(); return false; }
+    }
     // scanline wash so he belongs to the HUD, not a sticker
     ctx.globalAlpha = 0.10;
     for (let yy = y; yy < y + chipH; yy += 3) {
@@ -3992,9 +4158,18 @@
       const a = legendAlpha();
       if (a > 0.01) drawLegendCard(a, cw / 2, ch * 0.42);
     }
+
     if (state !== 'menu') {
       drawHUD();
       if (state === 'playing' && legendTime >= LEGEND_SECONDS) drawHeroChip();
+    }
+    // The location card goes over everything, HUD and hero chip included: it is
+    // a moment, and a moment that the score line cuts in half is not one.
+    if (state === 'playing' && preamble) {
+      const fadeIn = Math.min(1, preamble.t / 0.28);
+      const fadeOut = Math.min(1, Math.max(0, (PRE_SECONDS - preamble.t) / 0.45));
+      const a = Math.min(fadeIn, fadeOut);
+      if (a > 0.01) drawPreambleCard(a);
     }
     if (state === 'menu') drawMenu();
     else if (state === 'gameover') drawGameOver();
@@ -4074,10 +4249,14 @@
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) typeGodLetter(e.key);
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
     if (c === 'Enter') {
+      if (preamble) { endPreamble(); return; }
       if (state === 'menu' || state === 'gameover' || state === 'won' || state === 'lost') startGame();
       else if (state === 'paused') togglePause();
     }
     if (c === 'Space' || c === 'ArrowUp' || c === 'KeyW') {
+      // The first press dismisses the location card instead of jumping, so the
+      // card never eats an input the player meant for the road.
+      if (preamble) { endPreamble(); return; }
       if (state === 'playing') player.jumpBuffer = 0.14;
       else if (state === 'menu' || state === 'gameover' || state === 'won') startGame();
     }
@@ -4198,6 +4377,10 @@
       fight: function () { return agentFight; },
       pursuit: function () { return pursuit; },
       boat: function () { return boat; },
+      preamble: function () { return preamble ? { idx: preamble.idx, t: preamble.t, name: preamble.sec.name } : null; },
+      legend: function () { return { time: legendTime, seconds: LEGEND_SECONDS }; },
+      skipPreamble: endPreamble,
+      startPreamble: startPreamble,
       fork: function () { return fork; },
       resolveFork: resolveFork,
       missedBoat: function () { return missedBoat; },
