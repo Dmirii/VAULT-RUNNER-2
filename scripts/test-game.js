@@ -34,8 +34,8 @@ function makeContext2d() {
   });
 }
 
-function makeSandbox() {
-  const store = new Map();
+function makeSandbox(sharedStore) {
+  const store = sharedStore || new Map();
   const listeners = new Map();
   const canvas = {
     width: 0, height: 0, style: {},
@@ -52,7 +52,9 @@ function makeSandbox() {
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
-      removeItem: (k) => store.delete(k)
+      removeItem: (k) => store.delete(k),
+      key: (i) => Array.from(store.keys())[i] || null,
+      get length() { return store.size; }
     },
     navigator: { userAgent: 'node-headless', maxTouchPoints: 0 },
     document: {
@@ -89,12 +91,18 @@ function load(file, sandbox) {
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
 }
 
+function boot(sharedStore) {
+  const sb = makeSandbox(sharedStore);
+  load('js/audio.js', sb);
+  load('js/world.js', sb);
+  load('js/build-info.js', sb);
+  load('js/runner-art.js', sb);
+  load('js/game.js', sb);
+  return sb;
+}
+
 function main() {
-  const sandbox = makeSandbox();
-  load('js/audio.js', sandbox);
-  load('js/world.js', sandbox);
-  load('js/runner-art.js', sandbox);
-  load('js/game.js', sandbox);
+  const sandbox = boot();
 
   const game = sandbox.VRGame;
   assert(game, 'VRGame debug handle exposed');
@@ -109,6 +117,29 @@ function main() {
 
   // Atmosphere: three sectors, depth-layered decor, valid palette data.
   assert(Array.isArray(level.decor) && level.decor.length > 250, 'rich depth decor');
+  // An update wipes the old build's state: a record from an older version must
+  // not stand, and nothing may survive from the previous run.
+  {
+    // A fresh storage with an old save in it, then a fresh boot on top of it:
+    // this is exactly what a page update does in the browser.
+    const disk = new Map();
+    const stamp = (sandbox.VRBuild && (sandbox.VRBuild.version || sandbox.VRBuild.code)) || 'dev';
+    const mine = 'vaultRunner.state.' + stamp + '.best';
+    disk.set('vaultRunner.protocol.best.v1', '999');       // the old key format
+    disk.set('vaultRunner.state.0.0.1.best', '5000');      // an older build
+    disk.set('someOtherApp.setting', '1');                 // not ours, leave it
+    disk.set(mine, '77');
+    const fresh = boot(disk);
+    const store = disk;
+    assert.strictEqual(fresh.VRGame.best(), 77, 'the current build keeps its own record');
+    assert(!store.has('vaultRunner.protocol.best.v1'), 'an old save key is wiped on update');
+    assert(!store.has('vaultRunner.state.0.0.1.best'), 'another build\'s state is wiped');
+    assert(store.has('someOtherApp.setting'), 'foreign keys are left alone');
+    assert(store.has(mine), 'the current build\'s state survives');
+    store.delete('someOtherApp.setting');
+    store.delete(mine);
+  }
+
   const sectors = sandbox.VRWorld.SECTORS;
   assert(sectors.length === 3, 'three atmosphere sectors');
   // One gas per chapter: the sectors are places, and no other chapter's gas name
