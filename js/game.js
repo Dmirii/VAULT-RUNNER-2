@@ -129,7 +129,12 @@
     cell: ['Заживёт.', 'Ещё подержусь.'],
     echo: ['Тело в запасе. Плохо это или хорошо — потом.'],
     ammo: ['Патроны. Хоть что-то.'],
-    finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.']
+    finish: ['Порт. «Прорыв» уже ждёт.', 'Успел.'],
+    cameo: [
+      'Он уже здесь. Стоит и ждёт.',
+      'Стоит так, будто порт его.',
+      'Мы с ним одинаково устали.'
+    ]
   };
   function say(kind) {
     const pool = LINES[kind];
@@ -970,6 +975,15 @@
         A.gem();
         say('weapon');
       }
+    }
+
+    // Someone else got this far. One line, once, then he just stands there:
+    // the level is telling you that you are not the first.
+    const cameo = level.cameo;
+    if (cameo && !cameo.seen && Math.abs(p.x - cameo.x) < 420) {
+      cameo.seen = true;
+      say('cameo');
+      A.checkpoint();
     }
 
     if (p.x > level.finishX) completeLevel();
@@ -2168,6 +2182,42 @@
     ctx.restore();
   }
 
+  // Agent John, waiting at the port. Drawn on the same anchor and at the same
+  // size as the runner, because being the same man is the whole point.
+  function drawCameo() {
+    const c = level.cameo;
+    if (!c) return;
+    if (c.x < camera.x - 160 || c.x > camera.x + viewW + 160) return;
+    const p = worldToScreen(c.x, c.y);
+    const size = 58 * scale;
+    const feetY = p.y + 23 * scale;
+    const drawY = feetY - size * 0.58;
+    ctx.save();
+    // a faint pool of amber under his boots, so he is visible in the dark
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(p.x, feetY, 1, p.x, feetY, 46 * scale);
+    glow.addColorStop(0, 'rgba(255,184,77,0.16)');
+    glow.addColorStop(1, 'rgba(255,184,77,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(p.x, feetY, 46 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // he stands still and looks toward the lift
+    const ok = window.RunnerArt && window.RunnerArt.drawAgent &&
+      window.RunnerArt.drawAgent(ctx, 'idle', time * 60, p.x, drawY, size, size, false, 1);
+    if (!ok) {
+      ctx.save();
+      ctx.fillStyle = '#2a2420';
+      roundRect(p.x - 11 * scale, p.y - 22 * scale, 22 * scale, 44 * scale, 5 * scale);
+      ctx.fill();
+      ctx.strokeStyle = '#ffb84d';
+      ctx.lineWidth = 1.2 * scale;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function drawEnemies() {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -2838,6 +2888,7 @@
     drawCheckpoints();
     drawFinish();
     drawCollectibles();
+    drawCameo();
     drawEnemies();
     for (let i = 0; i < afterimages.length; i++) {
       const a = afterimages[i];
@@ -3047,6 +3098,7 @@
       say: say,
       lives: function () { return echoes; },
       pickups: function () { return PICKUPS; },
+      cameo: function () { return level ? level.cameo : null; },
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       screenPos: function () {

@@ -498,7 +498,11 @@ async function main() {
     'assets/hero-run.png',
     'assets/hero-air.png',
     'assets/hero-misc.png',
-    'assets/hero-act.png'
+    'assets/hero-act.png',
+    'assets/john-run.png',
+    'assets/john-air.png',
+    'assets/john-misc.png',
+    'assets/john-act.png'
   ]) {
     const p2 = path.join(ROOT, extra);
     if (fs.existsSync(p2)) hashes[extra] = hashOf(fs.readFileSync(p2));

@@ -238,6 +238,14 @@ window.VRWorld = (function () {
       if (ground(cx)) checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
     }
 
+    // He is already here. The cameo is a place, not an enemy: a figure standing
+    // on the last stretch before the port, watching the runner arrive. No
+    // collision, no health -- just the moment the level admits someone else got
+    // this far. The fights themselves come later.
+    let cameoX = (LEVEL_WIDTH_TILES - 24) * TILE;
+    for (let k = 0; k < 40 && !ground(Math.floor(cameoX / TILE)); k++) cameoX -= TILE;
+    const cameo = { x: cameoX, y: (GROUND_ROW - 1) * TILE, seen: false };
+
     // Finish gate.
     const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
     for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(LEVEL_WIDTH_TILES - 9, y, 6);
@@ -437,6 +445,7 @@ window.VRWorld = (function () {
       crates: crates,
       decor: decor,
       signs: signs,
+      cameo: cameo,
       finishX: finishX,
       // The broken machine from part 1 sits on tiles 1-5; the hero starts just
       // clear of the torn door, so the opening reads as "already climbed out

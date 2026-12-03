@@ -106,6 +106,23 @@ window.RunnerArt = (function () {
     dodge: { src: 'assets/hero-act.png?v=06a868c6', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 2 }
   };
 
+  // Agent John is the same body, so his sheets are the hero's own cells
+  // re-coloured by scripts/agent-sheet.py: identical silhouette, identical
+  // timing, and the two can never drift apart. One extra sheet holds the fight
+  // poses the runner never uses (a dodge that reads as a dash, a shooting
+  // stance for the arena).
+  const AGENT_SHEETS = {
+    idle: { src: 'assets/john-misc.png?v=dca410c5', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 0 },
+    run: { src: 'assets/john-run.png?v=90c4cbd2', cols: 6, cell: 232, ch: 255, ground: 252, fig: 248 },
+    jump: { src: 'assets/john-air.png?v=e02e63b1', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 0 },
+    fall: { src: 'assets/john-air.png?v=e02e63b1', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 1 },
+    shoot: { src: 'assets/john-air.png?v=e02e63b1', cols: 4, cell: 208, ch: 263, ground: 259, fig: 255, frame: 3 },
+    land: { src: 'assets/john-misc.png?v=dca410c5', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 2 },
+    hurt: { src: 'assets/john-misc.png?v=dca410c5', cols: 4, cell: 200, ch: 272, ground: 268, fig: 265, frame: 2 },
+    duck: { src: 'assets/john-act.png?v=cd63e869', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 3 },
+    dodge: { src: 'assets/john-act.png?v=cd63e869', cols: 4, cell: 253, ch: 268, ground: 265, fig: 261, frame: 1 }
+  };
+
   let tintCache = Object.create(null);
 
   function rr(ctx, x, y, w, h, r) {
@@ -1023,6 +1040,44 @@ window.RunnerArt = (function () {
     return true;
   }
 
+  // Agent John, drawn on the same anchor contract as the hero so a boss body
+  // can reuse the physics of any other enemy.
+  function drawAgent(ctx, name, tick, x, y, w, h, flip, alpha, tint) {
+    if (!ctx) return false;
+    const anim = AGENT_SHEETS[name] ? name : 'idle';
+    const s = AGENT_SHEETS[anim];
+    const img = images[s.src];
+    const t = tick || 0;
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const source = tint ? tintedSheet(img, tint) : img;
+    const k = h / s.fig;
+    const dw = s.cell * k;
+    const dh = s.ch * k;
+    // He breathes on the same clock as the runner, but never blinks.
+    const breathe = anim === 'idle' ? Math.sin(t / 60 * 2.1) * h * 0.005 : 0;
+    const feet = y + h * 0.58 + breathe;
+    const idx = s.frame != null ? s.frame
+      : ((Math.floor((t / 60) * (FPS[anim] || 10)) % s.cols) + s.cols) % s.cols;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (flip) {
+      ctx.translate(x, 0);
+      ctx.scale(-1, 1);
+      ctx.translate(-x, 0);
+    }
+    ctx.drawImage(source, idx * s.cell, 0, s.cell, s.ch,
+      x - dw / 2, feet - s.ground * k, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  function agentReady() {
+    const img = images[AGENT_SHEETS.run.src];
+    return !!(img && img.complete && img.naturalWidth);
+  }
+
   function drawGear(ctx, cx, cy, r, tick, hero, ringOnly) {
     // The runner always breaks out of the gear: one composition for the menu
     // medallion and the launcher icon. `hero` is kept for API compatibility.
@@ -1220,8 +1275,9 @@ window.RunnerArt = (function () {
   function loadSheets() {
     if (typeof Image === 'undefined') return false;
     let ok = true;
-    for (const anim in SHEETS) {
-      const src = SHEETS[anim].src;
+    const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'));
+    for (const anim in all) {
+      const src = all[anim].src;
       if (images[src]) continue;
       try {
         const img = new Image();
@@ -1233,6 +1289,12 @@ window.RunnerArt = (function () {
       } catch (e) { ok = false; }
     }
     return ok;
+  }
+
+  function prefix(obj, tag) {
+    const out = {};
+    for (const k in obj) out[tag + k] = obj[k];
+    return out;
   }
 
   // True once at least the run sheet is decoded: gameplay can start drawing him
@@ -1374,6 +1436,9 @@ window.RunnerArt = (function () {
     drawGear: drawGear,
     drawIcon: drawIcon,
     drawCompanion: drawCompanion,
+    drawAgent: drawAgent,
+    agentReady: agentReady,
+    AGENT_SHEETS: AGENT_SHEETS,
     heroBustReady: heroBustReady,
     iconReady: iconReady,
     preloadIcon: ensureIcon,
