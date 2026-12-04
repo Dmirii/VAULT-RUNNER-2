@@ -995,14 +995,17 @@ function main() {
     game.start();
     const walker = game.player();
     walker.invuln = 1e9;
-    // burn the opening hand-off card without walking anywhere
+    // The opening is one card, not two: the hand-off already names the place, so
+    // the first sector must not follow it with a second card.
+    let openingCard = false;
     for (let f = 0; f < 60 * 10; f++) {
       walker.invuln = 1e9;
       walker.vx = 0;
       game.tick(1 / 60);
-      if (game.preamble()) { game.skipPreamble(); }
+      if (game.preamble()) openingCard = true;
     }
-    assert.strictEqual(game.preamble(), null, 'the first card was dismissed');
+    assert.strictEqual(openingCard, false, 'the first sector gets no card after the hand-off');
+    assert.strictEqual(game.preamble(), null, 'and nothing is left hanging');
 
     // a teleport must NOT open a card: it is how the tests move the runner
     const sector2 = sandbox.VRWorld.SECTORS[1].from * 48 + 20;

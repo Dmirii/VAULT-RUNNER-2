@@ -137,7 +137,11 @@
   // before it starts shooting at him.
   const PRE_SECONDS = 3.4;
   let preamble = null;        // { sec, t, shown, lines }
-  let preambleSeen = [false, false, false];
+  // The opening sector is marked as already introduced: the hand-off card
+  // ('ПРОТОКОЛ «ARGON» ЗАВЕРШЁН') already says where he is and what happened, so
+  // a second card straight after it repeats the same news and delays the run.
+  // Sector 1 and 2 still get their cards when he actually walks into them.
+  let preambleSeen = [true, false, false];
   let lastPlayerX = null;
   // Opening beat: the story hands off from part 1 here, so the first seconds of
   // a run caption the wreck instead of dropping the player in cold.
@@ -544,7 +548,7 @@
     sectorBanner = 0;
     legendTime = 0;
     preamble = null;
-    preambleSeen = [false, false, false];
+    preambleSeen = [true, false, false];
     lastPlayerX = player ? player.x : null;
     showLegendPaused = false;
   }
@@ -1491,12 +1495,6 @@
       if (preamble.t >= PRE_SECONDS) endPreamble();
       // The countdown in the card footer is the only thing moving; the road
       // resumes on the exact frame it closes.
-      return;
-    }
-    // The first location gets its card right after the hand-off card, so the
-    // opening is: who I am, then where I am.
-    if (!preambleSeen[0] && legendTime >= LEGEND_SECONDS && state === 'playing') {
-      startPreamble(0);
       return;
     }
     const focusActive = p.matrix;
