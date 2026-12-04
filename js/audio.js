@@ -530,6 +530,12 @@ window.VRAudio = (function () {
         shield: function () { checkpoint(); },
         power: function () { checkpoint(); },
         click: click,
+        // The dispensary speaks in the same vocabulary as the rest of the UI:
+        // opening is a click, buying is a chime, refusing is a flat buzz.
+        menu: click,
+        select: function () { coin(); },
+        buy: function () { gem(); checkpoint(); },
+        deny: function () { tone(180, 90, 0.16, 'square', 0.09, 0); },
         start: function () { checkpoint(); }
       };
       if (map[name]) map[name]();
