@@ -79,6 +79,27 @@
   let camera = { x: 0, y: 0, shake: 0, flash: 0 };
   let score = 0;
   let coins = 0;
+  // What the run has taken, for the HUD and the end screen: the player has to
+  // see the collection grow, or the pickups stop existing once he passes them.
+  let taken = 0;
+  let takenTotal = 0;
+  // expanding rings and a brief scale-pop on the counters, both purely for the
+  // feel of taking something; they carry no information the HUD does not.
+  let pickupFx = [];
+  let scorePop = 0;
+  // --- the dispensary -------------------------------------------------------
+  // Money is only worth picking up if it buys something. Every checkpoint has a
+  // machine; it opens when he stands at it and deals in credits, priced by what
+  // the run is actually short of.
+  let shop = null;            // the panel is up
+  let shopCp = null;          // the checkpoint he is standing at, if any
+  let shopBought = 0;         // how many things this machine has sold him
+  const SHOP_ITEMS = [
+    { id: 'med', name: '+1 HP', desc: 'тело и аптечка', cost: 40, color: '#ff4d5a' },
+    { id: 'ammo', name: '+12 ПАТРОНОВ', desc: 'в текущий ствол', cost: 25, color: '#ffb84d' },
+    { id: 'focus', name: '+40 ФОКУС', desc: 'замедление', cost: 30, color: '#38e8ff' },
+    { id: 'life', name: 'СЛЕПОК', desc: 'ещё одна жизнь', cost: 120, color: '#b8ffe0' }
+  ];
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
   let lifelineUsed = false; // the second chance has already been spent
@@ -461,10 +482,27 @@
   }
 
   function loadLevel(seed) {
-    level = W.buildLevel(seed || 0xC0FFEE);
+    // Tests and tools hold on to `level()` across a restart, so the object is
+    // refilled in place instead of replaced: a stale handle then still points at
+    // the level the game is actually playing.
+    const fresh = W.buildLevel(seed || 0xC0FFEE);
+    if (level && level !== fresh) {
+      for (const k in level) delete level[k];
+      Object.assign(level, fresh);
+    } else {
+      level = fresh;
+    }
+    // How much is out there at all: the HUD needs the denominator, otherwise
+    // "24" is a number with nothing to compare it to.
+    takenTotal = 0;
+    for (let i = 0; i < level.collectibles.length; i++) {
+      if (!level.collectibles[i].taken) takenTotal++;
+    }
     enemies = level.enemies.map(W.makeEnemy);
     bullets = [];
     particles = [];
+    pickupFx = [];
+    scorePop = 0;
     floaters = [];
     afterimages = [];
     glyphs = [];
@@ -518,6 +556,9 @@
     score = 0;
     coins = 0;
     gems = 0;
+    taken = 0;
+    shop = null;
+    shopCp = null;
     deaths = 0;
     echoes = 1;          // one spare body from the start
     lifelineUsed = false;
@@ -701,6 +742,77 @@
     respawn();
   }
 
+  // Standing at a checkpoint opens the dispensary. Standing at a checkpoint
+  // *before* it is lit does not: the machine is asleep until the run reaches it.
+  function updateShop() {
+    if (shop) return;
+    shopCp = null;
+    for (let i = 0; i < level.checkpoints.length; i++) {
+      const cp = level.checkpoints[i];
+      if (!cp.active) continue;
+      // Standing on it, not next to it: the machine is a step you take, and the
+      // window is generous enough that a runner does not have to stop exactly.
+      if (Math.abs(cp.x - player.x) < 70 && Math.abs(cp.y - player.y) < 90) { shopCp = cp; break; }
+    }
+  }
+
+  function openShop() {
+    if (!shopCp) return false;
+    shop = { idx: level.checkpoints.indexOf(shopCp), t: 0 };
+    shopBought = 0;
+    if (player && player.matrix) matrixOff();
+    A.sfx('menu');
+    return true;
+  }
+
+  function closeShop() {
+    if (!shop) return false;
+    shop = null;
+    A.sfx('select');
+    return true;
+  }
+
+  function shopPrice(item) {
+    // Everything gets about a third more expensive with each purchase from the
+    // same machine, so a checkpoint is a decision about what to buy first, not
+    // a tap-to-win. The life is already the expensive one.
+    return Math.round(item.cost * (1 + 0.35 * shopBought));
+  }
+
+  function buy(id) {
+    if (!shop) return false;
+    const item = SHOP_ITEMS.find(function (it) { return it.id === id; });
+    if (!item) return false;
+    const price = shopPrice(item);
+    if (coins < price) { A.sfx('deny'); return false; }
+    if (id === 'med' && player.maxHp >= 5 && player.hp >= player.maxHp) {
+      addFloater('HP ПОЛОН', player.x, player.y - 44, '#ff4d5a');
+      A.sfx('deny');
+      return false;
+    }
+    if (id === 'life' && echoes >= 3) { A.sfx('deny'); return false; }
+    coins -= price;
+    shopBought++;
+    if (id === 'med') {
+      player.maxHp = Math.min(5, player.maxHp + (player.maxHp < 5 ? 1 : 0));
+      player.hp = Math.min(player.maxHp, player.hp + 1);
+    } else if (id === 'ammo') {
+      const w = weaponStats();
+      if (w.id === 'blaster') player.reserve = Math.min(40, (player.reserve || 0) + 12);
+      else player.ammo = Math.min(w.ammoPerCrate * 2, player.ammo + 12);
+    } else if (id === 'focus') {
+      player.focus = Math.min(player.maxFocus, player.focus + 40);
+      gems += 40;
+    } else if (id === 'life') {
+      echoes = Math.min(3, echoes + 1);
+    }
+    score += 50;
+    addFloater('-₵' + price, player.x, player.y - 44, '#ffb84d');
+    burst(player.x, player.y - 10, item.color, 16, 150);
+    A.gem();
+    return true;
+  }
+
   function respawn() {
     player.x = player.spawnX;
     player.y = player.spawnY;
@@ -753,8 +865,15 @@
         A.checkpoint();
         break;
     }
-    burst(p.x, p.y - 6, d.color, d.kind === 'life' ? 22 : 10, 140);
+    taken++;
+    // The moment of contact is the whole point: a short punch of light, a ring
+    // that expands out of him, the number rising and the coin's own sound. One
+    // cue of each kind, all in the first 120 ms -- that is the loop a player
+    // repeats a hundred times a level.
+    burst(p.x, p.y - 6, d.color, d.kind === 'life' ? 26 : 14, 160);
+    pickupFx.push({ x: p.x, y: p.y - 8, color: d.color, life: 0.42, max: 0.42, big: d.kind !== 'credits' });
     addFloater(d.label, p.x, p.y - 44, d.color);
+    scorePop = Math.min(1, scorePop + (d.kind === 'credits' ? 0.35 : 0.8));
     if (d.kind === 'health' && p.hp >= p.maxHp) say('cell');
     if (d.kind === 'life') say('echo');
     return true;
@@ -1317,6 +1436,9 @@
 
   function update(dt) {
     time += dt;
+    // The shop is a mode, not an overlay: the world holds while you count your
+    // money, exactly like the fork does. It cannot be opened mid-air or mid-fight.
+    if (shop) { shop.t += dt; return; }
     const slowTarget = state === 'playing' && player && (player.matrix || player.dodge > 0) ? 1 : 0;
     focusFx += (slowTarget - focusFx) * Math.min(1, dt * (slowTarget ? 5.5 : 3.2));
     // Ambient weather is part of the time-slow read: rain, dust and fog nearly
@@ -1492,6 +1614,10 @@
         applyPickup(c.type, def, p);
       }
     }
+
+    // Standing at a lit checkpoint is what opens the dispensary. It is a place
+    // on the road, not a button: the machine has to be reached first.
+    updateShop();
 
     // Checkpoints. Reaching one saves the run, heals a body and fills the
     // focus, so a long stretch without one is the real risk.
@@ -1849,6 +1975,9 @@
       f.y -= 34 * dt;
     }
     floaters = floaters.filter(function (f) { return f.life > 0; });
+    for (let i = 0; i < pickupFx.length; i++) pickupFx[i].life -= dt;
+    pickupFx = pickupFx.filter(function (f) { return f.life > 0; });
+    if (scorePop > 0) scorePop = Math.max(0, scorePop - dt * 3.4);
     for (let i = 0; i < afterimages.length; i++) afterimages[i].life -= dt;
     afterimages = afterimages.filter(function (a) { return a.life > 0; });
     for (let i = 0; i < glyphs.length; i++) {
@@ -2620,6 +2749,57 @@
     return 26;
   }
 
+  // A column of light over the valuable things. This is the ARPG answer to
+  // "I cannot see it": a beam tall enough to read across the screen, in the
+  // item's own colour, thin for money and fat-and-sparking for what actually
+  // changes the run. The beam is not decoration, it is a promise made from a
+  // distance -- and the whole point of a distant promise is that you can see it.
+  function drawLootBeam(p, def, kind, big) {
+    const h = (big ? 176 : 96) * scale;
+    const w = (big ? 15 : 7) * scale;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 3.2 + p.x * 0.02);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const grad = ctx.createLinearGradient(p.x, p.y - h, p.x, p.y);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.42, def.color + '00');
+    grad.addColorStop(1, def.color);
+    // the column itself
+    ctx.globalAlpha = 0.32 * pulse;
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(p.x - w * 0.35, p.y);
+    ctx.lineTo(p.x - w, p.y - h * 0.82);
+    ctx.lineTo(p.x + w, p.y - h * 0.82);
+    ctx.lineTo(p.x + w * 0.35, p.y);
+    ctx.closePath();
+    ctx.fill();
+    // a brighter core, so it reads at a glance even in a green sector
+    ctx.globalAlpha = 0.72 * pulse;
+    ctx.fillStyle = grad;
+    ctx.fillRect(p.x - w * 0.2, p.y - h * 0.92, w * 0.4, h * 0.92);
+    // the pool of light on the floor under it
+    ctx.globalAlpha = 0.3 * pulse;
+    const pool = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, w * 4.2);
+    pool.addColorStop(0, def.color);
+    pool.addColorStop(1, def.color + '00');
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + 2, w * 4.2, w * 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // rising sparks, only on the things worth crossing the room for
+    if (big) {
+      for (let k = 0; k < 3; k++) {
+        const ph = (time * 0.55 + k * 0.37) % 1;
+        ctx.globalAlpha = (1 - ph) * 0.9;
+        ctx.fillStyle = '#ffffff';
+        const sx = p.x + Math.sin((time + k * 3.1) * 2.2) * w * 0.7;
+        ctx.fillRect(sx, p.y - h * 0.15 - ph * h * 0.8, 1.6 * scale, 1.6 * scale);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawCollectibles() {
     // A soft halo under every pickup: the one thing all of them share, so the
     // rule "glowing with a ring under it = mine" is learnable in one screen.
@@ -2647,9 +2827,11 @@
       const bob = Math.sin(time * (c.type === 'echo' ? 1.8 : 3) + i) * (c.type === 'echo' ? 3 : 2);
       const p = worldToScreen(c.x, c.y + bob);
       const kind = lootArtKind(def, c);
+      const big = def.kind === 'life' || def.kind === 'health';
       const h = lootHeight(kind) * scale;
       ctx.save();
       if (kind) {
+        drawLootBeam(p, def, kind, big);
         halo(p, kind, def);
         const drawn = window.RunnerArt && window.RunnerArt.drawLoot &&
           window.RunnerArt.drawLoot(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.42,
@@ -2754,6 +2936,41 @@
         ctx.beginPath();
         ctx.arc(p.x, p.y - h, 20 * scale, 0, Math.PI * 2);
         ctx.fill();
+        // A lit machine is a shop, so it advertises itself the same way loot
+        // does: a tall amber column you can see from the other side of the
+        // road. A checkpoint hidden in the fog is a checkpoint nobody uses.
+        // Amber, not green: the checkpoint's own line is green because it is
+        // part of the sector, and the column has to be the thing that is not.
+        ctx.globalAlpha = 0.26 + 0.08 * Math.sin(time * 2.2);
+        ctx.globalCompositeOperation = 'lighter';
+        const beam = ctx.createLinearGradient(p.x, p.y - h * 3.4, p.x, p.y);
+        beam.addColorStop(0, 'rgba(255,150,50,0)');
+        beam.addColorStop(0.55, 'rgba(255,196,96,0.35)');
+        beam.addColorStop(1, 'rgba(255,214,140,0.95)');
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 3 * scale, p.y);
+        ctx.lineTo(p.x - 12 * scale, p.y - h * 3.2);
+        ctx.lineTo(p.x + 12 * scale, p.y - h * 3.2);
+        ctx.lineTo(p.x + 3 * scale, p.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      // Standing at it, the HUD offers the machine.
+      if (shopCp === cp) {
+        const bob = Math.sin(time * 3) * 2 * scale;
+        ctx.globalAlpha = 1;
+        const label = 'E · АВТОМАТ';
+        ctx.font = '800 ' + Math.round(10 * scale) + 'px ui-monospace, Menlo, Consolas, monospace';
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(4,11,8,0.9)';
+        roundRect(p.x - tw / 2 - 8, p.y - h - 46 * scale + bob, tw + 16, 18 * scale, 3 * scale);
+        ctx.fill();
+        ctx.strokeStyle = '#ffb84d';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        text(label, p.x, p.y - h - 36 * scale + bob, 10 * scale, '#ffb84d', 'center', 800);
       }
       ctx.restore();
     }
@@ -3418,6 +3635,22 @@
   }
 
   function drawParticles() {
+    // The ring from a pickup: it expands out of the runner and fades. Cheap,
+    // and it is the cue that says "you took it" even when the number is off
+    // screen or he is moving fast.
+    for (let i = 0; i < pickupFx.length; i++) {
+      const f = pickupFx[i];
+      const t = 1 - f.life / f.max;
+      const p = worldToScreen(f.x, f.y);
+      const r = (f.big ? 46 : 30) * scale * (0.35 + t * 1.25);
+      ctx.globalAlpha = Math.max(0, 1 - t) * 0.85;
+      ctx.strokeStyle = f.color;
+      ctx.lineWidth = Math.max(1, (f.big ? 3 : 2) * scale * (1 - t * 0.6));
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, r, r * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     for (let i = 0; i < particles.length; i++) {
       const pt = particles[i];
       const p = worldToScreen(pt.x, pt.y);
@@ -3687,12 +3920,22 @@
       ctx.fillRect(pad + 44 + i * 11, tailY - 4, 8, 7);
     }
     text('СЧЁТ ' + score, pad, top + 108, 13, '#d7f5e1', 'left', 800);
+    // The counters pop when something lands in them: a number that only ever
+    // changes silently is a number nobody looks at.
+    ctx.save();
+    if (scorePop > 0.02) {
+      ctx.translate(0, -scorePop * 2);
+    }
     text('₵ ' + coins + '  ◆ ' + gems + '  ✚ ' + echoes, pad, top + 128, 12, '#ffb84d', 'left', 700);
-    text('РЕКОРД ' + Math.max(best, score) + (god ? '' : ''), pad, top + 146, 10, '#76a686', 'left', 700);
+    ctx.restore();
+    // How much of the road has been picked up. The denominator is the point:
+    // "12" alone says nothing, "12/34" is an unfinished job.
+    text('СОБРАНО ' + taken + '/' + takenTotal, pad, top + 144, 9, taken >= takenTotal ? '#39ff88' : '#76a686', 'left', 700);
+    text('РЕКОРД ' + Math.max(best, score) + (god ? '' : ''), pad, top + 160, 10, '#76a686', 'left', 700);
     // God mode says so, quietly, and it says the run does not count: a debug
     // switch that silently inflates the record is a bug, not a feature.
     if (god) {
-      const gy = top + 162;
+      const gy = top + 176;
       ctx.fillStyle = 'rgba(57,255,136,0.12)';
       roundRect(pad, gy - 11, 128, 18, 3);
       ctx.fill();
@@ -3950,6 +4193,48 @@
 
   // The one choice. Two buttons, no timer on the panel itself -- the boat clock
   // is still ticking in the HUD behind it, which is the whole pressure.
+  // The dispensary at a checkpoint. It is deliberately a *panel*, not a world
+  // object: the run stops for it, so buying is a decision instead of a reflex
+  // on the way past. Prices climb with each purchase from the same machine.
+  function drawShop() {
+    ctx.fillStyle = 'rgba(2,6,4,0.72)';
+    ctx.fillRect(0, 0, cw, ch);
+    const w = Math.min(cw - 32, 460);
+    const rowH = 44;
+    const h = Math.min(ch - 40, 176 + rowH * SHOP_ITEMS.length);
+    const x = (cw - w) / 2;
+    const y = (ch - h) / 2;
+    panel(x, y, w, h);
+    const cx = cw / 2;
+    text('АВТОМАТ · ЧЕКПОИНТ', cx, y + 30, 11, '#ffb84d', 'center', 800);
+    // Where you are on the road: a shop is also the moment the run takes stock.
+    text('СЕКТОР ' + (preamble ? preamble.idx + 1 : lastSectorIdx + 1) + ' · ' +
+      (taken + '/' + takenTotal + ' СОБРАНО'), cx, y + 112, 8, '#76a686', 'center', 700);
+    text('₵ ' + coins, cx, y + 62, 26, '#e6eee9', 'center', 900);
+    text('кредиты за подбор', cx, y + 80, 9, '#76a686', 'center', 600);
+    for (let i = 0; i < SHOP_ITEMS.length; i++) {
+      const it = SHOP_ITEMS[i];
+      const price = shopPrice(it);
+      const ry = y + 124 + i * rowH;
+      const afford = coins >= price;
+      buttons.push({ id: 'shop:' + it.id, x: x + 14, y: ry, w: w - 28, h: rowH - 8 });
+      ctx.save();
+      ctx.fillStyle = afford ? 'rgba(10,26,17,0.92)' : 'rgba(8,12,10,0.7)';
+      ctx.strokeStyle = afford ? it.color : 'rgba(38,72,51,0.8)';
+      ctx.lineWidth = 1.4;
+      roundRect(x + 14, ry, w - 28, rowH - 8, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      text(it.name, x + 28, ry + 16, 13, afford ? it.color : '#4a6a55', 'left', 800);
+      text(it.desc, x + 28, ry + 30, 9, afford ? '#9ce6b8' : '#3d5a47', 'left', 600);
+      text('₵ ' + price, x + w - 28, ry + 22, 13, afford ? '#e6eee9' : '#4a6a55', 'right', 800);
+    }
+    const closeY = y + h - 40;
+    drawButton('shop:close', 'ЗАКРЫТЬ · E', cx - (w - 48) / 2, closeY, w - 48, Math.max(32, 34), false);
+    text('1–4 — купить · E / ESC — уйти', cx, y + h + 16, 9, '#76a686', 'center', 700);
+  }
+
   function drawFork() {
     ctx.fillStyle = 'rgba(2,6,4,0.78)';
     ctx.fillRect(0, 0, cw, ch);
@@ -4084,6 +4369,7 @@
     else if (state === 'won') drawWon();
     else if (state === 'lost') drawLost();
     else if (state === 'fork') drawFork();
+    if (shop && state === 'playing') drawShop();
     else if (state === 'paused') drawPaused();
 
     if (camera.flash > 0) {
@@ -4112,6 +4398,8 @@
   function activate(id) {
     A.unlock();
     if (id === 'track') { A.nextTrack(); return; }
+    if (id === 'shop:close') { closeShop(); return; }
+    if (id.indexOf('shop:') === 0) { buy(id.slice(5)); return; }
     if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') return;
     A.click();
     if (id === 'give' || id === 'burn') { resolveFork(id); return; }
@@ -4156,6 +4444,15 @@
     // layout, and it never fires from a bare modifier or a held repeat.
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) typeGodLetter(e.key);
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
+    // The dispensary owns the input while it is open: numbers buy, E/ESC/Enter
+    // leave, and nothing leaks through to the runner underneath.
+    if (shop) {
+      if (c === 'KeyE' || c === 'Escape' || c === 'Enter' || c === 'KeyP') { closeShop(); return; }
+      const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
+      if (n) { buy(SHOP_ITEMS[Number(n[1]) - 1].id); return; }
+      return;
+    }
+    if (c === 'KeyE' && state === 'playing' && shopCp) { openShop(); return; }
     if (c === 'Enter') {
       if (preamble) { endPreamble(); return; }
       if (state === 'menu' || state === 'gameover' || state === 'won' || state === 'lost') startGame();
@@ -4288,6 +4585,27 @@
       preamble: function () { return preamble ? { idx: preamble.idx, t: preamble.t, name: preamble.sec.name } : null; },
       legend: function () { return { time: legendTime, seconds: LEGEND_SECONDS }; },
       skipPreamble: endPreamble,
+      // the dispensary, reachable from tools and tests the same way the keys
+      // reach it: no back door into the numbers themselves
+      shop: function () {
+        return shop
+          ? {
+              coins: coins,
+              items: SHOP_ITEMS.map(function (it) {
+                return { id: it.id, cost: shopPrice(it), name: it.name };
+              }),
+              bought: shopBought
+            }
+          : null;
+      },
+      shopCp: function () { return shopCp ? { x: shopCp.x, y: shopCp.y, idx: level.checkpoints.indexOf(shopCp) } : null; },
+      openShop: openShop,
+      closeShop: closeShop,
+      buy: buy,
+      taken: function () { return { taken: taken, total: takenTotal }; },
+      godActive: function () { return god; },
+      credits: function () { return coins; },
+      giveCredits: function (n) { coins = Math.max(0, coins + (n | 0)); return coins; },
       startPreamble: startPreamble,
       fork: function () { return fork; },
       resolveFork: resolveFork,

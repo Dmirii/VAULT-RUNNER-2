@@ -914,6 +914,79 @@ function main() {
       false, 'and refuses an unknown kind');
   }
 
+  // --- the dispensary -------------------------------------------------------
+  // Money only pulls a runner off the straight line if it buys something. The
+  // machine at a checkpoint is that reason, and a purchase is a decision: it
+  // costs credits, it gets pricier on the same machine, and it refuses when the
+  // money or the need is missing.
+  {
+    game.start();
+    for (const ch of 'iddqd') game.typeWord(ch);
+    const buyer = game.player();
+    buyer.invuln = 1e9;
+    for (let f = 0; f < 60 * 12; f++) {
+      buyer.invuln = 1e9;
+      buyer.vx = 0;
+      if (game.preamble()) game.skipPreamble();
+      game.tick(1 / 60);
+    }
+    const cp = game.level().checkpoints[0];
+    assert(cp, 'the road has a checkpoint to shop at');
+    // walking past does not open anything
+    buyer.x = cp.x - 300;
+    game.tick(1 / 60);
+    assert.strictEqual(game.shop(), null, 'the machine is closed away from it');
+    assert.strictEqual(game.shopCp(), null, 'and it is not offered there');
+    // standing at it offers the machine, and only a keypress opens it
+    buyer.x = cp.x;
+    buyer.y = cp.y - 25;
+    for (let f = 0; f < 5; f++) { buyer.invuln = 1e9; buyer.x = cp.x; game.tick(1 / 60); }
+    assert(game.shopCp(), 'standing at a lit checkpoint offers the dispensary');
+    assert.strictEqual(game.shop(), null, 'but it stays closed until asked');
+    assert(game.openShop(), 'it opens');
+    const panel = game.shop();
+    assert(panel && panel.items.length === 4, 'the panel lists what is for sale');
+
+    // no money, no goods
+    const before = game.credits();
+    assert.strictEqual(game.credits(), 0, 'a fresh run has no credits');
+    assert.strictEqual(game.buy('med'), false, 'the machine refuses an empty pocket');
+    assert.strictEqual(game.credits(), before, 'and takes nothing for trying');
+
+    // with money it works, and the price climbs on the same machine
+    game.giveCredits(500);
+    const firstPrice = game.shop().items[1].cost;
+    assert.strictEqual(game.buy('ammo'), true, 'credits buy rounds');
+    assert(game.credits() < 500, 'and the credits are gone off the counter');
+    assert(game.shop().items[1].cost > firstPrice, 'the second purchase costs more');
+
+    // a body is a body: the shop will not sell HP past the ceiling
+    buyer.maxHp = 5;
+    buyer.hp = 5;
+    const coinsNow = game.credits();
+    assert.strictEqual(game.buy('med'), false, 'full health is not for sale');
+    assert.strictEqual(game.credits(), coinsNow, 'and the refusal costs nothing');
+
+    // the counter for the HUD moves when a pickup is taken, and only then
+    const counter = game.taken();
+    assert.strictEqual(counter.taken, 0, 'nothing taken yet');
+    assert(counter.total > 20, 'the level has a total to complete');
+    const loot = game.level().collectibles.find(c => !c.taken);
+    game.level().collectibles.forEach(c => { c.taken = true; });
+    game.closeShop();
+    loot.taken = false;
+    buyer.x = loot.x - 10;
+    buyer.y = loot.y;
+    for (let f = 0; f < 30 && game.taken().taken === 0; f++) { buyer.invuln = 1e9; game.tick(1 / 60); }
+    assert.strictEqual(game.taken().taken, 1, 'taking a pickup moves the counter');
+    assert(game.score() > 0, 'and it still scores');
+  }
+
+  // The block above left the run at a checkpoint with a shop open; the checks
+  // that follow assume a clean run, so they get one.
+  game.start();
+  runEndgameChecks();
+
   // --- between locations ----------------------------------------------------
   // Walking into a new sector stops the runner, dims the road and names the
   // place. It has to fire on a real crossing, not on a teleport (tests and the
@@ -982,28 +1055,39 @@ function main() {
     assert(level.collectibles.some(c => c.type === 'gem'), 'focus shards exist');
   }
 
-  // --- the boat -----------------------------------------------------------
-  game.start();
-  assert.strictEqual(game.boat(), null, 'the clock is not running at the start');
-  const p5 = game.player();
-  p5.invuln = 1e9;
-  p5.x = game.level().finishX - 30 * 48;
-  p5.y = (game.level().groundRow - 1) * 48;   // on the lane, not in the void
-  p5.vx = 0;
-  p5.vy = 0;
-  for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
-  assert(game.boat(), 'reaching the port starts the boat clock');
-  const left0 = game.boat().left;
-  for (let f = 0; f < 60; f++) game.tick(1 / 60);
-  assert(game.boat().left < left0, 'the clock counts down');
+  // The banked tests run against the state the *previous* blocks left behind, so
+  // they get their own level. Holding a handle across game.start() used to be
+  // the normal thing to do; the shop block made the world swap levels, and a
+  // stale handle silently made this suite test nothing at all.
+  function runEndgameChecks() {
+    // God mode survives a restart by design (a walkthrough stays a walkthrough),
+    // so the block above has to hand back a normal run. Typed again, the word
+    // turns it off -- the same path the player uses.
+    if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);
+    // --- the boat -----------------------------------------------------------
+    game.start();
+    assert.strictEqual(game.boat(), null, 'the clock is not running at the start');
+    const p5 = game.player();
+    p5.invuln = 1e9;
+    p5.x = game.level().finishX - 30 * 48;
+    p5.y = (game.level().groundRow - 1) * 48;   // on the lane, not in the void
+    p5.vx = 0;
+    p5.vy = 0;
+    for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
+    assert(game.boat(), 'reaching the port starts the boat clock');
+    const left0 = game.boat().left;
+    for (let f = 0; f < 60; f++) game.tick(1 / 60);
+    assert(game.boat().left < left0, 'the clock counts down');
 
-  // Missing it ends the chapter, and it is not a death.
-  const b = game.boat();
-  b.left = 0.02;
-  game.tick(1 / 60);
-  for (let f = 0; f < 4 && game.state() === 'playing'; f++) game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'lost', 'the boat leaves without you');
-  assert.strictEqual(game.missedBoat(), true, 'the miss is recorded');
+    // Missing it ends the chapter, and it is not a death.
+    const b = game.boat();
+    b.left = 0.02;
+    game.tick(1 / 60);
+    for (let f = 0; f < 4 && game.state() === 'playing'; f++) game.tick(1 / 60);
+    assert.strictEqual(game.state(), 'lost', 'the boat leaves without you');
+    assert.strictEqual(game.missedBoat(), true, 'the miss is recorded');
+
+  }
 
   // Audio API surface.
   assert.strictEqual(typeof sandbox.VRAudio.matrix, 'function');

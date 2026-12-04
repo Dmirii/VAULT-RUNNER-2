@@ -136,6 +136,11 @@ window.VRWorld = (function () {
       return t === 1 || t === 2 || t === 4 || t === 5;
     }
 
+    // Money on the ground is rationed by a countdown, not by a dice roll: a run
+    // of six tiles with nothing, then one coin. Dice cluster; a countdown
+    // rhythm reads as a trail.
+    let moneyRun = 4;
+
     function isFairSpikeSpot(tx) {
       // Needs flat ground on both sides and at least 4 tiles of headroom,
       // so a spike is never hidden under an overhang or next to a wall.
@@ -181,9 +186,12 @@ window.VRWorld = (function () {
         } else if (er < 0.105 && tx > 30) {
           enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         }
-        if (rnd() < 0.11) {
-          // A coin at chest height that nothing blocks: it is on the lane, so
-          // it is collected by running, and it never sits under a ledge lip.
+        // Money is deliberately rationed: one coin every few tiles, never a
+        // carpet. A pick-up you meet constantly stops being a pick-up and
+        // becomes the floor -- and the eye learns to ignore it.
+        moneyRun--;
+        if (moneyRun <= 0) {
+          moneyRun = 7;
           const clear = get(tx, GROUND_ROW - 2) === 0 && get(tx - 1, GROUND_ROW - 2) === 0;
           collectibles.push({
             type: 'coin',
@@ -203,12 +211,12 @@ window.VRWorld = (function () {
         const len = 2 + ((rnd() * 4) | 0);
         const baseY = GROUND_ROW - (3 + ((rnd() * 3) | 0));
         for (let i = 0; i < len; i++) set(tx + i, baseY, 2);
-        if (rnd() < 0.7) {
-          for (let i = 0; i < len; i++) {
-            if (rnd() < 0.7) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (baseY - 1) * TILE, taken: false });
-          }
+        // A reward at the far end of the ledge instead of a row of coins along
+        // it: the pickup marks the destination, the route stays readable.
+        if (rnd() < 0.55) {
+          collectibles.push({ type: 'coin', x: (tx + len - 0.5) * TILE, y: (baseY - 1) * TILE, taken: false });
         }
-        if (rnd() < 0.28) {
+        if (rnd() < 0.34) {
           collectibles.push({ type: 'gem', x: (tx + len / 2) * TILE, y: (baseY - 2) * TILE, taken: false });
         }
         if (rnd() < 0.35 && tx > 18) {
@@ -220,7 +228,8 @@ window.VRWorld = (function () {
         const steps = 2 + ((rnd() * 3) | 0);
         for (let i = 0; i < steps; i++) {
           for (let y = 0; y <= i; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
-          if (rnd() < 0.8) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (GROUND_ROW - 3 - i) * TILE, taken: false });
+          // one coin on top of the staircase, not one per step
+          if (i === steps - 1 && rnd() < 0.8) collectibles.push({ type: 'coin', x: (tx + i + 0.5) * TILE, y: (GROUND_ROW - 3 - i) * TILE, taken: false });
         }
         for (let i = steps; i < steps + 2; i++) {
           for (let y = 0; y < steps; y++) set(tx + i, GROUND_ROW - 1 - y, 2);
@@ -247,7 +256,8 @@ window.VRWorld = (function () {
         }
         tx += 5;
       } else {
-        // coin arc over a gap
+        // An arc over a gap is the one place a line of coins earns its keep: it
+        // draws the jump, so the shape is the information.
         const len = 5;
         for (let i = 0; i < len; i++) {
           const arcY = GROUND_ROW - 2 - Math.round(Math.sin((i / (len - 1)) * Math.PI) * 2);
@@ -271,18 +281,50 @@ window.VRWorld = (function () {
       if (rnd() < 0.06) set(sx, GROUND_ROW - 1, 3);
     }
 
-    // Checkpoints every ~55 tiles, on the ground.
-    for (let cx = 52; cx < LEVEL_WIDTH_TILES - 20; cx += 52 + ((rnd() * 18) | 0)) {
-      if (ground(cx)) checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
+    // Checkpoints every ~52 tiles, on the ground. Two machines per sector, one
+    // early and one late, so the road always offers a place to spend money and
+    // save the run -- both are the same object in this level: a checkpoint
+    // without the dispensary is a wasted stop.
+    for (let sec = 0; sec < SECTORS.length; sec++) {
+      const a = SECTORS[sec].from + Math.round((SECTORS[sec].to - SECTORS[sec].from) * 0.42);
+      const b = SECTORS[sec].from + Math.round((SECTORS[sec].to - SECTORS[sec].from) * 0.86);
+      for (const want of [a, b]) {
+        // a machine needs flat ground and no wall: look for the nearest such tile
+        for (let k = 0; k < 12; k++) {
+          const cx = want + k;
+          if (cx < 20 || cx > LEVEL_WIDTH_TILES - 12) continue;
+          if (!ground(cx)) continue;
+          if (get(cx, GROUND_ROW - 1) !== 0 || get(cx, GROUND_ROW - 2) !== 0) continue;
+          checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
+          break;
+        }
+      }
     }
 
     // He is already here. The cameo is a place, not an enemy: a figure standing
     // on the last stretch before the port, watching the runner arrive. No
     // collision, no health -- just the moment the level admits someone else got
     // this far. The fights themselves come later.
+    // He stands on something solid and does not stand on spikes: a cameo with
+    // a spike strip grown through his boots is the kind of detail that undoes
+    // the scene. Prefer a step to stand on, fall back to the open floor.
     let cameoX = (LEVEL_WIDTH_TILES - 24) * TILE;
-    for (let k = 0; k < 40 && !ground(Math.floor(cameoX / TILE)); k++) cameoX -= TILE;
-    const cameo = { x: cameoX, y: (GROUND_ROW - 1) * TILE, seen: false };
+    let cameoY = (GROUND_ROW - 1) * TILE;
+    let cameoOk = false;
+    for (let k = 0; k < 60; k++) {
+      const tx = Math.floor(cameoX / TILE);
+      if (tx < 4) break;
+      const step = get(tx, GROUND_ROW - 1);
+      if (step === 2) { cameoY = (GROUND_ROW - 1) * TILE; cameoOk = true; break; }
+      if (step === 0 && ground(tx) && get(tx, GROUND_ROW - 1) === 0) {
+        cameoY = GROUND_ROW * TILE - 24;
+        cameoOk = true;
+        break;
+      }
+      cameoX -= TILE;
+    }
+    if (!cameoOk) cameoY = GROUND_ROW * TILE - 24;
+    const cameo = { x: cameoX, y: cameoY, seen: false };
 
     // --- agent fights ------------------------------------------------------
     // Two of them, at the end of the two hostile sectors, on flat open ground
@@ -456,6 +498,26 @@ window.VRWorld = (function () {
       }
     }
 
+    // The roster is a promise, not a dice roll: a ruins sector without a sentry
+    // is a sector that quietly stopped telling its story, and the level seed is
+    // free to change whenever the generator is tuned.
+    for (let sec = 0; sec < SECTORS.length; sec++) {
+      const kind = sec === 0 ? 'turret' : (sec === 1 ? 'shielder' : 'hound');
+      if (enemies.some(e => e.type === kind)) continue;
+      const from = Math.max(24, SECTORS[sec].from + 6);
+      const to = Math.min(LEVEL_WIDTH_TILES - 12, SECTORS[sec].to - 6);
+      for (let sx = from; sx < to; sx++) {
+        if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || get(sx, GROUND_ROW - 2) !== 0) continue;
+        enemies.push({
+          type: kind,
+          x: (sx + 0.5) * TILE,
+          y: kind === 'hound' ? (GROUND_ROW - 3) * TILE : (GROUND_ROW - 1) * TILE,
+          dir: -1
+        });
+        break;
+      }
+    }
+
     // --- survival pickups -------------------------------------------------
     // Health cells and ammo sit on the ground lane at chest height, so a runner
     // who is low has something to run *to*: the pickup has to be grabbable by
@@ -466,15 +528,69 @@ window.VRWorld = (function () {
     // has to jump, and a pickup placed there is a pickup you walk past. Skip
     // those tiles so aid is always something you run over.
     const ledgeAbove = (sx) => get(sx - 1, GROUND_ROW - 2) !== 0 || get(sx, GROUND_ROW - 2) !== 0;
+    // Aid has to be reachable from the left as well as from the right: a block
+    // two tiles to the left of a cell means the runner has to jump into it, and
+    // a pickup you have to solve before you may take it is a pickup you skip.
+    // Clear *and* solid for two tiles on the approach: a pickup right after a
+    // pit cannot be run into from the left, and a pickup right before a pit is
+    // taken at the lip and then the runner falls in.
+    const openLeft = (sx) => {
+      for (let d = 1; d <= 2; d++) {
+        if (!ground(sx - d)) return false;
+        if (get(sx - d, GROUND_ROW - 1) !== 0 || get(sx - d, GROUND_ROW - 2) !== 0) return false;
+      }
+      return true;
+    };
+    // And there has to be floor on the far side too: a pickup at the lip of a
+    // pit is taken, and then the runner falls into the pit, which reads as the
+    // pickup having cost him a life.
+    // The floor has to be the *lane floor*, not a platform one tile up: a ledge
+    // that starts right after the pickup is a wall the lucky runner smashes into.
+    // Two clear lane tiles on each side, wall-free: a single far tile is exactly
+    // the spot a runner reaches at full speed before a spike or a pit.
+    const landingFloor = (sx) => {
+      for (let d = 1; d <= 2; d++) {
+        if (!ground(sx + d) || get(sx + d, GROUND_ROW - 1) !== 0 || get(sx + d, GROUND_ROW - 2) !== 0) return false;
+      }
+      return true;
+    };
+    // Guaranteed aid: every sector carries at least one cell and one box of
+    // rounds on the lane. A three-percent scatter meant whole stretches of road
+    // with nothing to run for -- and a runner with no reason to cross the screen
+    // never learns that the things on the road are worth crossing it for.
+    for (let sec = 0; sec < SECTORS.length; sec++) {
+      const span = SECTORS[sec].to - SECTORS[sec].from;
+      const wants = [
+        { type: 'cell', at: SECTORS[sec].from + Math.round(span * 0.55) },
+        { type: 'ammo', at: SECTORS[sec].from + Math.round(span * 0.3) }
+      ];
+      for (const want of wants) {
+        // Search outward from the mark before giving up: the level's platform
+        // layout is random, and "no perfect tile within two dozen" is common.
+        // A pickup placed a few tiles further along still does its job; an
+        // absent one leaves a sector with nothing to run for.
+        let spot = null;
+        const ok = (sx) => sx >= 16 && sx <= LEVEL_WIDTH_TILES - 14 &&
+          ground(sx) && get(sx, GROUND_ROW - 1) === 0 && !ledgeAbove(sx) &&
+          openLeft(sx) && landingFloor(sx) && !placed.some(px => Math.abs(px - sx) < 10);
+        for (let k = 0; k < 70 && spot == null; k++) {
+          if (ok(want.at + k)) spot = want.at + k;
+          else if (ok(want.at - k)) spot = want.at - k;
+        }
+        if (spot != null) {
+          collectibles.push({ type: want.type, x: (spot + 0.5) * TILE, y: LANE_Y, taken: false });
+          placed.push(spot);
+        }
+      }
+    }
+    // Plus a thin scatter, so a long level is not a fixed script either.
     for (let sx = 24; sx < LEVEL_WIDTH_TILES - 18; sx++) {
-      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || ledgeAbove(sx)) continue;
+      if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || ledgeAbove(sx) || !openLeft(sx)) continue;
+      // the same fairness rules as the guaranteed aid: nothing at a pit lip
+      if (!ground(sx - 1) || !landingFloor(sx)) continue;
       if (placed.some(px => Math.abs(px - sx) < 14)) continue;
-      const roll = rnd();
-      if (roll < 0.035) {
+      if (rnd() < 0.02) {
         collectibles.push({ type: 'cell', x: (sx + 0.5) * TILE, y: LANE_Y, taken: false });
-        placed.push(sx);
-      } else if (roll < 0.075) {
-        collectibles.push({ type: 'ammo', x: (sx + 0.5) * TILE, y: LANE_Y, taken: false });
         placed.push(sx);
       }
     }
