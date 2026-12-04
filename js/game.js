@@ -1492,7 +1492,13 @@
     // on. Nothing the player owns moves while the card is up.
     if (preamble) {
       preamble.t += dt;
-      if (preamble.t >= PRE_SECONDS) endPreamble();
+      p.vx = 0;
+      p.vy = 0;
+      // Anything pressed during the card is swallowed, or the key that was held
+      // down when it opened would fire on the frame it closes -- which reads as
+      // the game throwing him into a pit the instant the card is gone.
+      p.jumpBuffer = 0;
+      if (preamble.t >= PRE_SECONDS) endPreamble(p);
       // The countdown in the card footer is the only thing moving; the road
       // resumes on the exact frame it closes.
       return;
@@ -2366,22 +2372,85 @@
 
   // The preamble card: the same chrome as the hand-off card, because it is the
   // same narrator -- the hero, standing still, telling you what this is.
+  // The safety net for a card that closes over nothing: he has no floor under
+  // him, nothing below within eight tiles, and no speed left to carry him
+  // anywhere. That is the one case where the card really would drop him, so he
+  // is set down on the nearest floor on that line -- forward first, because that
+  // is the direction he was going.
+  function floorUnder(p) {
+    const feet = (p.y + p.h / 2) / TILE;
+    const tx = Math.floor(p.x / TILE);
+    if (solidAt(tx, Math.ceil(feet - 0.02)) || solidAt(tx, Math.ceil(feet))) return true;
+    for (let d = 1; d <= 8; d++) {
+      if (solidAt(tx, Math.ceil(feet + d))) return true;
+    }
+    return false;
+  }
+
+  function setDownOnFloor(p) {
+    const feet = (p.y + p.h / 2) / TILE;
+    const tx = Math.floor(p.x / TILE);
+    for (let d = 1; d <= 12; d++) {
+      for (const dir of [p.dir >= 0 ? 1 : -1, p.dir >= 0 ? -1 : 1]) {
+        const cx = tx + d * dir;
+        for (let ty = Math.ceil(feet - 0.02); ty < level.rows; ty++) {
+          if (!solidAt(cx, ty)) continue;
+          p.x = (cx + 0.5) * TILE;
+          p.y = (ty - 1) * TILE - p.h / 2 + TILE / 2;
+          p.vx = 0;
+          p.vy = 0;
+          p.onGround = true;
+          p.jumps = 0;
+          p.coyote = 0.1;
+          lastPlayerX = p.x;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function startPreamble(idx, force) {
     const sec = SECTORS[idx] || SECTORS[0];
     if (preambleSeen[idx] && !force) return false;
     preambleSeen[idx] = true;
     preamble = { sec: sec, idx: idx, t: 0 };
     if (player) {
+      // The crossing is usually a running jump, and in this level a sector
+      // border can sit over a pit (sector 3 starts exactly over one). So the card
+      // must not *stop* him -- it pauses him: his velocity is put aside and
+      // handed back when the card closes, and the jump arc picks up where it was.
+      // Zeroing it, which is what this did before, dropped him out of the air
+      // over the pit the moment the card went away.
+      preamble.resume = { vx: player.vx, vy: player.vy };
       player.vx = 0;
+      player.vy = 0;
       player.jumps = 0;
+      // The last frame before the card is the one the crossing was measured
+      // against. Without this the first frame after it counts the whole 3.4 s
+      // of the card as one enormous step, which is exactly how a second card
+      // can be mistaken for a teleport.
+      lastPlayerX = player.x;
     }
     if (player && player.matrix) matrixOff();
     A.checkpoint();
     return true;
   }
 
-  function endPreamble() {
+  // The card hands the runner back, it does not drop him: his velocity comes back
+  // exactly as it was, so a jump across the border continues instead of becoming
+  // a fall. Only if he has nothing to land on and no speed is he set down.
+  function endPreamble(p) {
+    const resume = preamble && preamble.resume;
     preamble = null;
+    if (!p) return;
+    if (resume) {
+      p.vx = resume.vx;
+      p.vy = resume.vy;
+    }
+    lastPlayerX = p.x;
+    const drifting = Math.abs(p.vx) < 140 && !p.onGround;
+    if (drifting && !floorUnder(p)) setDownOnFloor(p);
   }
 
   function drawPreambleCard(alpha) {
@@ -4465,14 +4534,14 @@
     }
     if (c === 'KeyE' && state === 'playing' && shopCp) { openShop(); return; }
     if (c === 'Enter') {
-      if (preamble) { endPreamble(); return; }
+      if (preamble) { endPreamble(player); return; }
       if (state === 'menu' || state === 'gameover' || state === 'won' || state === 'lost') startGame();
       else if (state === 'paused') togglePause();
     }
     if (c === 'Space' || c === 'ArrowUp' || c === 'KeyW') {
       // The first press dismisses the location card instead of jumping, so the
       // card never eats an input the player meant for the road.
-      if (preamble) { endPreamble(); return; }
+      if (preamble) { endPreamble(player); return; }
       if (state === 'playing') player.jumpBuffer = 0.14;
       else if (state === 'menu' || state === 'gameover' || state === 'won') startGame();
     }
@@ -4572,6 +4641,19 @@
       fire: fire,
       tick: function (dt) { update(typeof dt === 'number' ? dt : 1 / 60); },
       touch: function () { return touch; },
+      // Walking is the only honest way to test a sector crossing, so the debug
+      // handle lends the runner the same keys the player holds.
+      hold: function (name, on) {
+        if (name === 'right') touch.right = !!on;
+        else if (name === 'left') touch.left = !!on;
+        else if (name === 'jump') {
+          // A jump is a press, not a state: the game reads it through the jump
+          // buffer, exactly like a keydown, so holding it has to queue that
+          // press or the runner would never leave the ground in a test.
+          touch.jump = !!on;
+          if (on && player) player.jumpBuffer = 0.14;
+        } else keys[name] = !!on;
+      },
       setTime: function (v) { levelTime = v; },
       weapons: function () { return WEAPONS; },
       takeWeapon: takeWeapon,
@@ -4595,7 +4677,7 @@
       boat: function () { return boat; },
       preamble: function () { return preamble ? { idx: preamble.idx, t: preamble.t, name: preamble.sec.name } : null; },
       legend: function () { return { time: legendTime, seconds: LEGEND_SECONDS }; },
-      skipPreamble: endPreamble,
+      skipPreamble: function () { endPreamble(player); },
       // the dispensary, reachable from tools and tests the same way the keys
       // reach it: no back door into the numbers themselves
       shop: function () {
