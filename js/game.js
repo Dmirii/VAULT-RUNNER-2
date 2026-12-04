@@ -3075,69 +3075,166 @@
     }
   }
 
-  // The goal: a lift shaft out of the vault. Part 1 ends because the machine
-  // cannot go on; part 2 ends at the cage that takes him up to the port.
-  function drawFinish() {
-    const p = worldToScreen(level.finishX, (W.GROUND_ROW - 5) * TILE);
-    const h = 6.4 * TILE * scale;
-    const w = 2.6 * TILE * scale;
+  // The goal: the port, not a way out of the vault. v3.4.1 removes the lift shaft
+  // the level used to end on -- the ending is a boat at a pier, and there was no
+  // water anywhere on the map, so the "goal" contradicted the story the intro
+  // tells. What stands at the end now is what the hero is actually running for.
+  function drawPort() {
+    if (typeof level.finishX !== 'number') return;
+    const p = worldToScreen(level.finishX, (W.GROUND_ROW - 2) * TILE);
+    const s = TILE * scale;
     const t = time;
+    if (p.x > cw + 900 * scale || p.x < -900 * scale) return;
     ctx.save();
 
-    // shaft housing
-    ctx.fillStyle = '#101a15';
-    ctx.fillRect(p.x - w / 2, p.y, w, h);
-    ctx.fillStyle = '#182720';
-    ctx.fillRect(p.x - w / 2, p.y, w * 0.16, h);
-    ctx.fillRect(p.x + w / 2 - w * 0.16, p.y, w * 0.16, h);
-    // cross-braces
-    ctx.strokeStyle = 'rgba(120,170,140,0.35)';
-    ctx.lineWidth = Math.max(1, 2 * scale);
-    for (let y = 0; y < h; y += 34 * scale) {
+    // --- the quay -----------------------------------------------------------
+    // A stone lip at the end of the ground, with bollards and a coiled rope: the
+    // road stops being road here. It sits ON the ground line, not above it --
+    // the first version floated it half a tile up and the road ran under the
+    // water like a bridge into nowhere.
+    const deckY = p.y + s * 0.72;
+    const deckX = p.x - s * 9;
+    // Stone quay: the road stops being road, so the ground under his feet reads
+    // as cut stone from here on, not as another stretch of the same tiles.
+    ctx.fillStyle = '#0f1a1a';
+    ctx.fillRect(deckX, deckY, s * 13.4, s * 1.1);
+    ctx.fillStyle = '#22322e';
+    ctx.fillRect(deckX, deckY, s * 13.4, s * 0.22);
+    for (let i = 0; i < 6; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(140,220,200,0.07)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(deckX + i * s * 2.2, deckY + s * 0.26, s * 1.9, s * 0.8);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(deckX + i * s * 2.2 + 0.5, deckY + s * 0.26 + 0.5, s * 1.9, s * 0.8);
+    }
+    // bollards
+    for (const bx of [deckX + s * 1.2, deckX + s * 11.6]) {
+      ctx.fillStyle = '#241f18';
+      ctx.fillRect(bx, deckY - s * 0.42, s * 0.34, s * 0.6);
+      ctx.fillStyle = '#4a3a20';
       ctx.beginPath();
-      ctx.moveTo(p.x - w / 2, p.y + y);
-      ctx.lineTo(p.x + w / 2, p.y + y + 20 * scale);
-      ctx.stroke();
+      ctx.ellipse(bx + s * 0.17, deckY - s * 0.42, s * 0.22, s * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // open cage, waiting, with a lit floor plate
-    const cw2 = w * 0.62;
-    const ch2 = h * 0.42;
-    ctx.fillStyle = 'rgba(57,255,136,0.10)';
-    ctx.fillRect(p.x - cw2 / 2, p.y + h - ch2, cw2, ch2);
-    ctx.strokeStyle = 'rgba(57,255,136,0.75)';
-    ctx.lineWidth = Math.max(1.2, 2.4 * scale);
-    ctx.strokeRect(p.x - cw2 / 2, p.y + h - ch2, cw2, ch2);
-    for (let i = 1; i < 4; i++) {
-      const bx = p.x - cw2 / 2 + (cw2 * i) / 4;
-      ctx.strokeStyle = 'rgba(57,255,136,0.28)';
-      ctx.lineWidth = Math.max(1, 1.4 * scale);
-      ctx.beginPath();
-      ctx.moveTo(bx, p.y);
-      ctx.lineTo(bx, p.y + h - ch2);
-      ctx.stroke();
-    }
-    // floor glow, pulsing like a call button
-    const pulse = 0.6 + 0.4 * Math.sin(t * 3);
+    // --- water --------------------------------------------------------------
+    // Dark harbour, a phosphor sheen on the near crests, and moving glints: the
+    // one place in the game that is not a floor.
+    // The harbour goes to the bottom of the screen: without this the road tiles
+    // carried on under the water and the port looked like a bridge.
+    const waterTop = deckY + s * 1.1;
+    const waterH = Math.max(s * 4, ch - waterTop + s);
+    const wg = ctx.createLinearGradient(0, waterTop, 0, waterTop + waterH);
+    wg.addColorStop(0, 'rgba(10,30,34,0.95)');
+    wg.addColorStop(1, 'rgba(4,12,16,0.98)');
+    ctx.fillStyle = wg;
+    // The harbour covers everything below the quay, all the way across: the
+    // ground tiles continue past the port in the level data, and a road running
+    // under the water is exactly the "bridge into nowhere" this replaced.
+    ctx.fillRect(deckX - s * 2, waterTop, Math.max(0, cw - deckX) + s * 4, waterH);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const gg = ctx.createRadialGradient(p.x, p.y + h, 2, p.x, p.y + h, w * 0.9);
-    gg.addColorStop(0, 'rgba(57,255,136,' + (0.34 * pulse) + ')');
-    gg.addColorStop(1, 'rgba(57,255,136,0)');
-    ctx.fillStyle = gg;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y + h, w * 0.9, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i < 14; i++) {
+      const y = waterTop + (i / 14) * waterH + Math.sin(t * 0.9 + i) * 1.4 * scale;
+      const len = s * (1.4 + ((i * 7) % 5) * 0.5);
+      const x = deckX - s * 3 + ((i * 61) % (s * 22)) + Math.sin(t * 0.5 + i * 2) * s * 0.8;
+      ctx.fillStyle = 'rgba(90,220,200,' + (0.10 - i * 0.004).toFixed(3) + ')';
+      ctx.fillRect(x, y, len, Math.max(1, 1.2 * scale));
+    }
+    // the boat's reflection, warm against the cold water
+    const bot = boatAnchor();
+    if (bot) {
+      const rg = ctx.createLinearGradient(0, waterTop, 0, waterTop + waterH);
+      rg.addColorStop(0, 'rgba(255,150,60,0.22)');
+      rg.addColorStop(1, 'rgba(255,150,60,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(bot.x - s * 1.6, waterTop, s * 3.2, waterH);
+    }
     ctx.restore();
 
-    // sign above the door
-    ctx.fillStyle = 'rgba(4,12,8,0.9)';
-    ctx.fillRect(p.x - w * 0.42, p.y - 26 * scale, w * 0.84, 20 * scale);
-    ctx.strokeStyle = 'rgba(255,184,77,0.7)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(p.x - w * 0.42, p.y - 26 * scale, w * 0.84, 20 * scale);
-    text('ЛИФТ · ПОРТ', p.x, p.y - 16 * scale, 11 * scale, '#ffd79a', 'center', 800);
+    // --- pier: posts and planks ---------------------------------------------
+    const pierX = p.x + s * 0.4;
+    for (let i = 0; i < 4; i++) {
+      const px2 = pierX + i * s * 1.5;
+      ctx.fillStyle = '#3a2a18';
+      ctx.fillRect(px2, deckY - s * 0.3, s * 0.22, s * 3.1);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(px2 + s * 0.14, deckY - s * 0.3, s * 0.08, s * 3.1);
+    }
+    ctx.fillStyle = '#241a10';
+    ctx.fillRect(pierX - s * 0.2, deckY - s * 0.34, s * 6.2, s * 0.34);
+    ctx.fillStyle = '#40301c';
+    ctx.fillRect(pierX - s * 0.2, deckY - s * 0.34, s * 6.2, s * 0.1);
+
+    // --- the boat: "ПРОРЫВ" ------------------------------------------------
+    // It is tied up while the boat clock runs, casts off when it does not, and
+    // is simply gone when it has left. The hull is the shape of the promise.
+    const bx = bot ? bot.x : pierX + s * 3.2;
+    // the hull sits IN the water line, not on the quay
+    const by = waterTop + s * 0.18 + (bot ? bot.bob : 0);
+    ctx.save();
+    if (bot && !bot.here) ctx.globalAlpha = 0.0;
+    ctx.fillStyle = '#1d2a33';
+    ctx.beginPath();
+    ctx.moveTo(bx - s * 1.7, by);
+    ctx.lineTo(bx + s * 1.9, by);
+    ctx.lineTo(bx + s * 1.3, by + s * 0.72);
+    ctx.lineTo(bx - s * 1.2, by + s * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(140,200,190,0.45)';
+    ctx.lineWidth = Math.max(1, 1.4 * scale);
+    ctx.stroke();
+    // cabin with the one lit window that tells him it is ready
+    ctx.fillStyle = '#243642';
+    ctx.fillRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
+    ctx.strokeStyle = 'rgba(140,200,190,0.35)';
+    ctx.strokeRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
+    const win = 0.6 + 0.4 * Math.abs(Math.sin(t * 1.8));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const lg = ctx.createRadialGradient(bx + s * 0.6, by - s * 0.6, 1, bx + s * 0.6, by - s * 0.6, s * 1.5);
+    lg.addColorStop(0, 'rgba(255,200,110,' + (0.5 * win) + ')');
+    lg.addColorStop(1, 'rgba(255,180,80,0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath(); ctx.arc(bx + s * 0.6, by - s * 0.6, s * 1.5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+    ctx.fillStyle = 'rgba(255,226,170,' + (0.7 + 0.3 * win) + ')';
+    ctx.fillRect(bx + s * 0.34, by - s * 0.62, s * 0.52, s * 0.3);
+    // bow light on the mast
+    ctx.fillStyle = '#2a3238';
+    ctx.fillRect(bx + s * 1.0, by - s * 1.5, s * 0.12, s * 0.68);
+    ctx.fillStyle = 'rgba(120,240,200,' + (0.5 + 0.5 * win) + ')';
+    ctx.beginPath(); ctx.arc(bx + s * 1.06, by - s * 1.52, s * 0.11, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // --- name plate on the quay ---------------------------------------------
+    // plate on the bollard, under the lamp instead of across it
+    const plateX = deckX + s * 0.2;
+    ctx.fillStyle = 'rgba(4,12,10,0.92)';
+    ctx.fillRect(plateX, deckY - s * 1.34, s * 4.6, s * 0.7);
+    ctx.strokeStyle = 'rgba(255,184,77,0.65)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plateX, deckY - s * 1.34, s * 4.6, s * 0.7);
+    text('ПРИЧАЛ «ПРОРЫВ»', plateX + s * 0.16, deckY - s * 0.99, 8 * scale, '#ffd79a', 'left', 800);
+    ctx.restore();
+  }
+
+  // Where the boat is this frame. It is tied up at the pier, casts off on the
+  // last stretch of the clock, and is gone when the clock is out -- the water
+  // keeps working after the boat does not.
+  function boatAnchor() {
+    if (typeof level.finishX !== 'number') return null;
+    const s = TILE * scale;
+    const bx = worldToScreen(level.finishX, 0).x;
+    if (!boat) return { x: bx + s * 3.6, bob: Math.sin(time * 1.1) * 1.6 * scale, here: true };
+    const k = Math.max(0, Math.min(1, boat.left / BOAT_SECONDS));
+    const cast = k < 0.28 ? (0.28 - k) / 0.28 : 0;
+    return {
+      x: bx + s * 3.6 + cast * s * 7,
+      bob: Math.sin(time * 1.1) * 1.6 * scale + cast * Math.sin(time * 2) * 1.2 * scale,
+      here: boat.left > 0
+    };
   }
 
   // When the boat clock starts, the sky over the port changes: the evening
@@ -3162,8 +3259,9 @@
   }
 
   function drawBeacons() {
-    // The goal is a lift shaft, not an arbitrary flag: a tall mast with a
-    // rotating phosphor lamp, visible from the start of the level.
+    // The goal is the port, not an arbitrary flag: the harbour lighthouse, its
+    // lamp sweeping the road, visible from the start of the level so the player
+    // always knows which way the water is.
     const fx = level.finishX;
     if (typeof fx !== 'number') return;
     const p = worldToScreen(fx, (level.groundRow || 9) * TILE);
@@ -3176,9 +3274,11 @@
     ctx.fillRect(p.x - s * 0.16, top, s * 0.32, s * 7.4);
     ctx.fillStyle = '#38513f';
     ctx.fillRect(p.x - s * 0.05, top, s * 0.10, s * 7.4);
-    // lamp housing
+    // lamp housing: a lighthouse head, banded like a harbour tower
     ctx.fillStyle = '#2a2119';
-    ctx.fillRect(p.x - s * 0.5, top - s * 0.5, s, s * 0.62);
+    ctx.fillRect(p.x - s * 0.62, top - s * 0.5, s * 1.24, s * 0.62);
+    ctx.fillStyle = '#182720';
+    ctx.fillRect(p.x - s * 0.78, top - s * 0.62, s * 1.56, s * 0.16);
     const lamp = 0.55 + 0.45 * Math.abs(Math.sin(t * 2.2));
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -4417,10 +4517,10 @@
     drawSigns();
     drawBeacons();
     drawTiles();
+    drawPort();
     drawWreck();
     drawCrates();
     drawCheckpoints();
-    drawFinish();
     drawCollectibles();
     drawCameo();
     drawArenaWall();
