@@ -1,6 +1,6 @@
 {
   "name": "vault-runner",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "private": true,
   "description": "VAULT RUNNER II: NEON PROTOCOL — 2.5D neon arcade runner (HTML5 canvas + Android WebView shell)",
   "scripts": {

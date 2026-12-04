@@ -1051,6 +1051,64 @@ function main() {
     assert(walker.x > before, 'and the runner moves again');
   }
 
+  // The border cards must not drop the runner. A crossing is usually a running
+  // jump, and sector 3 begins exactly over a pit -- the one place where a card
+  // that "stops" the hero instead of pausing him closes over nothing and the
+  // first frame after it is a fall. Same walk, no god mode: a fall would cost a
+  // body, so the HP count is the assertion.
+  {
+    const T = 48;
+    const SECT = sandbox.VRWorld.SECTORS;
+    const borderTile = SECT[2].from;
+    game.start();
+    // God mode survives restarts by design, so this block has to walk out of it
+    // the way a player would -- otherwise a fall costs nothing and proves nothing.
+    if (game.godActive()) for (const ch of 'iddqd') game.typeWord(ch);
+    assert.strictEqual(game.godActive(), false, 'the crossing is tested without god mode');
+    const r = game.player();
+    // Two tiles of pit sit just before the border, so he starts on the ledge
+    // before them and the jump over them is what carries him into sector 3.
+    r.x = (borderTile - 4) * T + 24;
+    r.y = 10 * T - 23;
+    for (let f = 0; f < 20; f++) { r.invuln = 1e9; if (game.preamble()) game.skipPreamble(); game.tick(1 / 60); }
+
+    const hpBefore = r.hp;
+    game.hold('right', true);
+    let opened = false;
+    let closed = false;
+    let airborneAtOpen = false;
+    for (let f = 0; f < 600 && !closed; f++) {
+      r.invuln = 1e9;
+      // jump from the pit lip, which is how a player crosses it
+      game.hold('jump', !opened && r.onGround && r.x > (borderTile - 3) * T);
+      game.tick(1 / 60);
+      const card = game.preamble();
+      if (card) {
+        if (!opened) {
+          opened = true;
+          airborneAtOpen = !r.onGround;
+        }
+      } else if (opened) {
+        closed = true;
+      }
+    }
+    assert(opened, 'the third sector still names itself');
+    assert(airborneAtOpen, 'and it opens mid-jump, which is how the border is crossed');
+    assert(closed, 'the card closes');
+    assert.strictEqual(r.hp, hpBefore, 'the card does not drop him into the pit');
+    // and he carries on: the pause handed his speed back
+    let landed = false;
+    for (let f = 0; f < 180 && !landed; f++) {
+      r.invuln = 1e9;
+      game.tick(1 / 60);
+      landed = r.onGround;
+    }
+    assert(landed, 'he lands on the far side of the pit');
+    assert.strictEqual(r.hp, hpBefore, 'and nothing was lost on the way');
+    game.hold('right', false);
+    game.hold('jump', false);
+  }
+
   // --- pickups are objects, not tokens --------------------------------------
   // The same pickup draws differently per sector: a shard in the ruins, a cap in
   // the wasteland, a fuel cell on the road. The rule lives in drawCollectibles,
