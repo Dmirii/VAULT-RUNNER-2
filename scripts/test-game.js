@@ -316,11 +316,24 @@ function main() {
   game.player().x = game.level().finishX + 10;
   game.matrixOn();
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'fork', 'the lift asks first when a body is in hand');
+  assert.strictEqual(game.state(), 'fork', 'the port asks first when a body is in hand');
   game.resolveFork('burn');
   assert.strictEqual(game.state(), 'won', 'finish completes level');
   assert(game.score() > 0, 'win adds score');
   assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
+
+  // The ending is the port, not a lift shaft. The intro promises a boat at a
+  // pier, the countdown is that boat's schedule, and there used to be no water
+  // anywhere on the map -- the "goal" contradicted the story. Nothing in the
+  // level should still call it a lift.
+  {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'js', 'game.js'), 'utf8');
+    assert(src.indexOf('ЛИФТ') < 0, 'the level does not signpost a lift');
+    assert(src.indexOf('drawPort') >= 0, 'the port is drawn');
+    // The boat exists before the clock starts, tied up: the player has to be able
+    // to see what he is running for, not be told about it by a countdown.
+    assert(src.indexOf('boatAnchor') >= 0, 'the boat is placed at the pier');
+  }
 
   // Enemy art: illustrated, but simpler than the hero -- fewer frames, no ground
   // line (it floats). The contract is the same: a sheet, cells, and a draw call
