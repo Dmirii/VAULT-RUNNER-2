@@ -40,6 +40,33 @@ SHEETS = [
         'gain': 2.05,
     },
     {
+        'name': 'ammo',
+        'raw': 'assets/ammo-box-raw.png',
+        # Not an enemy: one illustrated prop. The runner's ammunition used to be
+        # a cell borrowed from the loot atlas -- a tall olive box with brass
+        # rounds, which read as a cigarette pack at 30 px. This is the redesigned
+        # canister: squat, hazard-striped, with six glowing cells inside.
+        'bounds': [0, 10000, 10000, 10000],
+        'frames': 1,
+        'out': 'assets/ammo-box.png',
+        'cell': 128,
+        'anchor': 'center',
+        'gain': 1.6,
+    },
+    {
+        'name': 'drone',
+        'raw': 'assets/sheet-drone-raw.png',
+        # The red flyers of the neon ruins: a hanging camera-sentry with a rotor
+        # ring, in the Fallout register the user picked over a Matrix squid.
+        # Panel 1 and 2 touch where the scanning cone is, so the split is at the
+        # emptiest column between them (434), not at a guess.
+        'bounds': [10, 450, 960, 1450],
+        'out': 'assets/drone.png',
+        'cell': 160,
+        'anchor': 'center',               # it hangs: align on the body centre
+        'gain': 1.75,
+    },
+    {
         'name': 'walker',
         'raw': 'assets/sheet-walker-raw.png',
         # The red rectangle the level used to draw for a patrolling guard: an
@@ -239,14 +266,14 @@ def bbox(im):
     return im.getbbox()
 
 
-def cut(im, bounds):
+def cut(im, bounds, count=4):
     """Split on the given x edges; a 4th edge is the image width."""
     w, h = im.size
     edges = list(bounds)
     if len(edges) < 4:
         edges = edges + [w]
     frames = []
-    for i in range(4):
+    for i in range(count):
         x0 = max(0, edges[i])
         x1 = min(w, edges[i + 1] if i + 1 < len(edges) else w)
         frames.append(im.crop((x0, 0, x1, h)))
@@ -288,7 +315,7 @@ def pack(frames, cell, anchor):
 
 def process(spec):
     raw = Image.open(spec['raw'])
-    cut_frames = cut(raw, spec['bounds'])
+    cut_frames = cut(raw, spec['bounds'], spec.get('frames', 4))
     frames = []
     for f in cut_frames:
         f = key_white(f)
@@ -299,28 +326,29 @@ def process(spec):
         frames.append(f)
     sheet = pack(frames, spec['cell'], spec['anchor'])
     sheet.save(spec['out'])
-    print('%s: v=%s' % (spec['name'], stamp(spec['name'])))
+    print('%s: v=%s' % (spec['name'], stamp(spec['out'])))
     return sheet, frames
 
 
-def stamp(name):
+def stamp(out):
     """The cache-busting hash the game puts on the URL, like the hero sheets."""
     import hashlib
-    with open('assets/%s.png' % name, 'rb') as fh:
+    with open(out, 'rb') as fh:
         return hashlib.sha256(fh.read()).hexdigest()[:8]
 
 
 def check(spec):
     im = Image.open(spec['out'])
     w, h = im.size
+    frames = spec.get('frames', 4)
     assert h == spec['cell'], '%s: wrong cell height %d' % (spec['out'], h)
-    assert w == spec['cell'] * 4, '%s: expected 4 cells, got %d' % (spec['out'], w // spec['cell'])
-    for i in range(4):
+    assert w == spec['cell'] * frames, '%s: expected %d cells, got %d' % (spec['out'], frames, w // spec['cell'])
+    for i in range(frames):
         cell = im.crop((i * spec['cell'], 0, (i + 1) * spec['cell'], spec['cell']))
         box = cell.getbbox()
         assert box, '%s: cell %d is empty' % (spec['out'], i)
         assert box[2] - box[0] > 20 and box[3] - box[1] > 20, '%s: cell %d is too small' % (spec['out'], i)
-    print('ok - %s %dx%d, 4 cells' % (spec['out'], w, h))
+    print('ok - %s %dx%d, %d cells' % (spec['out'], w, h, frames))
 
 
 def main():

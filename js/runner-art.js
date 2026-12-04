@@ -147,7 +147,15 @@ window.RunnerArt = (function () {
     // frame. `size` is the drawn height: 62 px, slightly taller than the runner
     // but nothing like the old 128 px cell -- a guard that blocks the road
     // without blocking the view.
-    walker: { src: 'assets/walker.png?v=71a63c88', cols: 4, cell: 176, fig: 132, size: 62, fps: 6 }
+    // `ground` is where the boots sit inside the cell, as a fraction: the packer
+    // puts them at the bottom with a 2 px pad, so the drawn figure has to be
+    // lifted by (cell - ground*cell - figure) or the guard sinks below the floor.
+    walker: { src: 'assets/walker.png?v=71a63c88', cols: 4, cell: 176, fig: 143, size: 62, ground: 174 / 176, fps: 6 },
+    // The red flyers: a camera-sentry on a rotor ring, chosen over the Matrix
+    // squid because the hunter already owns the "floating thing with a tail"
+    // silhouette. Drawn 54 px -- smaller than the guard, bigger than the hunter's
+    // body -- so three machines can never be confused for one another.
+    drone: { src: 'assets/drone.png?v=65232040', cols: 4, cell: 160, fig: 130, size: 54, fps: 7 }
   };
 
   // --- pickups -------------------------------------------------------------
@@ -167,6 +175,43 @@ window.RunnerArt = (function () {
     crate_shotgun: 7,   // weapon crate, amber stencil
     crate_rail: 8       // weapon crate, cyan stencil
   };
+
+  // Props that are pickups but are not loot cells: the redesigned ammunition
+  // canister. It is its own single-frame sheet, drawn at the same ground line as
+  // the loot atlas so the two can stand next to each other on the road.
+  const PROP_SHEETS = {
+    ammo: { src: 'assets/ammo-box.png?v=5122c4a0', cell: 128, cols: 1 }
+  };
+
+  function propReady(kind) {
+    const sh = PROP_SHEETS[kind];
+    if (!sh) return false;
+    const img = images[sh.src];
+    return !!(img && img.complete && img.naturalWidth);
+  }
+
+  // The canister does not spin like a crystal: it is a heavy box. It breathes --
+  // a slow bob and a 4% pulse -- and the six cells inside are what makes it glow.
+  function drawProp(ctx, kind, tick, x, y, hpx, alpha) {
+    if (!ctx) return false;
+    const sh = PROP_SHEETS[kind];
+    if (!sh) return false;
+    const img = images[sh.src];
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const t = (tick || 0) / 60;
+    const k = hpx / (sh.cell * 0.92);
+    const dw = sh.cell * k;
+    const dh = sh.cell * k;
+    const bob = Math.sin(t * 2.0) * hpx * 0.05;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(x, y + bob);
+    ctx.drawImage(img, 0, 0, sh.cell, sh.cell, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+    return true;
+  }
 
   function lootReady(kind) {
     const img = images[LOOT_SHEET.src];
@@ -1180,7 +1225,14 @@ window.RunnerArt = (function () {
       ctx.scale(-1, 1);
       ctx.translate(-x, 0);
     }
-    ctx.drawImage(img, idx * sh.cell, 0, sh.cell, sh.cell, x - dw / 2, y - dh / 2, dw, dh);
+    // A standing machine is anchored by its BOOTS, a hovering one by its centre.
+    // The body's bottom edge is y + hpx/2, so the image top has to be that far
+    // down from the sprite's own boot line -- computing it from dh (the padded
+    // cell) instead of hpx is what put the guard above the floor.
+    const top = sh.ground
+      ? y + hpx / 2 - sh.ground * sh.cell * k
+      : y - dh / 2;
+    ctx.drawImage(img, idx * sh.cell, 0, sh.cell, sh.cell, x - dw / 2, top, dw, dh);
     ctx.restore();
     return true;
   }
@@ -1395,7 +1447,7 @@ window.RunnerArt = (function () {
     if (typeof Image === 'undefined') return false;
     let ok = true;
     const all = Object.assign({}, SHEETS, prefix(AGENT_SHEETS, 'agent:'), prefix(ENEMY_SHEETS, 'enemy:'),
-      { 'loot:atlas': LOOT_SHEET });
+      prefix(PROP_SHEETS, 'prop:'), { 'loot:atlas': LOOT_SHEET });
     for (const anim in all) {
       const src = all[anim].src;
       if (images[src]) continue;
@@ -1564,6 +1616,9 @@ window.RunnerArt = (function () {
     drawLoot: drawLoot,
     lootReady: lootReady,
     LOOT_CELLS: LOOT_CELLS,
+    drawProp: drawProp,
+    propReady: propReady,
+    PROP_SHEETS: PROP_SHEETS,
     ENEMY_SHEETS: ENEMY_SHEETS,
     heroBustReady: heroBustReady,
     iconReady: iconReady,
