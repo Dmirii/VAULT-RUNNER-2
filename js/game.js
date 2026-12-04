@@ -3425,9 +3425,11 @@
         // Enemy bodies in this codebase do not all carry w/h (the turret never
         // did -- the vector path used fixed offsets). Fall back to the sentry's
         // own silhouette instead of drawing a NaN-sized sprite.
-        const bodyH = e.h || 34;
-        const bodyW = e.w || 28;
-        const artH = (bodyH + 66) * s;
+        // The frame is drawn at the size of the *machine*. v3.3 made the hunter
+        // smaller on purpose: it used to be drawn taller than the runner, which
+        // made a darting drone read as a walking machine. Now the body is about
+        // 38 px against his 58 -- clearly smaller, and it keeps the cable tail.
+        const artH = 88 * s;
         // The machine is charcoal on a dark sector, so it carries its own light:
         // the eye's amber spills onto the deck under it, and a cool rim keeps the
         // silhouette off the background. Without this it reads as a smudge.
@@ -3451,13 +3453,13 @@
           // where the machine is looking and when it is about to fire. It is
           // drawn on top of the sprite, never baked in, so the telegraph can
           // change without another sheet.
-          const lensX = e.dir * artH * 0.19;
-          const lensY = float - artH * 0.10;
+          const lensX = e.dir * artH * 0.145;
+          const lensY = float - artH * 0.02;
           const heat = warming ? 1 : (firing ? 0.85 : 0.42);
           const pulse = warming ? (0.75 + 0.25 * Math.sin(time * 26)) : 1;
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const lr = artH * (0.15 + 0.10 * heat) * pulse;
+          const lr = artH * (0.13 + 0.09 * heat) * pulse;
           const lg = ctx.createRadialGradient(lensX, lensY, 1, lensX, lensY, lr);
           lg.addColorStop(0, 'rgba(255,238,190,' + (0.75 * heat).toFixed(2) + ')');
           lg.addColorStop(0.35, 'rgba(255,180,70,' + (0.42 * heat).toFixed(2) + ')');
@@ -3471,7 +3473,7 @@
             ctx.strokeStyle = 'rgba(255,200,110,0.20)';
             ctx.lineWidth = 1.2 * s;
             ctx.beginPath();
-            ctx.moveTo(lensX + e.dir * artH * 0.1, lensY);
+            ctx.moveTo(lensX + e.dir * artH * 0.08, lensY);
             ctx.lineTo(e.dir * artH * 1.5, lensY + 2);
             ctx.stroke();
           }
@@ -3481,7 +3483,7 @@
           ctx.save();
           ctx.fillStyle = 'rgba(0,0,0,0.34)';
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y + (bodyH * 0.5 + 12) * s, bodyW * 0.5 * s, 3.4 * s, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x, p.y + 24 * s, 17 * s, 3.4 * s, 0, 0, Math.PI * 2);
           ctx.fill();
           continue;
         }
