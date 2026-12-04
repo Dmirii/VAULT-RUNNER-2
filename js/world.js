@@ -491,6 +491,10 @@ window.VRWorld = (function () {
       const roll = rnd();
       if (sec === 0 && roll < 0.025) {
         enemies.push({ type: 'turret', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: -1 });
+      } else if (sec === 0 && roll < 0.055) {
+        // Red flyers over the ruins: the same beat the hunter patrols, one tier
+        // up. They are the reason the first sector is not only a turret gallery.
+        enemies.push({ type: 'drone', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 4) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
       } else if (sec === 1 && roll < 0.03) {
         enemies.push({ type: 'shielder', x: (sx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: -1 });
       } else if (sec === 2 && roll < 0.035) {

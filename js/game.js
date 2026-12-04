@@ -876,7 +876,16 @@
     // repeats a hundred times a level.
     burst(p.x, p.y - 6, d.color, d.kind === 'life' ? 26 : 14, 160);
     pickupFx.push({ x: p.x, y: p.y - 8, color: d.color, life: 0.42, max: 0.42, big: d.kind !== 'credits' });
-    addFloater(d.label, p.x, p.y - 44, d.color);
+    // What rises out of the pickup is what actually happened to the number. Before
+    // this, a box taken with no gun in hand added six rounds to the reserve and
+    // still announced "+6 ПАТРОНОВ" -- nothing in the HUD moved, so the box read
+    // as un-picked-up. A pickup that lies about its effect is worse than a dull
+    // one.
+    let line = d.label;
+    if (d.kind === 'ammo' && weaponStats().id === 'blaster') {
+      line = '+' + (d.value || 6) + ' В ЗАПАС · ДО ПЕРВОГО ЯЩИКА';
+    }
+    addFloater(line, p.x, p.y - 44, d.color);
     scorePop = Math.min(1, scorePop + (d.kind === 'credits' ? 0.35 : 0.8));
     if (d.kind === 'health' && p.hp >= p.maxHp) say('cell');
     if (d.kind === 'life') say('echo');
@@ -1858,6 +1867,7 @@
         }
       } else {
         e.phase += wdt * 2.1;
+        if (e.fired > 0) e.fired = Math.max(0, e.fired - wdt);
         e.x += e.vx * wdt;
         e.y = e.baseY + Math.sin(e.phase) * 42;
         if (e.x < camera.x - 200 || e.x > camera.x + viewW + 500) e.vx *= -1;
@@ -1878,6 +1888,9 @@
               life: 3.4,
               color: '#ff4d5a'
             });
+            // The firing frame needs to know it just fired; `telegraph` is already
+            // back to zero by then, and a frame chosen by a clock would blink.
+            e.fired = 0.22;
             A.enemyShoot();
           }
         } else if (e.shootTimer <= 0 && dist < 620 && dist > 80 && hasLineOfSight(e.x, e.y, p.x, p.y)) {
@@ -2932,9 +2945,14 @@
       if (kind) {
         drawLootBeam(p, def, kind, big);
         halo(p, kind, def);
-        const drawn = window.RunnerArt && window.RunnerArt.drawLoot &&
-          window.RunnerArt.drawLoot(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.42,
-            h, c.type === 'echo' ? 0.85 + 0.15 * Math.sin(time * 2 + i) : 1, { seed: i * 1.3 });
+        // Ammunition is a canister, not a loot cell: it has its own sheet, so it
+        // is drawn with its own call. Everything else keeps the shared atlas.
+        const art = window.RunnerArt;
+        const drawn = (kind === 'ammo' && art && art.drawProp)
+          ? art.drawProp(ctx, 'ammo', time * 60 + i * 40, p.x, p.y + h * 0.52, h * 1.15, 1)
+          : (art && art.drawLoot &&
+            art.drawLoot(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.42,
+              h, c.type === 'echo' ? 0.85 + 0.15 * Math.sin(time * 2 + i) : 1, { seed: i * 1.3 }));
         if (!drawn) {
           // Before the atlas decodes (a cold first second) a bright token stands
           // in: never an invisible pickup, never a procedural fake either.
@@ -3598,6 +3616,8 @@
         const artH = ((sheet && sheet.size) || 62) * s;
         const step = (e.walkPhase || 0) % 2;
         const frame = e.hurtFlash > 0 ? 3 : (e.stalled ? 2 : (step < 1 ? 0 : 1));
+        // Drawn so its BOOTS are on the body's bottom edge: `y` is the centre of
+        // the drawn figure, and half its height is exactly the floor line.
         const drawn = art && art.enemyReady && art.enemyReady('walker') &&
           art.drawEnemy(ctx, 'walker', time * 60 + i * 60, 0, h * 0.5 - artH * 0.5, artH, e.dir < 0, 1, frame);
         if (!drawn) {
@@ -3784,7 +3804,61 @@
         ctx.moveTo(-e.dir * w * 0.42, 0);
         ctx.lineTo(-e.dir * (w * 0.42 + 16 * (0.6 + Math.sin(time * 20) * 0.4)) * 1, 0);
         ctx.stroke();
-      } else {
+      } else if (e.type === 'drone') {
+        // The red flyer: a camera-sentry with a rotor ring. The frame is the
+        // state, like the hunter -- spinning on its beat, a red scan cone while
+        // it is winding up, the eye blazing as it fires, wrecked when hit.
+        const art = window.RunnerArt;
+        const sheet = art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.drone;
+        const artH = ((sheet && sheet.size) || 54) * s;
+        const firing = e.hurtFlash > 0;
+        const warming = e.telegraph > 0;
+        const frame = firing ? 3 : (e.fired > 0 ? 2 : (warming ? 1 : 0));
+        const float = Math.sin(time * 2.6 + (e.phase || 0)) * 2.2 * s;
+        // it hangs, so it lights the deck under itself: red, because everything
+        // about it is a warning
+        if (art && art.enemyReady && art.enemyReady('drone')) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const gg = ctx.createRadialGradient(0, float, 2, 0, float, artH * 0.7);
+          gg.addColorStop(0, 'rgba(255,80,80,' + (warming ? 0.24 : 0.12) + ')');
+          gg.addColorStop(1, 'rgba(255,60,60,0)');
+          ctx.fillStyle = gg;
+          ctx.beginPath(); ctx.arc(0, float, artH * 0.7, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+        const drawn = art && art.drawEnemy && art.enemyReady && art.enemyReady('drone') &&
+          art.drawEnemy(ctx, 'drone', time * 60, 0, float, artH, e.dir < 0, 1, frame);
+        if (drawn) {
+          // The eye is the read, drawn over the sprite so the tell can change
+          // without another sheet. It sits where the sheet puts the lens.
+          const lensX = e.dir * artH * 0.19;
+          const lensY = float - artH * 0.02;
+          const heat = firing ? 0 : (e.fired > 0 ? 0.95 : (warming ? 0.8 : 0.4));
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const lr = artH * (0.10 + 0.09 * heat) * (warming ? 0.8 + 0.2 * Math.sin(time * 24) : 1);
+          const lg = ctx.createRadialGradient(lensX, lensY, 1, lensX, lensY, lr);
+          lg.addColorStop(0, 'rgba(255,220,210,' + (0.7 * heat).toFixed(2) + ')');
+          lg.addColorStop(0.4, 'rgba(255,70,70,' + (0.45 * heat).toFixed(2) + ')');
+          lg.addColorStop(1, 'rgba(255,40,40,0)');
+          ctx.fillStyle = lg;
+          ctx.beginPath(); ctx.arc(lensX, lensY, lr, 0, Math.PI * 2); ctx.fill();
+          if (warming) {
+            // a short red scan cone, the same shape the sheet draws, so the
+            // telegraph survives even on a frame that has no cone of its own
+            ctx.globalAlpha = 0.16 + 0.10 * Math.sin(time * 14);
+            ctx.fillStyle = '#ff4d5a';
+            ctx.beginPath();
+            ctx.moveTo(lensX + e.dir * artH * 0.08, lensY);
+            ctx.lineTo(e.dir * artH * 1.6, lensY - artH * 0.34);
+            ctx.lineTo(e.dir * artH * 1.6, lensY + artH * 0.34);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+          continue;
+        }
         const w = e.w * s;
         const h = e.h * s;
         ctx.fillStyle = '#14251a';
@@ -3803,6 +3877,16 @@
         ctx.moveTo(-w / 2, 0); ctx.lineTo(-w * 0.8, 0);
         ctx.moveTo(w / 2, 0); ctx.lineTo(w * 0.8, 0);
         ctx.stroke();
+      } else {
+        // Anything else still falls back to the old token. There is nothing left
+        // that reaches this line today, but a new enemy type must not be drawn as
+        // nothing at all while its art is being made.
+        ctx.fillStyle = '#14251a';
+        ctx.strokeStyle = '#ff4d5a';
+        ctx.lineWidth = 1.5 * s;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, e.w * s / 2, e.h * s / 2, 0, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
       }
       ctx.restore();
     }

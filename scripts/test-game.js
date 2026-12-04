@@ -351,6 +351,12 @@ function main() {
     assert.strictEqual(guard.cols, 4, 'guard sheet has four frames');
     assert(guard.size > 55 && guard.size < 72, 'guard is drawn near the hero size, not giant (size ' + guard.size + ')');
     assert(guard.fig > guard.size, 'guard sheet figure is not the drawn size either');
+    // It walks: its boots have to land on the body's bottom edge, not under it.
+    // `ground * cell` must be the boot line inside the cell, and `fig` must be the
+    // figure's real height: a mismatch here is what made the guard walk through
+    // the floor for two builds, so the numbers are checked, not eyeballed.
+    assert(Math.abs(guard.ground * guard.cell - 174) < 2, 'the guard is anchored on its boots');
+    assert(guard.fig > 130 && guard.fig < 150, 'the guard sheet figure is measured, not guessed');
 
     const sentry = art.ENEMY_SHEETS.sentry;
     assert(sentry, 'sentry has a sheet');
@@ -365,6 +371,12 @@ function main() {
     // game passed fig as both, the scale cancelled and the machine was drawn a
     // full cell tall no matter what number was "reduced".
     assert(sentry.fig > sentry.size, 'the sheet figure is not the drawn size');
+    // The red flyers picked from a Fallout prototype: their own sheet, their own
+    // size, and a canister for the ammunition that is not a loot cell either.
+    assert(art.ENEMY_SHEETS.drone, 'the flyers have a sheet');
+    assert(art.ENEMY_SHEETS.drone.src.indexOf('assets/drone.png') === 0, 'flyer sheet is a real asset');
+    assert(art.PROP_SHEETS && art.PROP_SHEETS.ammo, 'ammunition is a prop with its own sheet');
+    assert(art.PROP_SHEETS.ammo.src.indexOf('assets/ammo-box.png') === 0, 'the ammo canister is a real asset');
     assert(sentry.size <= 48, 'the hunter is well under the hero (size ' + sentry.size + ' vs 58)');
     assert(sentry.size >= 34, 'but still big enough to read');
     assert.strictEqual(typeof art.drawEnemy, 'function', 'drawEnemy exposed');
@@ -475,8 +487,18 @@ function main() {
   assert(turret, 'the ruins hold sentries');
   assert(turret.hp >= 3, 'sentries take more than one hit');
   // The sector roster is one new silhouette per sector.
-  for (const type of ['turret', 'shielder', 'hound']) {
+  for (const type of ['turret', 'shielder', 'hound', 'drone']) {
     assert(game.enemies().some(e => e.type === type), 'sector enemy present: ' + type);
+  }
+  // The flyers live over the ruins too, not only in the wasteland.
+  {
+    const bySector = {};
+    for (const e of game.enemies()) {
+      if (e.type !== 'drone') continue;
+      const sec = sandbox.VRWorld.sectorIndexAtTile(Math.floor(e.x / 48));
+      bySector[sec] = (bySector[sec] || 0) + 1;
+    }
+    assert(bySector[0] > 0, 'the neon ruins have red flyers over them');
   }
   assert(game.enemies().some(e => e.type === 'shielder' && e.hp > 1), 'shield bearers take two hits');
 
@@ -506,6 +528,24 @@ function main() {
     for (let f = 0; f < 60 * 3; f++) { game.player().invuln = 1e9; game.tick(1 / 60); }
     assert(Math.abs(guard.x - gx) > 20 || guard.stalled, 'the guard patrols');
     assert(guard.walkPhase > w0, 'and its walk animation is driven by distance');
+  }
+
+  // A pickup that lies about its effect is worse than a dull one: with no gun in
+  // hand the rounds go to the reserve, so it must say so -- and it must be gone
+  // from the world afterwards.
+  {
+    game.start();
+    const runner = game.player();
+    runner.invuln = 1e9;
+    const box = game.level().collectibles.find(c => c.type === 'ammo');
+    assert(box, 'the level carries ammunition');
+    runner.reserve = 0;
+    runner.x = box.x; runner.y = box.y;
+    game.tick(1 / 60);
+    assert.strictEqual(box.taken, true, 'the canister is taken');
+    assert.strictEqual(runner.reserve, 6, 'rounds go to the reserve before the first gun');
+    const left = game.level().collectibles.filter(c => !c.taken).length;
+    assert(left < game.level().collectibles.length, 'and it is gone from the level');
   }
 
   // --- what the runner picks up -------------------------------------------
