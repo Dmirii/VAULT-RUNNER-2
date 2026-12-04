@@ -129,10 +129,11 @@ window.RunnerArt = (function () {
   // because a floating enemy has no ground line to pin.
   const ENEMY_SHEETS = {
     // v3.3: the hunter was redrawn -- no tripod, a cable tail like the Matrix
-    // sentinels, and a smaller body. `fig` is the body (not the whole cell, which
-    // includes the tail and the sparks): the machine is deliberately smaller than
-    // the runner now, because it is a hunter that darts, not a walking turret.
-    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, fps: 7 }
+    // sentinels, and a smaller body. `fig` is how tall the machine is drawn in
+    // the level (the pod plus its tail, not the whole cell), and it is the single
+    // number the game scales by: the runner is 58, so this is deliberately small.
+    // One place, so the sheet and the drawn size can never drift apart.
+    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 54, fps: 7 }
   };
 
   // --- pickups -------------------------------------------------------------

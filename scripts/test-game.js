@@ -336,8 +336,10 @@ function main() {
     // the runner. `fig` is the body, so a sheet that grew back to hero size would
     // still pass -- the two checks below are what keeps the scale honest.
     assert.strictEqual(sentry.cell, 128, 'sentry cells are 128 px');
-    assert(sentry.fig <= 95, 'the hunter is smaller than the hero (fig ' + sentry.fig + ')');
-    assert(sentry.fig >= 70, 'but still big enough to read');
+    // `fig` IS the drawn height in the level, so this is a gameplay assertion,
+    // not a sheet detail: the hunter must stay under the runner's 58 px.
+    assert(sentry.fig <= 56, 'the hunter is smaller than the hero (fig ' + sentry.fig + ')');
+    assert(sentry.fig >= 44, 'but still big enough to read');
     assert.strictEqual(typeof art.drawEnemy, 'function', 'drawEnemy exposed');
     assert.strictEqual(typeof art.enemyReady, 'function', 'enemyReady exposed');
     // not decoded in the headless sandbox: the call must refuse, so the game can
