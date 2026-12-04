@@ -140,7 +140,14 @@ window.RunnerArt = (function () {
     //          of his torso, with a ~23 px pod.
     // Passing fig as the drawn height cancels out (k = fig/fig = 1) and draws the
     // sheet at full cell size, which is what was happening.
-    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, size: 46, fps: 7 }
+    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, size: 46, fps: 7 },
+    // The patrolling guard: an oxblood Fallout mech, drawn on two feet and much
+    // heavier than the hunter. Frames 0/1 are a two-step walk, 2 is standing
+    // guard (used when it has been knocked back or is turning) and 3 is the hit
+    // frame. `size` is the drawn height: 62 px, slightly taller than the runner
+    // but nothing like the old 128 px cell -- a guard that blocks the road
+    // without blocking the view.
+    walker: { src: 'assets/walker.png?v=71a63c88', cols: 4, cell: 176, fig: 132, size: 62, fps: 6 }
   };
 
   // --- pickups -------------------------------------------------------------

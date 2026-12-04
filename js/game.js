@@ -1759,23 +1759,55 @@
       if (e.type === 'agent') {
         updateAgent(e, wdt, p);
       } else if (e.type === 'walker') {
+        // A patrol, not a drone: it walks, it turns at the edge of the ground it
+        // is standing on, and it turns at a wall. `walkPhase` counts the tiles it
+        // has actually covered, which is what the two walk frames are chosen by.
         e.vy += W.GRAVITY * wdt;
-        e.vx = e.dir * 48;
+        e.vx = e.dir * 42;
         const oldX = e.x;
         moveBody(e, wdt, false);
-        if (e.vx === 0) e.dir *= -1;
-        // turn at ledges
+        e.stalled = false;
+        if (e.vx === 0) {
+          // walked into a wall (or a crate): turn around on the spot
+          e.dir *= -1;
+          e.stalled = true;
+        }
         if (e.onGround) {
           const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 6)) / TILE);
           const footTy = Math.floor((e.y + e.h / 2 + 8) / TILE);
-          if (!solidAt(aheadTx, footTy)) e.dir *= -1;
+          if (!solidAt(aheadTx, footTy)) {
+            e.dir *= -1;
+            e.stalled = true;
+          }
         }
-        if (e.x === oldX && Math.abs(e.vx) < 1) e.dir *= -1;
+        if (e.x === oldX && Math.abs(e.vx) < 1) {
+          e.dir *= -1;
+          e.stalled = true;
+        }
+        e.walkPhase = (e.walkPhase || 0) + Math.abs(e.x - oldX) / TILE * 2;
       } else if (e.type === 'turret') {
-        // Sentry: cannot move, so it is pure position control. Three-round
-        // burst, never inside stabbing distance.
+        // The hunter: it hovers, so it moves -- slowly along its beat, and with a
+        // little drift in the air so it never looks bolted to a post. It keeps a
+        // homing patrol around the spot it was placed on (`baseY`), turns at the
+        // ends of its beat, and holds its distance the way it always did: the
+        // three-round burst comes when the player is near but not inside
+        // stabbing range.
         e.phase += wdt * 3;
         const dist = Math.abs(e.x - p.x);
+        // Patrol: 110 px either side of where it started, at a speed a player can
+        // read and outrun -- it is a hunter, but a fair one.
+        const beat = Math.sin(e.phase * 0.5) * 110;
+        const beatTarget = (e.patrolX == null ? (e.patrolX = e.x) : e.patrolX) + beat;
+        if (e.patrolX != null) {
+          const dx = beatTarget - e.x;
+          e.x += Math.max(-64 * wdt, Math.min(64 * wdt, dx));
+          // The hunter leads with its lens: it faces the way it is drifting, and
+          // it turns to the player when it stops to aim.
+          if (Math.abs(dx) > 6) e.dir = dx > 0 ? 1 : -1;
+          if (e.telegraph > 0) e.dir = p.x > e.x ? 1 : -1;
+        }
+        // Body bob: a couple of pixels, all it takes to read as "hovering".
+        e.y = (e.baseY || e.y) + Math.sin(e.phase * 1.7) * 3;
         e.telegraph = Math.max(0, (e.telegraph || 0) - wdt);
         if (e.burst > 0) {
           e.burstTimer = (e.burstTimer || 0) - wdt;
@@ -3455,14 +3487,19 @@
         const h = e.h * s;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
         ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.6, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
-        // A walker is a silhouette in the level's own darks with a red eye. It
-        // is a placeholder, and it looks like one: the drawn version lands with
-        // its own sheet (v3.2). Deliberately NOT the placeholders' palette --
-        // anything the player fights has to be legible as a body, not a panel.
+        // The guard: an oxblood Fallout mech, drawn on its own sheet since v3.4.
+        // Before that this branch drew a red rectangle and the comment below was
+        // an apology for it. Two rules kept from the old path: the walk frames
+        // are chosen by its own distance travelled (not by a clock, so a stopped
+        // guard stands still), and the vector body below stays as the fallback
+        // for a browser that never decoded the PNG.
         const art = window.RunnerArt;
-        const artH = (e.h || 34) + 20;
+        const sheet = art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.walker;
+        const artH = ((sheet && sheet.size) || 62) * s;
+        const step = (e.walkPhase || 0) % 2;
+        const frame = e.hurtFlash > 0 ? 3 : (e.stalled ? 2 : (step < 1 ? 0 : 1));
         const drawn = art && art.enemyReady && art.enemyReady('walker') &&
-          art.drawEnemy(ctx, 'walker', time * 60 + i * 60, 0, -artH * 0.1 * s, artH * s, e.dir < 0, 1);
+          art.drawEnemy(ctx, 'walker', time * 60 + i * 60, 0, h * 0.5 - artH * 0.5, artH, e.dir < 0, 1, frame);
         if (!drawn) {
           ctx.fillStyle = '#1a1216';
           roundRect(-w / 2, -h / 2, w, h, 5 * s);
