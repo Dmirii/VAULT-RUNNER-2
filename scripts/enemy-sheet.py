@@ -37,6 +37,21 @@ SHEETS = [
         'out': 'assets/sentry.png',
         'cell': 128,
         'anchor': 'center',               # drones float: align on the body centre
+        'gain': 2.05,
+    },
+    {
+        'name': 'walker',
+        'raw': 'assets/sheet-walker-raw.png',
+        # The red rectangle the level used to draw for a patrolling guard: an
+        # oxblood Fallout mech, two poses of a walk plus a standing guard and a
+        # wrecked frame. Bounds are panel edges measured on the raw sheet.
+        'bounds': [20, 500, 1030, 1520],
+        'out': 'assets/walker.png',
+        'cell': 176,
+        'anchor': 'ground',               # it walks: the boots stay on one line
+        # Heavier paint than the hunter's charcoal pod, which needed a strong
+        # lift; at 2.05 the reds went pink.
+        'gain': 1.5,
     },
 ]
 
@@ -278,7 +293,7 @@ def process(spec):
     for f in cut_frames:
         f = key_white(f)
         f = keep_body(f)
-        f = lift(f, gain=2.05, contrast=1.12)
+        f = lift(f, gain=spec.get('gain', 1.8), contrast=1.12)
         f = contour(f, width=3, strength=0.92)
         f = rim_light(f, width=3, strength=1.0)
         frames.append(f)

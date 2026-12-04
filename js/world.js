@@ -714,6 +714,9 @@ window.VRWorld = (function () {
         dir: def.dir || -1,
         hp: 3,
         phase: Math.random() * Math.PI * 2,
+        // The hunter hovers, so it has a beat to patrol: `patrolX` is the centre
+        // of it, set here rather than lazily on the first tick.
+        patrolX: def.x,
         alive: true,
         shootTimer: 1.2 + Math.random(),
         burst: 0,
@@ -749,11 +752,15 @@ window.VRWorld = (function () {
         hurtFlash: 0
       };
     }
+    // The patrolling guard. v3.4: it is a Fallout mech now, so it patrols at a
+    // heavy pace, and `walkPhase` is the distance it has walked -- the sprite
+    // picks its two walk frames from that, so a guard that stops against a wall
+    // stands on a planted foot instead of jogging in place.
     return {
       type: 'walker',
       x: def.x,
       y: def.y,
-      vx: 48 * (def.dir || 1),
+      vx: 42 * (def.dir || 1),
       vy: 0,
       w: 30,
       h: 38,
@@ -762,7 +769,9 @@ window.VRWorld = (function () {
       phase: Math.random() * Math.PI * 2,
       alive: true,
       onGround: false,
-      hurtFlash: 0
+      hurtFlash: 0,
+      walkPhase: 0,
+      stalled: false
     };
   }
 

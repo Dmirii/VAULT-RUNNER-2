@@ -328,6 +328,17 @@ function main() {
   {
     const art = sandbox.RunnerArt;
     assert(art.ENEMY_SHEETS, 'enemy sheets exposed');
+    // Two machines now, and they must not be confused: the hunter floats and is
+    // drawn smaller than the hero, the guard walks on two legs and is drawn
+    // slightly taller than him. The red rectangle the level used to draw for a
+    // patrolling guard is gone.
+    const guard = art.ENEMY_SHEETS.walker;
+    assert(guard, 'the walking guard has a sheet');
+    assert(guard.src.indexOf('assets/walker.png') === 0, 'guard sheet is a real asset');
+    assert.strictEqual(guard.cols, 4, 'guard sheet has four frames');
+    assert(guard.size > 55 && guard.size < 72, 'guard is drawn near the hero size, not giant (size ' + guard.size + ')');
+    assert(guard.fig > guard.size, 'guard sheet figure is not the drawn size either');
+
     const sentry = art.ENEMY_SHEETS.sentry;
     assert(sentry, 'sentry has a sheet');
     assert.strictEqual(sentry.cols, 4, 'sentry sheet has four frames');
@@ -455,6 +466,34 @@ function main() {
     assert(game.enemies().some(e => e.type === type), 'sector enemy present: ' + type);
   }
   assert(game.enemies().some(e => e.type === 'shielder' && e.hp > 1), 'shield bearers take two hits');
+
+  // A hunter that stands still is a turret with a better drawing. It has to move.
+  {
+    game.start();
+    const hunter = game.enemies().find(e => e.type === 'turret');
+    assert(hunter, 'the ruins hold hunters');
+    assert.strictEqual(typeof hunter.patrolX, 'number', 'the hunter has a patrol centre');
+    const x0 = hunter.x;
+    let minX = hunter.x, maxX = hunter.x;
+    for (let f = 0; f < 60 * 8; f++) {
+      game.player().invuln = 1e9;
+      game.player().vx = 0;
+      game.tick(1 / 60);
+      minX = Math.min(minX, hunter.x);
+      maxX = Math.max(maxX, hunter.x);
+    }
+    assert(maxX - minX > 60, 'the hunter patrols instead of standing still (swept ' + Math.round(maxX - minX) + ' px)');
+    assert(Math.abs(hunter.x - x0) < 140, 'and it stays on its beat');
+
+    // The guard walks, and its walk phase is measured in distance walked, so a
+    // guard that is jammed against something stops waving its legs.
+    const guard = game.enemies().find(e => e.type === 'walker');
+    assert(guard, 'the ruins hold patrolling guards');
+    const gx = guard.x, w0 = guard.walkPhase;
+    for (let f = 0; f < 60 * 3; f++) { game.player().invuln = 1e9; game.tick(1 / 60); }
+    assert(Math.abs(guard.x - gx) > 20 || guard.stalled, 'the guard patrols');
+    assert(guard.walkPhase > w0, 'and its walk animation is driven by distance');
+  }
 
   // --- what the runner picks up -------------------------------------------
   // The economy is the reason to leave the straight line: credits are score,
