@@ -10,7 +10,7 @@ on:
       version_name:
         description: 'Android versionName (видимая версия, например 2.0.0)'
         required: true
-        default: '3.3.2'
+        default: '3.3.3'
   push:
     branches:
       - main
