@@ -3425,20 +3425,22 @@
         // Enemy bodies in this codebase do not all carry w/h (the turret never
         // did -- the vector path used fixed offsets). Fall back to the sentry's
         // own silhouette instead of drawing a NaN-sized sprite.
-        // The frame is drawn at the size of the *machine*. v3.3 made the hunter
-        // smaller on purpose: it used to be drawn taller than the runner, which
-        // made a darting drone read as a walking machine. Now the body is about
-        // 38 px against his 58 -- clearly smaller, and it keeps the cable tail.
-        const artH = 88 * s;
+        // The frame is drawn at the size of the *machine*. v3.3.1 shrank the
+        // hunter twice: first the body came down from "taller than the runner"
+        // to 38 px, and it still read as a fat robot, because a lens splashed
+        // over half the hull plus a tail makes a silhouette, not a measurement.
+        // The honest comparison is the body alone -- about 33 px of hull against
+        // the runner's 58, and 54 px for the whole machine with its tail.
+        const artH = ((art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.sentry && art.ENEMY_SHEETS.sentry.fig) || 54) * s;
         // The machine is charcoal on a dark sector, so it carries its own light:
         // the eye's amber spills onto the deck under it, and a cool rim keeps the
         // silhouette off the background. Without this it reads as a smudge.
         if (art && art.enemyReady && art.enemyReady('sentry')) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const glowR = artH * 0.62;
+          const glowR = artH * 0.52;
           const gg = ctx.createRadialGradient(0, float * 0.4, 2, 0, float * 0.4, glowR);
-          gg.addColorStop(0, warming ? 'rgba(255,196,96,0.30)' : 'rgba(255,150,60,0.13)');
+          gg.addColorStop(0, warming ? 'rgba(255,196,96,0.22)' : 'rgba(255,150,60,0.10)');
           gg.addColorStop(1, 'rgba(255,150,60,0)');
           ctx.fillStyle = gg;
           ctx.beginPath();
@@ -3453,13 +3455,22 @@
           // where the machine is looking and when it is about to fire. It is
           // drawn on top of the sprite, never baked in, so the telegraph can
           // change without another sheet.
-          const lensX = e.dir * artH * 0.145;
-          const lensY = float - artH * 0.02;
+          //
+          // The coordinates come from the sheet itself (the glowing lens sits at
+          // 0.335 of the cell from the centre, 0.03 above it), not from a guess:
+          // the first version splashed the glow over the middle of the hull,
+          // which is why the machine kept looking bigger than it is. It also
+          // shrinks on the charging frame, where the drawn lens blooms outward.
+          const sentrySheet = (art.ENEMY_SHEETS && art.ENEMY_SHEETS.sentry) || { cell: 128, fig: 66 };
+          const lensScale = warming ? 0.82 : (firing ? 0.88 : 1);
+          const pxPerCell = artH / sentrySheet.fig;
+          const lensX = e.dir * pxPerCell * sentrySheet.cell * 0.335;
+          const lensY = float - pxPerCell * sentrySheet.cell * 0.03;
           const heat = warming ? 1 : (firing ? 0.85 : 0.42);
           const pulse = warming ? (0.75 + 0.25 * Math.sin(time * 26)) : 1;
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const lr = artH * (0.13 + 0.09 * heat) * pulse;
+          const lr = pxPerCell * sentrySheet.cell * (0.075 + 0.05 * heat) * pulse * lensScale;
           const lg = ctx.createRadialGradient(lensX, lensY, 1, lensX, lensY, lr);
           lg.addColorStop(0, 'rgba(255,238,190,' + (0.75 * heat).toFixed(2) + ')');
           lg.addColorStop(0.35, 'rgba(255,180,70,' + (0.42 * heat).toFixed(2) + ')');
@@ -3473,8 +3484,8 @@
             ctx.strokeStyle = 'rgba(255,200,110,0.20)';
             ctx.lineWidth = 1.2 * s;
             ctx.beginPath();
-            ctx.moveTo(lensX + e.dir * artH * 0.08, lensY);
-            ctx.lineTo(e.dir * artH * 1.5, lensY + 2);
+            ctx.moveTo(lensX + e.dir * artH * 0.06, lensY);
+            ctx.lineTo(e.dir * artH * 1.6, lensY + 2);
             ctx.stroke();
           }
           ctx.restore();
@@ -3483,7 +3494,7 @@
           ctx.save();
           ctx.fillStyle = 'rgba(0,0,0,0.34)';
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y + 24 * s, 17 * s, 3.4 * s, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x - e.dir * 4 * s, p.y + 20 * s, 12 * s, 2.8 * s, 0, 0, Math.PI * 2);
           ctx.fill();
           continue;
         }
