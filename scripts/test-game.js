@@ -332,6 +332,12 @@ function main() {
     assert(sentry, 'sentry has a sheet');
     assert.strictEqual(sentry.cols, 4, 'sentry sheet has four frames');
     assert(sentry.src.indexOf('assets/sentry.png') === 0, 'sentry sheet is a real asset');
+    // v3.3: the hunter hovers on a cable tail and is deliberately smaller than
+    // the runner. `fig` is the body, so a sheet that grew back to hero size would
+    // still pass -- the two checks below are what keeps the scale honest.
+    assert.strictEqual(sentry.cell, 128, 'sentry cells are 128 px');
+    assert(sentry.fig <= 95, 'the hunter is smaller than the hero (fig ' + sentry.fig + ')');
+    assert(sentry.fig >= 70, 'but still big enough to read');
     assert.strictEqual(typeof art.drawEnemy, 'function', 'drawEnemy exposed');
     assert.strictEqual(typeof art.enemyReady, 'function', 'enemyReady exposed');
     // not decoded in the headless sandbox: the call must refuse, so the game can

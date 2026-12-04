@@ -30,11 +30,12 @@ SHEETS = [
     {
         'name': 'sentry',
         'raw': 'assets/sheet-sentry-raw.png',
-        # Four panels, measured on the raw sheet: the drone floats, so the gap
-        # between two of them is where the panel ends, not where a leg ends.
-        'bounds': [10, 430, 920, 1478],
+        # Four panels, measured on the raw sheet. v3.3 redrew the hunter: no
+        # tripod legs, a tail of cables behind it, and a smaller body -- it
+        # hovers, so the gap between two panels is where a panel ends.
+        'bounds': [20, 500, 1040, 1600],
         'out': 'assets/sentry.png',
-        'cell': 120,
+        'cell': 128,
         'anchor': 'center',               # drones float: align on the body centre
     },
 ]
@@ -238,16 +239,28 @@ def cut(im, bounds):
 
 
 def pack(frames, cell, anchor):
-    """Same cell for every frame, same anchor inside it."""
+    """Same cell for every frame, same anchor inside it.
+
+    Every frame is scaled by ONE factor, taken from the frame that needs it most,
+    not one factor each: a fresh scale per frame would make the same machine grow
+    and shrink as its state changes, which reads as a bug at gameplay size.
+    """
+    boxes = [bbox(f) for f in frames]
+    scale = 1.0
+    for box in boxes:
+        if not box:
+            continue
+        bw = box[2] - box[0]
+        bh = box[3] - box[1]
+        scale = min(scale, (cell - 8) / bw, (cell - 8) / bh)
     out = Image.new('RGBA', (cell * len(frames), cell), (0, 0, 0, 0))
     for i, f in enumerate(frames):
-        box = bbox(f)
+        box = boxes[i]
         if not box:
             continue
         body = f.crop(box)
         bw, bh = body.size
-        k = min((cell - 6) / bw, (cell - 6) / bh, 1.0)
-        body = body.resize((max(1, int(bw * k)), max(1, int(bh * k))), Image.LANCZOS)
+        body = body.resize((max(1, int(bw * scale)), max(1, int(bh * scale))), Image.LANCZOS)
         bw, bh = body.size
         x = i * cell + (cell - bw) // 2
         if anchor == 'ground':

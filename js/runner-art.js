@@ -128,7 +128,11 @@ window.RunnerArt = (function () {
   // drawings reads as a machine. Cells are square and the body is centred,
   // because a floating enemy has no ground line to pin.
   const ENEMY_SHEETS = {
-    sentry: { src: 'assets/sentry.png?v=2cf9363d', cols: 4, cell: 120, fig: 108, fps: 7 }
+    // v3.3: the hunter was redrawn -- no tripod, a cable tail like the Matrix
+    // sentinels, and a smaller body. `fig` is the body (not the whole cell, which
+    // includes the tail and the sparks): the machine is deliberately smaller than
+    // the runner now, because it is a hunter that darts, not a walking turret.
+    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, fps: 7 }
   };
 
   // --- pickups -------------------------------------------------------------
