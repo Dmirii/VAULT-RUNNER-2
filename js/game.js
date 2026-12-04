@@ -3498,16 +3498,19 @@
         // hunter twice: first the body came down from "taller than the runner"
         // to 38 px, and it still read as a fat robot, because a lens splashed
         // over half the hull plus a tail makes a silhouette, not a measurement.
-        // The honest comparison is the body alone -- about 33 px of hull against
-        // the runner's 58, and 54 px for the whole machine with its tail.
-        const artH = ((art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.sentry && art.ENEMY_SHEETS.sentry.fig) || 54) * s;
+        // The frame is drawn at the size of the machine, taken from the sheet's
+        // `size` (not `fig`: `fig` is how tall the drawing is inside its cell and
+        // is only the divisor). The pod is ~23 px of hull against the runner's
+        // 58. Everything below -- glow, lens, shadow -- is derived from this one
+        // number, so nothing here can quietly make it look bigger.
+        const artH = ((art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.sentry && art.ENEMY_SHEETS.sentry.size) || 46) * s;
         // The machine is charcoal on a dark sector, so it carries its own light:
         // the eye's amber spills onto the deck under it, and a cool rim keeps the
         // silhouette off the background. Without this it reads as a smudge.
         if (art && art.enemyReady && art.enemyReady('sentry')) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const glowR = artH * 0.52;
+          const glowR = artH * 0.46;
           const gg = ctx.createRadialGradient(0, float * 0.4, 2, 0, float * 0.4, glowR);
           gg.addColorStop(0, warming ? 'rgba(255,196,96,0.22)' : 'rgba(255,150,60,0.10)');
           gg.addColorStop(1, 'rgba(255,150,60,0)');
@@ -3563,7 +3566,7 @@
           ctx.save();
           ctx.fillStyle = 'rgba(0,0,0,0.34)';
           ctx.beginPath();
-          ctx.ellipse(p.x - e.dir * 4 * s, p.y + 20 * s, 12 * s, 2.8 * s, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x - e.dir * 3 * s, p.y + 15 * s, 9 * s, 2.2 * s, 0, 0, Math.PI * 2);
           ctx.fill();
           continue;
         }

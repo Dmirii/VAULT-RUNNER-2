@@ -336,10 +336,13 @@ function main() {
     // the runner. `fig` is the body, so a sheet that grew back to hero size would
     // still pass -- the two checks below are what keeps the scale honest.
     assert.strictEqual(sentry.cell, 128, 'sentry cells are 128 px');
-    // `fig` IS the drawn height in the level, so this is a gameplay assertion,
-    // not a sheet detail: the hunter must stay under the runner's 58 px.
-    assert(sentry.fig <= 56, 'the hunter is smaller than the hero (fig ' + sentry.fig + ')');
-    assert(sentry.fig >= 44, 'but still big enough to read');
+    // `fig` is the height of the drawing inside its cell, `size` is the height it
+    // is DRAWN at in the level. Keeping them apart is the whole bug fix: when the
+    // game passed fig as both, the scale cancelled and the machine was drawn a
+    // full cell tall no matter what number was "reduced".
+    assert(sentry.fig > sentry.size, 'the sheet figure is not the drawn size');
+    assert(sentry.size <= 48, 'the hunter is well under the hero (size ' + sentry.size + ' vs 58)');
+    assert(sentry.size >= 34, 'but still big enough to read');
     assert.strictEqual(typeof art.drawEnemy, 'function', 'drawEnemy exposed');
     assert.strictEqual(typeof art.enemyReady, 'function', 'enemyReady exposed');
     // not decoded in the headless sandbox: the call must refuse, so the game can

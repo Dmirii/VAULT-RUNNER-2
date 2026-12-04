@@ -129,11 +129,18 @@ window.RunnerArt = (function () {
   // because a floating enemy has no ground line to pin.
   const ENEMY_SHEETS = {
     // v3.3: the hunter was redrawn -- no tripod, a cable tail like the Matrix
-    // sentinels, and a smaller body. `fig` is how tall the machine is drawn in
-    // the level (the pod plus its tail, not the whole cell), and it is the single
-    // number the game scales by: the runner is 58, so this is deliberately small.
-    // One place, so the sheet and the drawn size can never drift apart.
-    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 54, fps: 7 }
+    // sentinels, and a smaller body.
+    //
+    // TWO numbers, and they are not interchangeable -- this is what kept the
+    // machine big through three rounds of "make it smaller":
+    //   fig  = how tall the machine is INSIDE the cell (measured on the sheet,
+    //          88 px of ink in a 128 px cell). drawEnemy divides by it.
+    //   size = how tall it is DRAWN in the level. That is the only number the
+    //          player ever sees; the runner is 58, so 46 is a machine the height
+    //          of his torso, with a ~23 px pod.
+    // Passing fig as the drawn height cancels out (k = fig/fig = 1) and draws the
+    // sheet at full cell size, which is what was happening.
+    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, size: 46, fps: 7 }
   };
 
   // --- pickups -------------------------------------------------------------
