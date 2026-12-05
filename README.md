@@ -575,9 +575,9 @@ Gradle 8.10.2.
 
 ```bash
 cd android
-gradle assembleDebug                                  # тестовый APK
-gradle assembleRelease bundleRelease \
-  -PversionCode=31 -PversionName=3.6.1                 # release APK + AAB
+gradle assembleDebug                                  # тестовый APK (версия из build.gradle)
+gradle assembleRelease bundleRelease                  # release APK + AAB, версия из build.gradle
+gradle assembleRelease -PversionCode=31 -PversionName=3.6.1   # или задать явно
 ```
 
 Подпись release включается, если в окружении заданы:
@@ -588,6 +588,18 @@ gradle assembleRelease bundleRelease \
 - `KEY_PASSWORD`.
 
 Без этих переменных собирается unsigned release; CI в этом случае публикует debug APK.
+
+### Версия сборки берётся из репозитория, а не из формы
+
+`versionName` и `versionCode` для APK читаются из `package.json` и
+`android/app/build.gradle`. Раньше они брались из входных параметров запуска, а
+при обычном пуше в `main` этих параметров нет — срабатывал дефолт `1.1.0`, и
+несколько сборок подряд уехали в старый релиз `v1.1.0` с правильным APK внутри
+и неправильным тегом снаружи. Для ручного запуска параметры остались: если
+задать их в форме, они главнее.
+
+Тег релиза тоже строится из реально собранной версии: `v3.6.1` — значит
+`v3.6.1`, а не то, что было в форме.
 
 ### GitHub Actions
 
