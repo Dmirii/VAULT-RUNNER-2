@@ -578,6 +578,7 @@ cd android
 gradle assembleDebug                                  # тестовый APK (версия из build.gradle)
 gradle assembleRelease bundleRelease                  # release APK + AAB, версия из build.gradle
 gradle assembleRelease -PversionCode=31 -PversionName=3.6.1   # или задать явно
+node ../scripts/apk-version.js                        # что уедет в APK: 3.6.1 / 31
 ```
 
 Подпись release включается, если в окружении заданы:
@@ -588,6 +589,19 @@ gradle assembleRelease -PversionCode=31 -PversionName=3.6.1   # или зада�
 - `KEY_PASSWORD`.
 
 Без этих переменных собирается unsigned release; CI в этом случае публикует debug APK.
+
+В APK едут только те картинки из `assets/`, которые игра реально грузит (19
+файлов, ~2.5 МБ). Сырьё генератора `assets/*-raw.png`, референсы
+`hero-turnaround.png`/`agent-john.png` и мастер иконки `icon-source.png` из
+сборки исключены — раньше они попадали внутрь и раздували APK до 24.7 МБ при
+игре в 2.5 МБ. Проверить список без Gradle:
+
+```bash
+node scripts/check-apk-assets.js   # ok - apk assets: 19 files 2.5 MB, excluded 15 files 20.8 MB
+```
+
+CI после сборки падает, если APK стал больше 12 МБ, — значит в пакет снова
+просочилось сырьё.
 
 ### Версия сборки берётся из репозитория, а не из формы
 
@@ -600,6 +614,24 @@ gradle assembleRelease -PversionCode=31 -PversionName=3.6.1   # или зада�
 
 Тег релиза тоже строится из реально собранной версии: `v3.6.1` — значит
 `v3.6.1`, а не то, что было в форме.
+
+Что какая версия уедет в APK, видно локально, без сборки:
+
+```bash
+npm run apk              # 3.6.1 / 31
+```
+
+Скрипт падает, если `package.json` и `android/app/build.gradle` разошлись в
+версии: молча собрать «3.6.1 снаружи, 1.1.0 внутри» больше нельзя.
+
+### YAML проверяется до пуша, а не на GitHub
+
+Один незакавыченный `": "` в `run:` уронил весь workflow за 0 секунд без
+логов — GitHub просто не смог разобрать файл. Теперь `node
+scripts/check-workflow.js` парсит каждый файл из `.github/workflows` и
+ругается на job без шагов или шаг без имени; он же входит в `npm run check`.
+В CI этот скрипт запускается до сборки (с временно установленным `yaml`),
+поэтому сломанный workflow падает на понятной строке, а не красным крестом.
 
 ### GitHub Actions
 

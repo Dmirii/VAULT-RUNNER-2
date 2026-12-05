@@ -14,6 +14,16 @@ tasks.register('copyWebGame', Copy) {
         include 'favicon.svg'
         include 'js/**'
         include 'assets/**'
+        // Only the sheets the game actually loads go into the APK. assets/*-raw.png
+        // are the generator's sources (21 MB of them), hero-turnaround.png and
+        // agent-john.png are documentation, and icon-source.png is the master the
+        // launcher icon is baked from on the build machine — none of them is ever
+        // requested by index.html or js/. Shipping them made the APK 24.7 MB
+        // instead of ~3 MB.
+        exclude 'assets/*-raw.png'
+        exclude 'assets/hero-turnaround.png'
+        exclude 'assets/agent-john.png'
+        exclude 'assets/icon-source.png'
     }
     into(generatedAssetsDir)
     doFirst {

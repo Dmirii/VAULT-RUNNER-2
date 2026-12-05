@@ -4,7 +4,7 @@
   "private": true,
   "description": "VAULT RUNNER II: NEON PROTOCOL — 2.5D neon arcade runner (HTML5 canvas + Android WebView shell)",
   "scripts": {
-    "check": "node --check js/audio.js && node --check js/world.js && node --check js/runner-art.js && node --check js/game.js && node scripts/check-workflow.js",
+    "check": "node --check js/audio.js && node --check js/world.js && node --check js/runner-art.js && node --check js/game.js && node scripts/check-workflow.js && node scripts/check-apk-assets.js",
     "test": "node scripts/test-game.js",
     "apk": "node scripts/apk-version.js",
     "icons": "node scripts/export-icons.js"
