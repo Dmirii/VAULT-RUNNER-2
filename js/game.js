@@ -242,10 +242,17 @@
         }
         if (!clear) continue;
         player.x = (cx + 0.5) * TILE;
-        player.y = (ty - 1) * TILE;
+        // The body is centred on y, so standing on the top of tile `ty` means
+        // its centre is half a body above that tile's top edge -- plus the
+        // tile he stands IN. The old formula used (ty - 1) * TILE, which is a
+        // full tile too low: he came back from a fall inside the floor, where
+        // nothing draws him and the camera has already left.
+        player.y = ty * TILE - player.h / 2;
         player.vx = 0;
         player.vy = 0;
+        player.onGround = true;
         player.jumps = 0;
+        lastPlayerX = player.x;
         player.invuln = Math.max(player.invuln, 1.2);
         camera.x = Math.max(0, Math.min(level.width * TILE - viewW, player.x - viewW * 0.38));
         addFloater('ВЫТАЩИЛ', player.x, player.y - 56, '#39ff88');
@@ -256,12 +263,16 @@
       }
     }
     // Nothing solid within ten tiles (a long bridge of pits): stand him on the
-    // lane row rather than drop him again.
+    // lane row rather than drop him again. The feet go on the lane line, so the
+    // body centre is half a body above it -- the same anchor bug as above.
     player.x = px;
-    player.y = laneY;
+    player.y = laneY - player.h / 2;
     player.vx = 0;
     player.vy = 0;
+    player.onGround = true;
+    player.jumps = 0;
     player.invuln = Math.max(player.invuln, 1.2);
+    lastPlayerX = player.x;
   }
 
   function say(kind) {
@@ -1497,6 +1508,14 @@
     }
     if (sectorBanner > 0) sectorBanner = Math.max(0, sectorBanner - dt);
 
+    // A card opened while the runner was in the air used to freeze him there, and
+    // three seconds later he landed in the same pit the jump was clearing -- the
+    // "the card dropped me" bug. He is now put down on the nearest floor BEFORE
+    // the card freezes anything, so what the player sees frozen is a runner
+    // standing, not a runner hanging.
+    if (preamble && preamble.t < dt * 1.5) {
+      if (!floorUnder(p)) setDownOnFloor(p);
+    }
     // The preamble holds the world: he stops, the place is named, then he goes
     // on. Nothing the player owns moves while the card is up.
     if (preamble) {
@@ -2432,23 +2451,33 @@
     return false;
   }
 
+  // Put his feet on a floor. The body is centred on y, so the top of the tile he
+  // stands on IS the answer: y = tileTop - h/2. The version before this one
+  // subtracted a further half tile, which planted him inside the platform -- no
+  // sprite, no floor, and the camera already moving. Nearest first, forward
+  // before backward, and never a tile he cannot stand in.
   function setDownOnFloor(p) {
-    const feet = (p.y + p.h / 2) / TILE;
+    const feetRow = Math.round((p.y + p.h / 2) / TILE);
     const tx = Math.floor(p.x / TILE);
+    const stand = (cx, ty) => {
+      if (cx < 1 || cx >= level.width - 1 || ty < 1 || ty >= level.rows) return false;
+      if (!solidAt(cx, ty)) return false;
+      if (solidAt(cx, ty - 1) || solidAt(cx, ty - 2)) return false;
+      p.x = (cx + 0.5) * TILE;
+      p.y = ty * TILE - p.h / 2;
+      p.vx = 0;
+      p.vy = 0;
+      p.onGround = true;
+      p.jumps = 0;
+      p.coyote = 0.1;
+      lastPlayerX = p.x;
+      return true;
+    };
+    if (stand(tx, feetRow)) return true;
     for (let d = 1; d <= 12; d++) {
       for (const dir of [p.dir >= 0 ? 1 : -1, p.dir >= 0 ? -1 : 1]) {
-        const cx = tx + d * dir;
-        for (let ty = Math.ceil(feet - 0.02); ty < level.rows; ty++) {
-          if (!solidAt(cx, ty)) continue;
-          p.x = (cx + 0.5) * TILE;
-          p.y = (ty - 1) * TILE - p.h / 2 + TILE / 2;
-          p.vx = 0;
-          p.vy = 0;
-          p.onGround = true;
-          p.jumps = 0;
-          p.coyote = 0.1;
-          lastPlayerX = p.x;
-          return true;
+        for (let ty = Math.max(1, feetRow - 1); ty < level.rows; ty++) {
+          if (stand(tx + d * dir, ty)) return true;
         }
       }
     }
@@ -2494,8 +2523,9 @@
       p.vy = resume.vy;
     }
     lastPlayerX = p.x;
-    const drifting = Math.abs(p.vx) < 140 && !p.onGround;
-    if (drifting && !floorUnder(p)) setDownOnFloor(p);
+    // A card that is skipped or expires is not a licence to hover: if he is
+    // standing on nothing, he is put down. Fast or slow, either way.
+    if (!p.onGround && !floorUnder(p)) setDownOnFloor(p);
   }
 
   function drawPreambleCard(alpha) {

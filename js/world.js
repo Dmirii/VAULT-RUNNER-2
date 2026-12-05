@@ -208,8 +208,13 @@ window.VRWorld = (function () {
     while (tx < LEVEL_WIDTH_TILES - 16) {
       const r = rnd();
       if (r < 0.34) {
+        // Higher ledges exist, but the jump has to reach them from the floor:
+        // a running jump is 2.9 tiles and a double jump 5.4, so 3-4 tiles up is
+        // comfortable and 5 is a double jump with no margin. Five-tile ledges
+        // used to sit under the ceiling too, which left the runner as a head-
+        // bump target when he tried to climb them from the low ground.
         const len = 2 + ((rnd() * 4) | 0);
-        const baseY = GROUND_ROW - (3 + ((rnd() * 3) | 0));
+        const baseY = GROUND_ROW - (3 + ((rnd() * 2) | 0));
         for (let i = 0; i < len; i++) set(tx + i, baseY, 2);
         // A reward at the far end of the ledge instead of a row of coins along
         // it: the pickup marks the destination, the route stays readable.
@@ -479,6 +484,34 @@ window.VRWorld = (function () {
         lights: kind === 'lamp' || kind === 'terminal',
         seed: rnd() * 1000
       });
+    }
+
+    // --- the sector borders are thresholds, not cliffs ---------------------
+    // Where the level changes its name, the runner must not be fighting the
+    // geometry. A staircase and a shelf that both reached the ceiling, with a
+    // pit right behind them, made the border a wall with a view: the player had
+    // to climb out of a low spot and could not. So every border gets a flat,
+    // air-cleared threshold on BOTH sides -- no shelf over the head, no step at
+    // the line, nothing to jump onto because nothing needs jumping over.
+    for (let si = 1; si < SECTORS.length; si++) {
+      const edge = SECTORS[si].from;
+      const from = Math.max(18, edge - 8);
+      // wide enough on the far side that whatever the generator built there
+      // (and whatever it built a step of) is gone too -- a stair inside the new
+      // sector is a wall at the first tile of it
+      const to = Math.min(LEVEL_WIDTH_TILES - 16, edge + 9);
+      for (let col = from; col <= to; col++) {
+        // the road itself must be there: a threshold cannot be a bridge
+        for (let ty = GROUND_ROW; ty < ROWS; ty++) set(col, ty, 1);
+        // clear everything from the lane up to the sky
+        for (let ty = 1; ty < GROUND_ROW; ty++) set(col, ty, 0);
+      }
+      // nothing left floating in the cleared box either
+      for (let i = collectibles.length - 1; i >= 0; i--) {
+        const c = collectibles[i];
+        const tx = Math.floor(c.x / TILE);
+        if (tx >= from && tx <= to && c.y < (GROUND_ROW - 1) * TILE) collectibles.splice(i, 1);
+      }
     }
 
     // --- sector-specific opposition ---------------------------------------
