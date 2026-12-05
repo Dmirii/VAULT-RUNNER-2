@@ -1619,6 +1619,66 @@ try {
     assert.strictEqual(el.getContext('2d').globalAlpha, 1, 'a painted tablet frame is clean');
   }
 
+  // --- landscape is its own layout -----------------------------------------
+  // Portrait is roomy: 23 tiles of world height and a corner for every control.
+  // A phone held sideways has ~390 px of height, an 11-tile window, and two
+  // thumbs on the bottom third. So the layout there is computed from the SHORT
+  // side, the small verbs sit in a row above the big ones rather than stacked
+  // into the middle of the screen, and the HUD collapses to two corner columns.
+  {
+    const land = boot();
+    const g = land.VRGame;
+    const el = land.document.getElementById('game');
+    land.getComputedStyle = () => ({ getPropertyValue: () => '0px' });
+    // This is a phone: ask the debug handle for the touch state, which is what
+    // the browser's `ontouchstart` detection does on a real device.
+    g.touch();
+    g.start();
+    const sizes = [[844, 390], [780, 360], [926, 428]];
+    for (const [w, h] of sizes) {
+      g.resize(w, h);
+      const L = g.touchLayout();
+      const tag = w + 'x' + h;
+      assert(L.landscape === true, tag + ' is recognised as landscape');
+      assert(L.y + L.r <= h, tag + ': the jump pad fits inside the screen');
+      assert(L.stickX - L.r > 0 && L.jumpX + L.r <= w, tag + ': the controls are on the screen');
+      // the five thumb targets are five different targets. The buttons only
+      // exist as hit boxes once a frame has drawn them, so paint one first --
+      // the browser does exactly this before a thumb arrives.
+      land.__frame(7200 + w);
+      el.pointer('pointerdown', 1, 1, 90); el.pointer('pointerup', 1, 1, 90);
+      // A frame after the resize has to have PAINTED the touch controls for the
+      // hit boxes to exist; if the state is not "playing" only the HUD draws.
+      assert.strictEqual(g.state(), 'playing', tag + ': the run is live while the layout is checked');
+      assert.strictEqual(g.hitAt(L.jumpX, L.y), 'jump', tag + ': the painted jump pad matches the layout');
+      assert.strictEqual(g.hitAt(L.stickX, L.stickY), null, tag + ': the stick has no button under it');
+      assert.strictEqual(g.hitAt(L.jumpX, L.y), 'jump',
+        tag + ': jump is where it says (jump ' + Math.round(L.jumpX) + ',' + Math.round(L.y) +
+        ', r ' + Math.round(L.r) + ', h ' + h + ', got ' + g.hitAt(L.jumpX, L.y) +
+        ', layout ' + JSON.stringify(g.touchLayout()).slice(0, 200) + ')');
+      assert.strictEqual(g.hitAt(L.fireX, L.fireY), 'fire', tag + ': fire is where it says');
+      assert.strictEqual(g.hitAt(L.focusX, L.focusY), 'focus', tag + ': focus is where it says');
+      assert.strictEqual(g.hitAt(L.dodgeX, L.dodgeY), 'dodge', tag + ': dodge is where it says');
+      // the small verbs sit above the big ones, one over each column, never in
+      // the middle of the play area
+      assert(L.focusY < L.y && L.dodgeY < L.fireY, tag + ': the small verbs are above the big ones');
+      assert(Math.abs(L.focusX - L.jumpX) < L.r, tag + ': focus sits over jump');
+      assert(Math.abs(L.dodgeX - L.fireX) < L.r, tag + ': dodge sits over fire');
+      assert(L.focusY - L.focusR > h * 0.4, tag + ': nothing is left in the middle of the road');
+      // the runner is framed lower, so the play area above him has room
+      const p = g.player();
+      for (let f = 0; f < 40; f++) { p.invuln = 1e9; g.tick(1 / 60); }
+      const sp = g.screenPos();
+      assert(sp.y < h * 0.66, tag + ': the runner sits lower on a wide screen (' + Math.round(sp.y) + '/' + h + ')');
+      land.__frame(7000 + w);
+    }
+    // and portrait is untouched by any of it
+    g.resize(390, 844);
+    const P = g.touchLayout();
+    assert(!P.landscape, 'a portrait phone is not landscape');
+    assert(P.focusY < P.y && P.dodgeY < P.y, 'portrait keeps its corner stack');
+  }
+
   // --- the frame is drawn, and the canvas comes back clean ------------------
   // Rendering is not optional: a restore without its save does not crash, it
   // just paints the rest of the run somewhere else. The report that started this

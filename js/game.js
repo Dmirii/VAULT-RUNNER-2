@@ -2123,8 +2123,14 @@
       targetX = targetX * 0.25 + fovX * 0.75;
     }
     camera.x += (targetX - camera.x) * Math.min(1, dt * 5.5);
+    // Where the runner sits on the screen, as a fraction of its height. In
+    // portrait he is a little above the middle and the road fills the rest; in
+    // landscape he drops to 0.62, because the bottom of the screen is under the
+    // thumbs and the top is where the platforms and the drones are. Same
+    // framing idea, different proportions for a different shape of window.
     const worldH = ch / scale;
-    const targetY = Math.max(-420, Math.min(120, p.y - worldH * 0.68));
+    const anchor = cw > ch ? 0.6 : 0.68;
+    const targetY = Math.max(-420, Math.min(120, p.y - worldH * anchor));
     camera.y += (targetY - camera.y) * Math.min(1, dt * 4);
   }
 
@@ -4278,6 +4284,12 @@
   function drawHUD() {
     const pad = Math.max(14, cw * 0.025);
     const top = pad;
+    // A phone held sideways has ~390 px of height and two thumbs on the bottom
+    // third of it. The HUD there is two short columns hugging the corners: the
+    // counters collapse to one glyph line, the record line goes, and the
+    // weapon chip moves into the top-right column where there is room. What
+    // stays is what a runner reads mid-jump: HP, focus, gun, ammo, score.
+    const compact = ch < 470;
     const track = A.getTrackInfo();
 
     if (sectorBanner > 0) {
@@ -4315,6 +4327,26 @@
       if (i === TAIL_MAX - 1 && tail >= TAIL_MAX) ctx.fillStyle = '#ff4d5a';
       ctx.fillRect(pad + 44 + i * 11, tailY - 4, 8, 7);
     }
+    if (compact) {
+      // one line for the three counters, with the score, at the top of the
+      // column: in landscape the lower half belongs to the road and the thumbs
+      text('СЧЁТ ' + score, pad, top + 100, 12, '#d7f5e1', 'left', 800);
+      ctx.save();
+      if (scorePop > 0.02) ctx.translate(0, -scorePop * 2);
+      text('₵' + coins + ' ◆' + gems + ' ✚' + echoes + '  ' + taken + '/' + takenTotal,
+        pad, top + 115, 10, '#ffb84d', 'left', 700);
+      ctx.restore();
+      if (god) {
+        const gy = top + 130;
+        ctx.fillStyle = 'rgba(57,255,136,0.12)';
+        roundRect(pad, gy - 10, 112, 16, 3);
+        ctx.fill();
+        text('РЕЖИМ БОГА', pad + 6, gy, 8, '#39ff88', 'left', 800);
+      }
+      drawHudRight(compact);
+      if (touch.enabled) drawTouchControls();
+      return;
+    }
     text('СЧЁТ ' + score, pad, top + 108, 13, '#d7f5e1', 'left', 800);
     // The counters pop when something lands in them: a number that only ever
     // changes silently is a number nobody looks at.
@@ -4342,6 +4374,18 @@
       text('рекорд не пишется', pad + 7, gy + 12, 7, '#5f8a70', 'left', 600);
     }
 
+    drawHudRight(compact);
+
+    if (touch.enabled) drawTouchControls();
+  }
+
+  // The right-hand column of the HUD. Split out so the compact (landscape
+  // phone) layout can draw it without repeating the whole HUD: same content,
+  // same place, fewer lines.
+  function drawHudRight(compact) {
+    const pad = Math.max(14, cw * 0.025);
+    const top = pad;
+    const track = A.getTrackInfo();
     text(track.code + ' · ' + track.name, cw - pad, top + 10, 11, '#9ce6b8', 'right', 700);
     const sector = currentSector();
     text(sector.name, cw - pad, top + 28, 10, '#76a686', 'right', 700);
@@ -4388,8 +4432,9 @@
     // Centre status line. On narrow phones the left HUD block reaches nearly
     // to the middle of the screen, so the label drops below it instead of
     // colliding with the HP bar and the track name.
-    const wideHud = cw >= 640;
-    const statusY = top + (wideHud ? 20 : 156);
+    const wideHud = cw >= 640 && !compact;
+    const statusY = compact ? 0 : top + (wideHud ? 20 : 156);
+    if (compact) return;
     if (player.matrix) {
       text('◉ ЦИФРОВОЙ ФОКУС · 0.30×', cw / 2, statusY, wideHud ? 14 : 12, '#63f5d2', 'center', 900);
     } else if (player.dodge > 0) {
@@ -4405,8 +4450,6 @@
       // to learn Shift+↓ from.
       text(cw >= 520 ? 'SHIFT+↓ / СВАЙП — УКЛОНЕНИЕ' : 'СВАЙП ↓ — УКЛОНЕНИЕ', cw / 2, statusY, wideHud ? 10 : 9, 'rgba(156,230,184,0.65)', 'center', 700);
     }
-
-    if (touch.enabled) drawTouchControls();
   }
 
   // Weapon + ammo, directly under the bars: the loadout has to be readable at a
@@ -4457,9 +4500,16 @@
   // the left/right insets too, so nothing hides under a home bar or a rounded
   // edge on a phone held in portrait.
   function touchLayout() {
-    // 44 px is the smallest thing a thumb hits reliably; the phone case lands
-    // at ~78 px across, which is the size of a real gamepad face button.
-    const r = Math.max(38, Math.min(52, cw * 0.1));
+    // Landscape is the cramped case: 390 px of height, and the bottom third is
+    // under the thumbs. The radius follows the SHORT side there, not the width,
+    // or a wide phone gets tablet-sized buttons stacked over the road.
+    const shortSide = Math.min(cw, ch);
+    const landscape = cw > ch;
+    // 44 px is the smallest thing a thumb hits reliably; the portrait phone
+    // lands at ~78 px across, which is the size of a real gamepad face button.
+    const r = landscape
+      ? Math.max(32, Math.min(46, shortSide * 0.115))
+      : Math.max(38, Math.min(52, cw * 0.1));
     const pad = Math.max(16, safeInsetBottom + 12);
     const y = ch - r - pad;
     const jumpX = cw - r - Math.max(18, safeInsetRight + 10);
@@ -4472,12 +4522,19 @@
       fireX: fireX,
       fireY: y - r * 0.18,
       fireR: r * 0.9,
-      focusX: cornerX - r * 0.62,
-      focusY: y - r * 2.5,
-      focusR: r * 0.72,
-      dodgeX: cornerX - r * 2.2,
-      dodgeY: y - r * 2.34,
-      dodgeR: r * 0.72,
+      // In landscape the two special verbs are ABOVE the jump pad in one row,
+      // not stacked between the fire button and the HUD: stacked, they sat at
+      // 200 px on a 390 px-tall screen, which is the middle of the play area.
+      focusR: landscape ? r * 0.6 : r * 0.72,
+      dodgeR: landscape ? r * 0.6 : r * 0.72,
+      // In landscape the two small verbs sit in a row ABOVE the two big ones,
+      // each over its own column: the thumb rolls up from jump to focus, from
+      // fire to dodge, and never has to find a button between two others.
+      dodgeX: landscape ? fireX : cornerX - r * 2.2,
+      dodgeY: landscape ? y - r * 1.85 : y - r * 2.34,
+      focusX: landscape ? jumpX : cornerX - r * 0.62,
+      focusY: landscape ? y - r * 1.85 : y - r * 2.5,
+      landscape: landscape,
       stickX: Math.max(20, safeInsetLeft + 16) + r * 1.15,
       stickY: y - r * 0.25
     };
@@ -5175,6 +5232,14 @@
       // What the game would press at this screen point: the same hit test the
       // pointer handler uses, so a layout bug is visible without guessing.
       hitAt: function (x, y) { return hitButton({ x: x, y: y }); },
+      // Every button the last painted frame left on screen, with its box: a
+      // layout bug is a mismatch between this and touchLayout().
+      drawnButtons: function () {
+        return buttons.map(function (b) {
+          return b.id + '@' + Math.round(b.x) + ',' + Math.round(b.y) + ' ' +
+            Math.round(b.w) + 'x' + Math.round(b.h);
+        }).join(' | ');
+      },
       // Resize is what reads the screen size and the safe-area insets, so a
       // test that changes them has to call it, like the browser's rotate does.
       resize: function (w, h) {
