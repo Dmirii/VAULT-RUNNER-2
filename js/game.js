@@ -3747,14 +3747,21 @@
             ctx.lineTo(e.dir * artH * 1.6, lensY + 2);
             ctx.stroke();
           }
+          // The lens glow ends here; the outer save (translate to the enemy)
+          // stays open for the shadow below. Only ONE restore belongs here: a
+          // second one unwound the world draw, and every frame after that was
+          // painted at the shifted origin -- the left column of the screen went
+          // black, the HUD moved, and the location card never appeared.
           ctx.restore();
           // A dim ground shadow tells the eye where it hangs above the deck.
-          ctx.restore();
-          ctx.save();
+          // No save here: this branch leaves the loop early, and the enemy's own
+          // save (the translate above) has to be closed before the `continue`,
+          // or the shadow's transform survives into the next frame.
           ctx.fillStyle = 'rgba(0,0,0,0.34)';
           ctx.beginPath();
           ctx.ellipse(p.x - e.dir * 3 * s, p.y + 15 * s, 9 * s, 2.2 * s, 0, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
           continue;
         }
         const w = e.w * s;
@@ -3886,6 +3893,9 @@
             ctx.closePath();
             ctx.fill();
           }
+          ctx.restore();
+          // The drone branch leaves the loop early, so the enemy's own save
+          // (the translate above) is closed here, not by the shared bottom line.
           ctx.restore();
           continue;
         }

@@ -19,6 +19,7 @@ function makeContext2d() {
   const gradient = { addColorStop() {} };
   const base = {
     fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
+    globalCompositeOperation: 'source-over', imageSmoothingEnabled: true,
     font: '', textAlign: 'left', textBaseline: 'alphabetic',
     shadowColor: 'transparent', shadowBlur: 0, lineCap: 'butt', lineJoin: 'miter',
     createLinearGradient() { return gradient; },
@@ -34,12 +35,84 @@ function makeContext2d() {
   });
 }
 
+// A canvas context that knows when the code leaves it transformed. Every draw
+// call in the game is expected to restore what it saves; a single unbalanced
+// restore unwinds the world draw and the whole frame is painted at a shifted
+// origin -- the left of the screen goes black, the HUD slides, the location card
+// never shows up. That is invisible to a headless run that never calls draw(),
+// so the smoke test renders real frames on a counting context.
+function makeBalanceContext2d() {
+  const inner = makeContext2d();
+  const state = { depth: 0, max: 0, underflows: [] };
+  // The headless context has no matrix of its own, so the balance context keeps
+  // one: save/restore snapshot it, the transform calls move it, and a test can
+  // ask what the frame left behind. Only the affine part matters here.
+  const identity = () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+  let m = identity();
+  const stackM = [];
+  const mul = (n) => {
+    const r = {};
+    r.a = m.a * n.a + m.c * n.b;
+    r.b = m.b * n.a + m.d * n.b;
+    r.c = m.a * n.c + m.c * n.d;
+    r.d = m.b * n.c + m.d * n.d;
+    r.e = m.a * n.e + m.c * n.f + m.e;
+    r.f = m.b * n.e + m.d * n.f + m.f;
+    m = r;
+  };
+  const set = (n) => { m = { a: n.a, b: n.b, c: n.c, d: n.d, e: n.e, f: n.f }; };
+  const where = () => {
+    const line = (new Error().stack || '').split('\n').filter(l => l.indexOf('test-game.js') < 0)[1] || '';
+    return line.trim().replace(/^at /, '');
+  };
+  const proxied = new Proxy(inner, {
+    get(t, k) {
+      if (k === '__state') return state;
+      if (k === 'getTransform') return function () { return { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e, f: m.f }; };
+      if (k === 'setTransform') return function (a, b, c, d, e, f) {
+        if (typeof a === 'object') set(a); else set({ a: a, b: b, c: c, d: d, e: e, f: f });
+        t.setTransform(a, b, c, d, e, f);
+      };
+      if (k === 'translate') return function (x, y) { mul({ a: 1, b: 0, c: 0, d: 1, e: x || 0, f: y || 0 }); if (t.translate) t.translate(x, y); };
+      if (k === 'scale') return function (x, y) { mul({ a: x, b: 0, c: 0, d: y === undefined ? x : y, e: 0, f: 0 }); if (t.scale) t.scale(x, y); };
+      if (k === 'rotate') return function (r) {
+        mul({ a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), e: 0, f: 0 });
+        if (t.rotate) t.rotate(r);
+      };
+      // A real canvas restores the whole drawing state on restore(), not just
+      // the matrix: alpha, blend mode, styles. The headless stub has no state of
+      // its own, so the balance context keeps the ones the frame must hand back.
+      if (k === 'save') return function () {
+        state.depth++;
+        if (state.depth > state.max) state.max = state.depth;
+        stackM.push({ m: m, alpha: t.globalAlpha, gco: t.globalCompositeOperation });
+        t.save();
+      };
+      if (k === 'restore') return function () {
+        state.depth--;
+        if (state.depth < 0) { state.underflows.push(where()); state.depth = 0; }
+        const top = stackM.length ? stackM.pop() : { m: identity(), alpha: 1, gco: 'source-over' };
+        m = top.m;
+        t.globalAlpha = top.alpha;
+        t.globalCompositeOperation = top.gco;
+        t.restore();
+      };
+      const v = t[k];
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+    set(t, k, v) { t[k] = v; return true; }
+  });
+  return proxied;
+}
+
 function makeSandbox(sharedStore) {
   const store = sharedStore || new Map();
   const listeners = new Map();
+  const balance = makeBalanceContext2d();
   const canvas = {
     width: 0, height: 0, style: {},
-    getContext() { return makeContext2d(); },
+    getContext() { return balance; },
+    __balance: balance.__state,
     getBoundingClientRect() { return { left: 0, top: 0, width: 960, height: 540 }; },
     addEventListener() {}, removeEventListener() {}, setPointerCapture() {}
   };
@@ -47,7 +120,9 @@ function makeSandbox(sharedStore) {
     console, Math, Date, JSON, parseInt, parseFloat, isNaN,
     setTimeout, clearTimeout, setInterval, clearInterval,
     performance: { now: () => Date.now() },
-    requestAnimationFrame() { return 1; },
+    // The frame loop schedules itself; keep the callback so a test can paint
+    // real frames instead of only ticking the simulation.
+    requestAnimationFrame(cb) { sandbox.__frame = cb; return 1; },
     cancelAnimationFrame() {},
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -78,6 +153,10 @@ function makeSandbox(sharedStore) {
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
+  // The counting context and the real canvas, so the render check can look at
+  // the state the game actually left behind.
+  sandbox.__canvasBalance = balance.__state;
+  sandbox.__canvasBalance.ctx = canvas.getContext('2d');
   sandbox.addEventListener = (type, fn) => {
     if (!listeners.has(type)) listeners.set(type, []);
     listeners.get(type).push(fn);
@@ -1347,6 +1426,96 @@ try {
   if (e && e.code === 'MODULE_NOT_FOUND') iconDrift = 'skipped (no @napi-rs/canvas)';
   else throw e;
 }
+
+  // --- the frame is drawn, and the canvas comes back clean ------------------
+  // Rendering is not optional: a restore without its save does not crash, it
+  // just paints the rest of the run somewhere else. The report that started this
+  // was "the hero was not drawn, then the HUD slid across the screen and the
+  // sector card never appeared" -- one unbalanced restore in the enemy draw, and
+  // every later frame was off. So the smoke test paints real frames through the
+  // real frame loop and checks the context after each one.
+  {
+    if (!sandbox.__frame) throw new Error('the frame loop schedules itself');
+    // The balance state of THIS sandbox's canvas: other boots in the suite get
+    // their own, and a leak in this frame loop must not be judged by another.
+    const bal = sandbox.__canvasBalance;
+    const clean = (label) => {
+      assert.strictEqual(bal.depth, 0, 'the canvas is left untransformed after ' + label);
+      assert.strictEqual(bal.underflows.length, 0, 'no restore without a save (' + (bal.underflows[0] || '') + ')');
+      const m = bal.ctx.getTransform();
+      assert(Math.abs(m.a - 1) < 1e-6 && Math.abs(m.b) < 1e-6 && Math.abs(m.c) < 1e-6 &&
+        Math.abs(m.d - 1) < 1e-6 && Math.abs(m.e) < 1e-6 && Math.abs(m.f) < 1e-6,
+        'the canvas transform is back to its own scale after ' + label);
+      assert.strictEqual(bal.ctx.globalAlpha, 1, 'the canvas alpha is back to 1 after ' + label);
+      assert.strictEqual(bal.ctx.globalCompositeOperation, 'source-over',
+        'the blend mode is back to normal after ' + label + ' (it is ' + bal.ctx.globalCompositeOperation + ')');
+    };
+    let clock = 1000;
+    const paint = (label) => {
+      bal.depth = 0;
+      clock += 16;
+      sandbox.__frame(clock);
+      clean(label);
+    };
+    // The leak lived in the branch that draws an *illustrated* enemy: a sprite
+    // frame plus its lens glow. Headless the PNGs never decode, so that branch
+    // only runs when art reports itself ready -- which is exactly the browser
+    // case. Pretend the sheets are in, then stand next to every enemy type.
+    const art = sandbox.RunnerArt;
+    const realEnemyReady = art.enemyReady;
+    const realDrawEnemy = art.drawEnemy;
+    art.enemyReady = function () { return true; };
+    art.drawEnemy = function () { return true; };
+
+    game.start();
+    const runner = game.player();
+    for (let f = 0; f < 4; f++) {
+      runner.invuln = 1e9;
+      paint('the opening frames');
+    }
+    // Each enemy type gets its own painted frames: every branch of drawEnemies
+    // has its own save, and one of them used to hand the canvas back crooked.
+    const kinds = Array.from(new Set(level.enemies.map(e => e.type)));
+    assert(kinds.length >= 3, 'the level still fields several enemy types');
+    for (const kind of kinds) {
+      const foe = level.enemies.filter(e => e.type === kind && e.alive !== false)[0];
+      if (!foe) continue;
+      game.menu();
+      game.start();
+      const near = game.player();
+      near.x = foe.x - 40;
+      near.y = foe.y - 20;
+      near.invuln = 1e9;
+      for (let f = 0; f < 3; f++) {
+        near.invuln = 1e9;
+        game.tick(1 / 60);
+        paint('an illustrated ' + kind);
+      }
+    }
+    art.enemyReady = realEnemyReady;
+    art.drawEnemy = realDrawEnemy;
+    // Walk into the border so the location card is on screen while painting: the
+    // card is drawn last, and it was the thing that stopped appearing.
+    game.menu();
+    game.start();
+    const walker = game.player();
+    walker.x = sectors[1].from * 48 - 3 * 48;
+    walker.y = (level.groundRow - 1) * 48;
+    walker.invuln = 1e9;
+    game.hold('right', true);
+    let cardSeen = false;
+    for (let f = 0; f < 240 && !cardSeen; f++) {
+      walker.invuln = 1e9;
+      walker.jumpBuffer = walker.onGround ? 0.14 : walker.jumpBuffer;
+      game.tick(1 / 60);
+      paint('walking into the second sector');
+      cardSeen = !!game.preamble();
+    }
+    game.hold('right', false);
+    assert(cardSeen, 'the location card opens on foot across the border');
+    // and it is drawn: a card on screen for a whole second of frames
+    for (let f = 0; f < 8; f++) paint('the location card');
+  }
 
   process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');
 }
