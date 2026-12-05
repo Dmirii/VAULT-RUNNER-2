@@ -38,6 +38,7 @@
   let dpr = 1;
   let scale = 1;
   let viewW = 960;
+
   let vignetteCanvas = null;
   let vignetteKey = '';
   let focusFx = 0;
@@ -340,17 +341,34 @@
     ? (window.VRWorld.PARTS[1] || {}).gas || 'NEON'
     : 'NEON';
   let buttons = [];
-  let touch = { left: false, right: false, jump: false, fire: false, focus: false, dodge: false };
+  let touch = {
+    left: false, right: false, jump: false, fire: false, focus: false, dodge: false, down: false
+  };
+  // The left half of a phone screen is not two buttons, it is a thumb. One
+  // floating stick: press anywhere on that side and the ring appears under the
+  // finger, so nothing has to be aimed at. Pull right to run, back to slow down
+  // and turn, down to slide. This replaces the left/right pair -- not with a
+  // single "forward/back" toggle, which would make "stop now" a two-tap idea,
+  // but with one control that is analog and always under the thumb.
+  const stick = { id: null, active: false, ox: 0, oy: 0, dx: 0, dy: 0, r: 60 };
+  let safeInsetBottom = 0;
+  let safeInsetLeft = 0;
+  let safeInsetRight = 0;
   let keys = Object.create(null);
   const activePointers = new Map();
 
-  function syncTouch() {
+  function touchIdle() {
     touch.left = false;
     touch.right = false;
     touch.jump = false;
     touch.fire = false;
     touch.focus = false;
     touch.dodge = false;
+    touch.down = false;
+  }
+
+  function syncTouch() {
+    touchIdle();
     activePointers.forEach(function (id) {
       if (id === 'left') touch.left = true;
       else if (id === 'right') touch.right = true;
@@ -358,7 +376,18 @@
       else if (id === 'fire') touch.fire = true;
       else if (id === 'focus') touch.focus = true;
       else if (id === 'dodge') touch.dodge = true;
+      else if (id === 'down') touch.down = true;
     });
+    // The stick is analog where it matters and binary where the physics is:
+    // past the deadzone it is a direction, and a drag down is a slide. It is
+    // read after the buttons so a held stick and a held button cannot fight.
+    if (stick.active) {
+      const dead = 0.22;
+      if (stick.dx < -dead) touch.left = true;
+      else if (stick.dx > dead) touch.right = true;
+      if (stick.dy > 0.55) touch.down = true;
+      if (stick.dy < -0.7) touch.jump = true;
+    }
   }
 
   // --- persistence ---------------------------------------------------------
@@ -422,6 +451,23 @@
   function resize() {
     cw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 960);
     ch = Math.max(360, window.innerHeight || document.documentElement.clientHeight || 540);
+    // The thumb controls must clear the home-gesture bar and the rounded
+    // corners. index.html exposes env(safe-area-inset-*) as CSS variables; the
+    // ones that matter here are the bottom (buttons) and the left/right
+    // (wrap-around phones). Reading them is best-effort: a browser without
+    // env() reports 0 and the old fixed margin stays.
+    safeInsetBottom = 0;
+    try {
+      const cs = window.getComputedStyle && window.getComputedStyle(document.documentElement);
+      if (cs) {
+        const b = parseFloat(cs.getPropertyValue('--sab')) || 0;
+        const l = parseFloat(cs.getPropertyValue('--sal')) || 0;
+        const rr = parseFloat(cs.getPropertyValue('--sar')) || 0;
+        safeInsetBottom = Math.max(0, Math.min(60, b));
+        safeInsetLeft = Math.max(0, Math.min(60, l));
+        safeInsetRight = Math.max(0, Math.min(60, rr));
+      }
+    } catch (e) { /* no computed style, no insets */ }
     // Mobile WebView budget from VAULT RUNNER part 1.
     dpr = Math.min(1.35, window.devicePixelRatio || 1);
     canvas.width = Math.round(cw * dpr);
@@ -1556,7 +1602,7 @@
 
     const left = keys.ArrowLeft || keys.KeyA || touch.left;
     const right = keys.ArrowRight || keys.KeyD || touch.right;
-    const down = keys.ArrowDown || keys.KeyS || touch.dodge;
+    const down = keys.ArrowDown || keys.KeyS || touch.down;
     const wantDuck = down && p.onGround && !focusActive;
     p.ducking = !!wantDuck;
     p.sliding = !!wantDuck && Math.abs(p.vx) > 140;
@@ -1597,6 +1643,10 @@
       tryJump();
       p.jumpBuffer = 0;
     }
+    // Holding the fire button fires, at the weapon's own rate. A phone thumb
+    // cannot tap out a 0.22 s cooldown, and a weapon you have to tap is a
+    // weapon that shoots once while the drone lines up a second shot.
+    if (touch.fire) fire();
 
     const wasGround = p.onGround;
     const fallSpeed = p.vy;
@@ -4161,9 +4211,11 @@
   // breathing and blinking, with a one-line remark when something happens.
   function drawHeroChip() {
     if (!window.RunnerArt || !window.RunnerArt.heroBustReady) return false;
-    // The touch HUD owns the bottom of the screen on phones, so the chip is a
-    // wide-screen companion; the opening card introduces him everywhere.
-    if (touch.enabled && cw < 700) return false;
+    // The bottom of a touch screen belongs to the thumbs: the stick lives in the
+    // lower-left corner, which is exactly where the chip sits. On a phone it was
+    // already hidden; on a tablet it now is too. The opening card introduces him
+    // everywhere, and he is on the screen anyway.
+    if (touch.enabled) return false;
     const pad = Math.max(12, cw * 0.02);
     const wide = ch >= 480;
     const chipH = wide ? 118 : 84;
@@ -4344,7 +4396,13 @@
       text('◉ УКЛОНЕНИЕ · 0.16×', cw / 2, statusY, wideHud ? 14 : 12, '#38e8ff', 'center', 900);
     } else if (player.dodgeCooldown > 0) {
       text('УКЛОНЕНИЕ ' + player.dodgeCooldown.toFixed(1), cw / 2, statusY, wideHud ? 11 : 10, '#76a686', 'center', 700);
-    } else if (player.focus >= 22) {
+      // On a touch screen the stick and the buttons are on the screen already,
+      // so this line is only for a keyboard or a mouse.
+    } else if (player.focus >= 22 && !touch.enabled) {
+      // A hint is only worth the pixels when the control is not on screen. On a
+      // phone the stick and the labelled buttons ARE the instructions, and the
+      // menu line said the same thing a second ago; a keyboard has nowhere else
+      // to learn Shift+↓ from.
       text(cw >= 520 ? 'SHIFT+↓ / СВАЙП — УКЛОНЕНИЕ' : 'СВАЙП ↓ — УКЛОНЕНИЕ', cw / 2, statusY, wideHud ? 10 : 9, 'rgba(156,230,184,0.65)', 'center', 700);
     }
 
@@ -4387,18 +4445,84 @@
     ctx.restore();
   }
 
+  // The thumb layout, built around the hands rather than the keyboard.
+  //
+  // Left: one floating stick in the lower-left quadrant -- no buttons to find,
+  // the ring appears wherever the thumb lands. Right: a fat jump pad under the
+  // thumb, fire just above the reach of it, and the two "special" verbs (focus
+  // and dodge) tucked into the corner as small, clearly-labelled taps. Fire is
+  // held, not tapped: the update loop repeats it at the weapon's own rate.
+  //
+  // Everything is lifted by the safe-area inset, and the corner buttons respect
+  // the left/right insets too, so nothing hides under a home bar or a rounded
+  // edge on a phone held in portrait.
+  function touchLayout() {
+    // 44 px is the smallest thing a thumb hits reliably; the phone case lands
+    // at ~78 px across, which is the size of a real gamepad face button.
+    const r = Math.max(38, Math.min(52, cw * 0.1));
+    const pad = Math.max(16, safeInsetBottom + 12);
+    const y = ch - r - pad;
+    const jumpX = cw - r - Math.max(18, safeInsetRight + 10);
+    const fireX = jumpX - r * 2.15;
+    const cornerX = cw - Math.max(22, safeInsetRight + 14);
+    return {
+      r: r,
+      y: y,
+      jumpX: jumpX,
+      fireX: fireX,
+      fireY: y - r * 0.18,
+      fireR: r * 0.9,
+      focusX: cornerX - r * 0.62,
+      focusY: y - r * 2.5,
+      focusR: r * 0.72,
+      dodgeX: cornerX - r * 2.2,
+      dodgeY: y - r * 2.34,
+      dodgeR: r * 0.72,
+      stickX: Math.max(20, safeInsetLeft + 16) + r * 1.15,
+      stickY: y - r * 0.25
+    };
+  }
+
   function drawTouchControls() {
-    const r = Math.max(34, Math.min(52, cw * 0.065));
-    const y = ch - r - 22;
-    const leftX = 24 + r;
-    const rightX = leftX + r * 2.4;
-    buttonCircle('left', '◀', leftX, y, r, touch.left);
-    buttonCircle('right', '▶', rightX, y, r, touch.right);
-    const jumpX = cw - 24 - r;
-    buttonCircle('jump', '↑', jumpX, y, r, touch.jump);
-    buttonCircle('fire', '●', jumpX - r * 2.3, y, r * 0.82, touch.fire);
-    buttonCircle('focus', '◈', cw - 24 - r * 0.9, y - r * 2.05, r * 0.72, touch.focus);
-    buttonCircle('dodge', '⤨', cw - 24 - r * 2.7, y - r * 1.9, r * 0.72, touch.dodge);
+    const L = touchLayout();
+    drawStick(L);
+    buttonCircle('jump', '↑', L.jumpX, L.y, L.r, touch.jump);
+    buttonCircle('fire', '●', L.fireX, L.fireY, L.fireR, touch.fire);
+    buttonCircle('focus', '◈', L.focusX, L.focusY, L.focusR, touch.focus);
+    buttonCircle('dodge', '⤨', L.dodgeX, L.dodgeY, L.dodgeR, touch.dodge);
+  }
+
+  // Base ring plus a knob that follows the finger. When the stick is idle the
+  // ring sits in its home spot with the arrows showing what it does; when it is
+  // held the ring jumps under the thumb, because that is where the thumb is.
+  function drawStick(L) {
+    const st = stick.active ? stick : { ox: L.stickX, oy: L.stickY, dx: 0, dy: 0 };
+    const R = stick.active ? Math.max(52, L.r * 1.35) : L.r * 1.25;
+    const kx = st.ox + st.dx * R * 0.62;
+    const ky = st.oy + st.dy * R * 0.62;
+    ctx.save();
+    ctx.globalAlpha = stick.active ? 0.95 : 0.5;
+    ctx.fillStyle = 'rgba(5,12,8,0.55)';
+    ctx.strokeStyle = stick.active ? '#39ff88' : '#264833';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(st.ox, st.oy, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // four marks, so the stick explains itself without text
+    ctx.globalAlpha = stick.active ? 0.8 : 0.45;
+    ctx.strokeStyle = '#9ce6b8';
+    ctx.lineWidth = 2;
+    const tick = R * 0.2;
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      ctx.beginPath();
+      ctx.moveTo(st.ox + Math.cos(a) * (R - tick * 0.2), st.oy + Math.sin(a) * (R - tick * 0.2));
+      ctx.lineTo(st.ox + Math.cos(a) * (R - tick), st.oy + Math.sin(a) * (R - tick));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = stick.active ? 1 : 0.7;
+    ctx.fillStyle = stick.active ? 'rgba(57,255,136,0.45)' : 'rgba(57,255,136,0.22)';
+    ctx.strokeStyle = stick.active ? '#39ff88' : '#3f7f5b';
+    ctx.beginPath(); ctx.arc(kx, ky, R * 0.42, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
   }
 
   function buttonCircle(id, label, x, y, r, active) {
@@ -4451,13 +4575,24 @@
     text('2.5D ПЛАТФОРМЕР · ЦИФРОВОЙ ФОКУС', cx, y + h * 0.29, Math.min(11, w * 0.027), '#76a686', 'center', 700);
 
 
-    const lines = [
-      ['← → / A D', 'БЕГ'],
-      ['SPACE / ↑', 'ДВОЙНОЙ ПРЫЖОК'],
-      ['SHIFT', 'ЗАМЕДЛЕНИЕ ВРЕМЕНИ'],
-      ['SHIFT + ↓', 'MATRIX-УКЛОНЕНИЕ'],
-      ['ЛКМ / X', 'ОГОНЬ · СТВОЛ ИЗ ЯЩИКА']
-    ];
+    // Same game, two sets of hands: a phone shows what its two thumbs hold, a
+    // keyboard shows keys. Listing WASD on a device with no keyboard is a menu
+    // that describes a different build.
+    const lines = touch.enabled
+      ? [
+        ['⇦ ДЖОЙСТИК', 'БЕГ · ВПРАВО И ВЛЕВО'],
+        ['↓ ПО ДЖОЙСТИКУ', 'ПОДКАТ'],
+        ['↑ ПРЫЖОК', 'ДВОЙНОЙ, ДЕРЖИ ДЛЯ ВЫСОТЫ'],
+        ['⤨ УКЛОНЕНИЕ', 'MATRIX, 0.16×'],
+        ['● ОГОНЬ', 'ДЕРЖИ — СТРЕЛЯЕТ САМО']
+      ]
+      : [
+        ['← → / A D', 'БЕГ'],
+        ['SPACE / ↑', 'ДВОЙНОЙ ПРЫЖОК'],
+        ['SHIFT', 'ЗАМЕДЛЕНИЕ ВРЕМЕНИ'],
+        ['SHIFT + ↓', 'MATRIX-УКЛОНЕНИЕ'],
+        ['ЛКМ / X', 'ОГОНЬ · СТВОЛ ИЗ ЯЩИКА']
+      ];
     const startY = y + h * 0.4;
     for (let i = 0; i < lines.length; i++) {
       text(lines[i][0], cx - w * 0.3, startY + i * h * 0.064, Math.min(14, w * 0.033), '#39ff88', 'center', 800);
@@ -4758,7 +4893,8 @@
     const p = point(e);
     const id = hitButton(p);
     if (id) {
-      if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') {
+      if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' ||
+          id === 'focus' || id === 'dodge' || id === 'down') {
         activePointers.set(e.pointerId, id);
         syncTouch();
         if (id === 'jump') player.jumpBuffer = 0.14;
@@ -4770,14 +4906,56 @@
       }
       return;
     }
+    // No button under the finger: if it landed on the left third of the screen
+    // while running, it is a thumb looking for the stick. The ring jumps there
+    // and the drag starts from that point -- nothing to aim at, nothing to
+    // learn, and the same finger can keep pulling right for the whole sector.
+    if (state === 'playing' && touch.enabled && !stick.active && p.x < cw * 0.42) {
+      stick.id = e.pointerId;
+      stick.active = true;
+      stick.ox = p.x;
+      stick.oy = p.y;
+      stick.dx = 0;
+      stick.dy = 0;
+      stick.r = Math.max(52, cw * 0.13);
+      syncTouch();
+      return;
+    }
     if (state === 'playing') fire();
+  }
+
+  function onPointerMove(e) {
+    if (!stick.active || stick.id !== e.pointerId) return;
+    e.preventDefault();
+    const p = point(e);
+    const R = stick.r;
+    let dx = (p.x - stick.ox) / R;
+    let dy = (p.y - stick.oy) / R;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    stick.dx = dx;
+    stick.dy = dy;
+    syncTouch();
   }
 
   function onPointerUp(e) {
     e.preventDefault();
+    if (stick.active && stick.id === e.pointerId) {
+      stick.active = false;
+      stick.id = null;
+      stick.dx = 0;
+      stick.dy = 0;
+      syncTouch();
+      return;
+    }
     const wasFocus = activePointers.get(e.pointerId) === 'focus';
+    const wasJump = activePointers.get(e.pointerId) === 'jump';
     activePointers.delete(e.pointerId);
     syncTouch();
+    // Letting go of jump cuts the climb, exactly like letting go of Space. A
+    // tap gets a small hop, a hold gets the full height, and the double jump is
+    // still a second press -- the keyboard's rule, finally on the glass too.
+    if (wasJump && player && player.vy < -260) player.vy *= 0.5;
     if (wasFocus && !touch.focus) matrixOff();
   }
 
@@ -4861,8 +5039,10 @@
   touch.enabled = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
   canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+  canvas.addEventListener('pointermove', onPointerMove, { passive: false });
   canvas.addEventListener('pointerup', onPointerUp, { passive: false });
   canvas.addEventListener('pointercancel', onPointerUp, { passive: false });
+  canvas.addEventListener('pointerleave', onPointerUp, { passive: false });
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -4904,7 +5084,12 @@
       dodge: tryDodge,
       fire: fire,
       tick: function (dt) { update(typeof dt === 'number' ? dt : 1 / 60); },
-      touch: function () { return touch; },
+      // The stick only exists on a touch device. Tests force the flag the way a
+      // phone reports it, instead of pretending a keyboard is a thumb.
+      touch: function () {
+        if (!touch.enabled) touch.enabled = true;
+        return touch;
+      },
       // Walking is the only honest way to test a sector crossing, so the debug
       // handle lends the runner the same keys the player holds.
       hold: function (name, on) {
@@ -4984,6 +5169,20 @@
       // Screen-space position of the runner, so capture harnesses can crop the
       // hero reliably instead of guessing from the camera.
       camera: function () { return { x: camera.x, y: camera.y, scale: scale, viewW: viewW }; },
+      // The phone layout, exposed for tests and for a real device check: where
+      // the game believes each thumb target is on this screen.
+      touchLayout: function () { return touchLayout(); },
+      // What the game would press at this screen point: the same hit test the
+      // pointer handler uses, so a layout bug is visible without guessing.
+      hitAt: function (x, y) { return hitButton({ x: x, y: y }); },
+      // Resize is what reads the screen size and the safe-area insets, so a
+      // test that changes them has to call it, like the browser's rotate does.
+      resize: function (w, h) {
+        if (typeof w === 'number') window.innerWidth = w;
+        if (typeof h === 'number') window.innerHeight = h;
+        resize();
+        return { cw: cw, ch: ch, insetBottom: safeInsetBottom };
+      },
       screenPos: function () {
         if (!player) return null;
         return { x: (player.x - camera.x) * scale, y: (player.y - camera.y) * scale, scale: scale };
