@@ -189,6 +189,28 @@ function main() {
     }
   }
 
+  // --- the sector borders are thresholds, not cliffs ----------------------
+  // The player has to walk into the next sector, not climb out of the one he is
+  // standing in. The generator used to leave a staircase that reached the ceiling
+  // (with a pit behind it) exactly on the line: the border read as a wall, and
+  // the way out of the low spot did not exist. So every border is flat road with
+  // sky above it: solid from the ground down, empty from the lane up, and no
+  // ledge close enough over the road to become the step he cannot clear.
+  const BORDER_GROUND = G;
+  for (let si = 1; si < sectors.length; si++) {
+    const edge = sectors[si].from;
+    for (let col = edge - 8; col <= edge + 9; col++) {
+      assert(tile(col, BORDER_GROUND) !== 0, 'the border road is continuous at tile ' + col);
+      for (let ty = BORDER_GROUND + 1; ty < R; ty++) assert(tile(col, ty) !== 0, 'the border road has depth at tile ' + col);
+      for (let ty = 1; ty < BORDER_GROUND; ty++) {
+        assert.strictEqual(tile(col, ty), 0, 'nothing over the border road at tile ' + col + ' row ' + ty);
+      }
+    }
+    // and the first thing the generator puts past the threshold is far enough
+    // away to be a jump, not a wall at the first step of the new sector
+    assert(tile(edge + 10, BORDER_GROUND) !== 0, 'the floor continues past the border');
+  }
+
   // Start and basic physics.
   game.start();
   assert.strictEqual(game.state(), 'playing');
@@ -901,6 +923,17 @@ function main() {
   assert.strictEqual(game.player().hp, beforeHp, 'a fall costs no HP in god mode');
   assert(game.player().y < 4000, 'the runner is pulled out of the pit');
   assert(game.player().x > pitX - 1, 'he lands at or after the edge he fell from');
+  // And he is DRAWN: the rescue must plant his feet on top of a solid tile, not
+  // bury the body in it. A centre-anchored body placed a tile too low is inside
+  // the platform, which is exactly the invisible respawn the player reported.
+  {
+    const r = game.player();
+    const feetRow = Math.round((r.y + r.h / 2) / 48);
+    const col = Math.floor(r.x / 48);
+    assert(tile(col, feetRow) !== 0, 'the rescued runner stands on a solid tile');
+    assert.strictEqual(tile(col, feetRow - 1), 0, 'the rescued runner has air around him');
+    assert(r.onGround === true, 'the rescued runner is standing, not falling again');
+  }
 
   // and nothing else can kill him either
   game.player().hp = 1;
