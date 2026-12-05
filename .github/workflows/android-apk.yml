@@ -147,6 +147,24 @@ jobs:
             echo "::error::APK is $APK_SIZE bytes; assets/ grew again (raw sheets in the package?)"
             exit 1
           fi
+          # Read the version back out of the finished APK. The parameters above
+          # are what we *asked* for; this is what a phone will report in
+          # Настройки → Приложения. The 1.1.0 incident was exactly a gap between
+          # these two, so the build refuses to publish when they disagree.
+          AAPT="$(ls "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt | tail -1)"
+          echo "aapt: $AAPT"
+          if [ ! -x "$AAPT" ]; then echo "::error::aapt not found"; exit 1; fi
+          APK="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          BADGE="$("$AAPT" dump badging "$APK" | head -1)"
+          echo "$BADGE"
+          GOT_CODE="$(echo "$BADGE" | grep -oP "versionCode='\\K[0-9]+")"
+          GOT_NAME="$(echo "$BADGE" | grep -oP "versionName='\\K[^']+")"
+          echo "### APK reports v${GOT_NAME} (code ${GOT_CODE})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GOT_CODE" != "${{ steps.meta.outputs.version_code }}" ] || \
+             [ "$GOT_NAME" != "${{ steps.meta.outputs.version_name }}" ]; then
+            echo "::error::APK says ${GOT_NAME}/${GOT_CODE}, expected ${{ steps.meta.outputs.version_name }}/${{ steps.meta.outputs.version_code }}"
+            exit 1
+          fi
 
       - name: Build Debug Test APK (no signing secrets configured yet)
         if: steps.meta.outputs.signed != 'true'
