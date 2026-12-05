@@ -138,6 +138,15 @@ jobs:
             -PversionName=${{ steps.meta.outputs.version_name }} \
             --no-daemon
           ls -lh app/build/outputs/apk/release/ app/build/outputs/bundle/release/
+          # The APK is the download people actually tap, so keep it small: the
+          # assets folder inside it must hold the game sheets only, not the
+          # generator's raw material. 12 MB is a ceiling, not a target.
+          APK_SIZE=$(stat -c%s app/build/outputs/apk/release/*.apk)
+          echo "APK size: $APK_SIZE bytes"
+          if [ "$APK_SIZE" -gt 12582912 ]; then
+            echo "::error::APK is $APK_SIZE bytes; assets/ grew again (raw sheets in the package?)"
+            exit 1
+          fi
 
       - name: Build Debug Test APK (no signing secrets configured yet)
         if: steps.meta.outputs.signed != 'true'
@@ -155,6 +164,9 @@ jobs:
         with:
           name: vault-runner-v${{ steps.meta.outputs.version_name }}-release-apk
           path: android/app/build/outputs/apk/release/*.apk
+          # Each run stores ~25 MB (APK + AAB). GitHub gives the whole repository
+          # 500 MB of it, and a run that is forgotten costs the next upload.
+          retention-days: 14
           if-no-files-found: error
 
       - name: Upload Signed Release AAB (optional)
@@ -163,6 +175,7 @@ jobs:
         with:
           name: vault-runner-v${{ steps.meta.outputs.version_name }}-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
+          retention-days: 14
           if-no-files-found: error
 
       - name: Upload Debug Test APK
