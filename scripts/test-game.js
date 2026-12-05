@@ -109,12 +109,34 @@ function makeSandbox(sharedStore) {
   const store = sharedStore || new Map();
   const listeners = new Map();
   const balance = makeBalanceContext2d();
+  const canvasListeners = new Map();
   const canvas = {
     width: 0, height: 0, style: {},
     getContext() { return balance; },
     __balance: balance.__state,
-    getBoundingClientRect() { return { left: 0, top: 0, width: 960, height: 540 }; },
-    addEventListener() {}, removeEventListener() {}, setPointerCapture() {}
+    // The CSS box follows the window, like a canvas that fills the viewport: a
+    // pointer at (x, y) is a pointer at (x, y), not at a scaled-up version.
+    getBoundingClientRect() {
+      const w = sandbox.innerWidth || 960;
+      const h = sandbox.innerHeight || 540;
+      return { left: 0, top: 0, width: w, height: h };
+    },
+    // Recorded, not ignored: the phone controls are pointer events, so a test
+    // that wants to press a button has to be able to reach the handler.
+    addEventListener(type, fn) {
+      if (!canvasListeners.has(type)) canvasListeners.set(type, []);
+      canvasListeners.get(type).push(fn);
+    },
+    removeEventListener() {},
+    setPointerCapture() {},
+    pointer(type, x, y, id) {
+      const ev = {
+        clientX: x, clientY: y, pointerId: id || 1,
+        preventDefault() {}, stopPropagation() {}
+      };
+      for (const fn of canvasListeners.get(type) || []) fn(ev);
+      return ev;
+    }
   };
   const sandbox = {
     console, Math, Date, JSON, parseInt, parseFloat, isNaN,
@@ -149,7 +171,8 @@ function makeSandbox(sharedStore) {
       },
       addEventListener() {}, removeEventListener() {}
     },
-    innerWidth: 960, innerHeight: 540, devicePixelRatio: 1
+    innerWidth: 960, innerHeight: 540, devicePixelRatio: 1,
+    getComputedStyle: () => ({ getPropertyValue: () => '0px' })
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
@@ -307,12 +330,12 @@ function main() {
   // the hero stays stuck in the duck pose forever.
   const keys = sandbox.VRGame.touch();
   const standY = p.y;
-  keys.dodge = true;
+  keys.down = true;
   for (let i = 0; i < 6; i++) game.tick(1 / 60);
   assert.strictEqual(p.ducking, true, 'down input crouches');
   const duckFeet = p.y + p.h / 2;
   assert(Math.abs(duckFeet - (standY + 23)) < 1.5, 'crouch keeps the feet on the ground');
-  keys.dodge = false;
+  keys.down = false;
   for (let i = 0; i < 12; i++) game.tick(1 / 60);
   assert.strictEqual(p.ducking, false, 'runner stands up on open ground');
   assert.strictEqual(p.h, 46, 'standing hitbox restored');
@@ -1426,6 +1449,175 @@ try {
   if (e && e.code === 'MODULE_NOT_FOUND') iconDrift = 'skipped (no @napi-rs/canvas)';
   else throw e;
 }
+
+  // --- thumbs, not keys ----------------------------------------------------
+  // The phone layout is the only interface an APK player ever sees, and it used
+  // to be wrong in three ways that a keyboard test could never notice: a held
+  // fire button fired exactly once, letting go of the jump did not cut the
+  // climb, and the dodge button also crouched because it was wired to "down".
+  // All three are driven here through real pointer events on a phone-sized
+  // canvas, plus the stick, which replaced the left/right pair.
+  {
+    const phone = boot();
+    const canvasEl = phone.document.getElementById('game');
+    // The handlers are real: the phone controls are pointer events, so the test
+    // presses where a thumb would press and reads the runner's reaction.
+    const press = (type, x, y, id) => canvasEl.pointer(type, x, y, id);
+    assert(typeof canvasEl.pointer === 'function', 'the harness can deliver pointer events');
+    const g = phone.VRGame;
+    g.resize(390, 844);
+    const LAY = g.touchLayout();
+    assert(LAY.jumpX > 300 && LAY.y > 700, 'the thumb controls sit where a thumb is');
+    const ctx = phone.document.getElementById('game').getContext('2d');
+    assert(ctx, 'a context is available for the layout');
+    g.start();
+    for (const ch of 'iddqd') g.typeWord(ch);
+    const p = g.player();
+    const lv = g.level();
+    // a long, flat, open stretch to test movement on
+    const solid = (tx, ty) => {
+      const t = (tx < 0 || tx >= lv.width || ty < 0 || ty >= lv.rows) ? 0 : lv.tiles[ty * lv.width + tx];
+      return t === 1 || t === 2 || t === 4 || t === 5;
+    };
+    let flat = -1;
+    for (let tx = 20; tx < lv.width - 20 && flat < 0; tx++) {
+      let ok = true;
+      for (let d = 0; d < 10; d++) if (!solid(tx + d, 10) || solid(tx + d, 9) || solid(tx + d, 8)) { ok = false; break; }
+      if (ok) flat = tx;
+    }
+    assert(flat > 0, 'the level has open ground to test on');
+    const stand = () => {
+      for (let i = 0; i < 3; i++) {
+        p.x = flat * 48 + 24; p.y = 10 * 48 - p.h / 2; p.vx = 0; p.vy = 0;
+        p.onGround = true; p.invuln = 1e9;
+        g.tick(1 / 60);
+      }
+    };
+    for (let i = 0; i < 420; i++) { p.invuln = 1e9; if (g.preamble()) g.skipPreamble(); g.tick(1 / 60); }
+    stand();
+    // 1. down crouches, and the dodge flag is a separate thing
+    const t = g.touch();
+    t.down = true;
+    for (let i = 0; i < 6; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert.strictEqual(p.ducking, true, 'down on the stick crouches');
+    t.down = false;
+    for (let i = 0; i < 8; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert.strictEqual(p.ducking, false, 'and letting go stands him back up');
+    // 2. the stick is one thumb, not two buttons: press anywhere on the left
+    // side, drag right and he runs; drag back and he turns; drag down and he
+    // slides. No aiming required, which is the whole point of a floating stick.
+    stand();
+    const SX = 70, SY = 760;
+    press('pointerdown', SX, SY, 21);
+    for (let i = 0; i < 4; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert(p.vx === 0, 'a thumb resting on the stick does not run');
+    press('pointermove', SX + 80, SY, 21);
+    for (let i = 0; i < 20; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert(p.vx > 200, 'dragging the stick right runs him right');
+    press('pointermove', SX - 80, SY, 21);
+    for (let i = 0; i < 26; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert(p.vx < -100, 'and dragging it back turns him around');
+    press('pointermove', SX, SY + 80, 21);
+    for (let i = 0; i < 10; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert.strictEqual(p.ducking, true, 'dragging it down is a slide');
+    press('pointerup', SX, SY + 80, 21);
+    for (let i = 0; i < 10; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert.strictEqual(p.ducking, false, 'letting go of the stick stands him up');
+
+    // 3. holding fire keeps firing, at the weapon's own rate, and stops on
+    // release. A tap-to-shoot button on a 0.22 s cooldown is one shot per fight.
+    stand();
+    // Mirror the layout the game uses, insets included (the harness reports a
+    // flat 0px inset here, so the floor of 16 is what applies).
+    const r = LAY.r;
+    const by = LAY.y;
+    const jumpX = LAY.jumpX;
+    const fireX = LAY.fireX, fireY = LAY.fireY;
+    // Count shots at the muzzle, not in the air: a blaster round lives ~0.6 s
+    // and may be gone by the time the loop ends.
+    let shots = 0;
+    const countShot = () => {
+      const before = p.fireCooldown;
+      g.tick(1 / 60);
+      if (p.fireCooldown > before + 0.1) shots++;
+    };
+    // Diagnostics: the run must actually be live here.
+    assert.strictEqual(g.state(), 'playing', 'the touch block runs a live game');
+    // The buttons only exist as hit boxes once they have been drawn, so paint a
+    // frame first -- exactly what the browser does before a finger lands.
+    phone.__frame(4900);
+    phone.__frame(4920);
+    press('pointerdown', fireX, fireY, 31);
+    {
+      // where did the game think the buttons were?
+      const btns = (function () { return null; })();
+      // probe directly: does the hit test find anything there at all?
+      const probe = canvasEl;
+      assert.strictEqual(g.hitAt(fireX, fireY), 'fire',
+        'hit test at the fire button (got ' + g.hitAt(fireX, fireY) + ')');
+      assert.strictEqual(g.touch().fire, true,
+        'the fire button is under the thumb (fire ' + Math.round(fireX) + ',' + Math.round(fireY) +
+        ', jump ' + Math.round(jumpX) + ',' + Math.round(by) + ', r ' + Math.round(r) + ')');
+    }
+    for (let i = 0; i < 90; i++) { p.invuln = 1e9; countShot(); }
+    assert(shots >= 4, 'holding fire fires again and again (' + shots + ' shots in 1.5 s, state ' + g.state() + ', t.fire ' + g.touch().fire + ')');
+    press('pointerup', fireX, fireY, 31);
+    shots = 0;
+    for (let i = 0; i < 60; i++) { p.invuln = 1e9; countShot(); }
+    assert.strictEqual(shots, 0, 'and releasing it stops the fire');
+
+    // 4. letting go of jump cuts the climb, like letting go of Space: a tap is
+    // a hop, a hold is the full double jump.
+    stand();
+    p.jumps = 0;
+    phone.__frame(5000);
+    press('pointerdown', jumpX, by, 41);
+    g.tick(1 / 60);
+    g.tick(1 / 60);
+    const vyBefore = p.vy;
+    press('pointerup', jumpX, by, 41);
+    assert(vyBefore < -300, 'the jump pad launches him');
+    assert(p.vy > vyBefore * 0.8, 'and releasing it cuts the climb (' + Math.round(vyBefore) + ' -> ' + Math.round(p.vy) + ')');
+
+    // 5. dodge is its own verb now: it dashes without crouching first
+    stand();
+    p.focus = 100;
+    p.dodgeCooldown = 0;
+    const dodgeX = LAY.dodgeX, dodgeY = LAY.dodgeY;
+    phone.__frame(5100);
+    press('pointerdown', dodgeX, dodgeY, 51);
+    for (let i = 0; i < 3; i++) { p.invuln = 1e9; g.tick(1 / 60); }
+    assert(p.dodge > 0, 'the ⤨ button dodges');
+    assert.strictEqual(p.ducking, false, 'and it no longer crouches on the way');
+    press('pointerup', dodgeX, dodgeY, 51);
+  }
+
+  // --- the phone is a device, not a small window ----------------------------
+  // A tablet has touch controls too, so the hero chip must not sit under the
+  // stick, and the controls must clear the home-gesture bar: the layout is
+  // computed from the safe-area inset, not from a constant.
+  {
+    const tab = boot();
+    const g = tab.VRGame;
+    const el = tab.document.getElementById('game');
+    g.start();
+    const withInset = (inset) => {
+      tab.getComputedStyle = () => ({ getPropertyValue: (k) => (k === '--sab' ? inset : '0px') });
+      g.resize(1024, 768);
+      return g.touchLayout();
+    };
+    const flat = withInset('0px');
+    const notched = withInset('34px');
+    assert(notched.y < flat.y, 'the buttons lift off a home-gesture bar (' + flat.y + ' -> ' + notched.y + ')');
+    assert(flat.y + flat.r <= 768, 'and the jump pad fits on the screen');
+    // a tablet is a touch device: no hero chip in the corner, because that is
+    // where the stick is
+    tab.getComputedStyle = () => ({ getPropertyValue: () => '0px' });
+    g.resize(1024, 768);
+    tab.__frame(6100);
+    // the chip draws nothing at all on a touch screen: the frame is still clean
+    assert.strictEqual(el.getContext('2d').globalAlpha, 1, 'a painted tablet frame is clean');
+  }
 
   // --- the frame is drawn, and the canvas comes back clean ------------------
   // Rendering is not optional: a restore without its save does not crash, it
