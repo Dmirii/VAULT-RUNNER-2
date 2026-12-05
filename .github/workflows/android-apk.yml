@@ -37,6 +37,21 @@ jobs:
           node --check js/runner-art.js
           node --check js/game.js
 
+      # A workflow with a typo in it fails in three seconds with no log at all,
+      # and the APK never gets built. Check the YAML before spending the run.
+      - name: Verify the workflow files parse
+        run: |
+          npm i --no-save yaml
+          node scripts/check-workflow.js
+
+      - name: Verify the build version
+        run: node scripts/apk-version.js
+
+      # yaml/package.json are only needed by these two steps; the APK itself
+      # must not gain a runtime dependency because of a paperwork check.
+      - name: Drop the verification-only packages
+        run: rm -rf node_modules/yaml node_modules/.bin 2>/dev/null || true
+
       - name: Regenerate launcher icon from the game rig
         run: |
           npm i --no-save @napi-rs/canvas
@@ -99,11 +114,15 @@ jobs:
             echo "Build mode: DEBUG TEST APK (add RUSTORE_KEYSTORE_* secrets for signed RuStore release)"
           fi
 
-      # The release tag is whatever version was actually built. It used to be
-      # the workflow input, which is empty on a push, so a 3.6.1 build could be
-      # published under an old tag while the APK inside said 3.6.1.
+      # The built version is stated in the job summary: the release tag comes
+      # from it, so "which version did this build?" has to be answerable without
+      # downloading the APK.
       - name: Announce the build
-        run: echo "### APK: v${{ steps.meta.outputs.version_name }} (code ${{ steps.meta.outputs.version_code }})" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          VN: ${{ steps.meta.outputs.version_name }}
+          VC: ${{ steps.meta.outputs.version_code }}
+        run: |
+          echo "### APK: v${VN} (code ${VC})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK & AAB (for RuStore)
         if: steps.meta.outputs.signed == 'true'
