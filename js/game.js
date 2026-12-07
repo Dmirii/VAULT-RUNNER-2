@@ -2918,7 +2918,7 @@
 
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
   // can never exist in the world without a look. The look is illustrated
-  // (assets/loot.png), not procedural: everything the player can touch has to
+  // (assets/loot.png?v=0a446017), not procedural: everything the player can touch has to
   // be drawn like the hero and the machines, never in the level's own shapes
   // and never in the level's own palette.
   function lootArtKind(def, c) {

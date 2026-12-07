@@ -516,18 +516,45 @@ async function main() {
     indexHtml = indexHtml.replace(re, '$1?v=' + hash + '$3');
   }
   if (indexHtml !== before) fs.writeFileSync(indexPath, indexHtml);
-  // and bake the wreck hash into the game code that loads it
-  for (const jsFile of ['js/game.js', 'js/runner-art.js']) {
+  // Every picture in assets/ gets the same treatment, not just the icons and
+  // the hero: the list used to be a whitelist, and the sheets that were not on
+  // it — loot.png, ammo-box.png, the enemy sheets — kept whatever hash they were
+  // given the day they were written. The ammunition canister proved the cost:
+  // 3.5.0 redrew it, the URL stayed at the old file's hash, and the WebView
+  // (which caches by full URL) showed the pre-3.5.0 box on the phone while the
+  // same file was already correct on the desktop.
+  for (const entry of fs.readdirSync(path.join(ROOT, 'assets'))) {
+    if (!/\.png$/.test(entry)) continue;
+    const rel = 'assets/' + entry;
+    hashes[rel] = hashOf(fs.readFileSync(path.join(ROOT, rel)));
+  }
+  // Bake the hash of every asset into the code and the page that load it.
+  const codeFiles = ['js/game.js', 'js/runner-art.js', 'js/world.js'];
+  for (const jsFile of codeFiles) {
     const jsPath = path.join(ROOT, jsFile);
     if (!fs.existsSync(jsPath)) continue;
     const src = fs.readFileSync(jsPath, 'utf8');
     let next = src;
     for (const asset of Object.keys(hashes)) {
-      if (!/\.(png|jpg)$/.test(asset)) continue;
       const pattern = asset.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\?v=[0-9a-f]*)?';
       next = next.replace(new RegExp(pattern, 'g'), asset + '?v=' + hashes[asset]);
     }
     if (next !== src) fs.writeFileSync(jsPath, next);
+  }
+  // A script tag is a URL like any other: `js/game.js?v=210` is a constant that
+  // nobody bumps, so a phone with a warm cache can run yesterday's game. The
+  // scripts get the hash of their own contents instead.
+  {
+    const htmlPath = path.join(ROOT, 'index.html');
+    let html = fs.readFileSync(htmlPath, 'utf8');
+    for (const jsFile of ['js/audio.js', 'js/world.js', 'js/runner-art.js', 'js/game.js']) {
+      const p3 = path.join(ROOT, jsFile);
+      if (!fs.existsSync(p3)) continue;
+      const h = hashOf(fs.readFileSync(p3));
+      const esc = jsFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      html = html.replace(new RegExp('(src="' + esc + ')(\\?v=[^"]*)?(")', 'g'), '$1?v=' + h + '$3');
+    }
+    fs.writeFileSync(htmlPath, html);
   }
 
   // Generated build info: the menu shows the same icon hash that appears in
