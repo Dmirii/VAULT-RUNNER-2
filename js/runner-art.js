@@ -176,11 +176,14 @@ window.RunnerArt = (function () {
     crate_rail: 8       // weapon crate, cyan stencil
   };
 
-  // Props that are pickups but are not loot cells: the redesigned ammunition
-  // canister. It is its own single-frame sheet, drawn at the same ground line as
-  // the loot atlas so the two can stand next to each other on the road.
+  // Props that are pickups but are not loot cells: the ammunition canister. It
+  // is its own single-frame sheet, drawn at the same ground line as the loot
+  // atlas so the two can stand next to each other on the road. v3.6.2 redrew it
+  // as a closed steel box with the brass showing through a window: the old one
+  // was an open crate, and an open crate in a game that also spawns weapon
+  // crates reads as a crate, not as ammunition.
   const PROP_SHEETS = {
-    ammo: { src: 'assets/ammo-box.png?v=5122c4a0', cell: 128, cols: 1 }
+    ammo: { src: 'assets/ammo-box.png?v=7d14a383', cell: 128, cols: 1 }
   };
 
   function propReady(kind) {
