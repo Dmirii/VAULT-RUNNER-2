@@ -183,7 +183,11 @@ window.RunnerArt = (function () {
   // was an open crate, and an open crate in a game that also spawns weapon
   // crates reads as a crate, not as ammunition.
   const PROP_SHEETS = {
-    ammo: { src: 'assets/ammo-box.png?v=1651c49c', cell: 128, cols: 1 }
+    ammo: { src: 'assets/ammo-box.png?v=1651c49c', cell: 128, cols: 1, ground: 126 / 128 },
+    // The boat the run ends on. Not drawn with the loot props: it is big, it is
+    // wide, and it sits in the water instead of on a ground line, so its cell is
+    // a pair (420 x 176) rather than a square.
+    boat: { src: 'assets/boat.png?v=b033761f', cell: 420, ch: 176, cols: 1, ground: 174 / 176 }
   };
 
   function propReady(kind) {
@@ -202,16 +206,20 @@ window.RunnerArt = (function () {
     const img = images[sh.src];
     if (!img || !img.complete || !img.naturalWidth) return false;
     const t = (tick || 0) / 60;
-    const k = hpx / (sh.cell * 0.92);
+    const cellH = sh.ch || sh.cell;
+    // hpx is the drawn HEIGHT of the object, so the cell is scaled to keep the
+    // art's own ground fraction; without it the prop overshoots and sinks.
+    const groundFrac = sh.ground || 0.92;
+    const dh = hpx / groundFrac;
+    const k = dh / cellH;
     const dw = sh.cell * k;
-    const dh = sh.cell * k;
     const bob = Math.sin(t * 2.0) * hpx * 0.05;
     ctx.save();
     ctx.globalAlpha = alpha == null ? 1 : alpha;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(x, y + bob);
-    ctx.drawImage(img, 0, 0, sh.cell, sh.cell, -dw / 2, -dh, dw, dh);
+    ctx.drawImage(img, 0, 0, sh.cell, cellH, -dw / 2, -dh, dw, dh);
     ctx.restore();
     return true;
   }

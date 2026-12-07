@@ -3278,23 +3278,37 @@
     const by = waterTop + s * 0.18 + (bot ? bot.bob : 0);
     ctx.save();
     if (bot && !bot.here) ctx.globalAlpha = 0.0;
-    ctx.fillStyle = '#1d2a33';
-    ctx.beginPath();
-    ctx.moveTo(bx - s * 1.7, by);
-    ctx.lineTo(bx + s * 1.9, by);
-    ctx.lineTo(bx + s * 1.3, by + s * 0.72);
-    ctx.lineTo(bx - s * 1.2, by + s * 0.72);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(140,200,190,0.45)';
-    ctx.lineWidth = Math.max(1, 1.4 * scale);
-    ctx.stroke();
-    // cabin with the one lit window that tells him it is ready
-    ctx.fillStyle = '#243642';
-    ctx.fillRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
-    ctx.strokeStyle = 'rgba(140,200,190,0.35)';
-    ctx.strokeRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
     const win = 0.6 + 0.4 * Math.abs(Math.sin(t * 1.8));
+    // The hull is illustrated (assets/boat.png?v=b033761f), not three rectangles: this is
+    // the object the whole run is running towards, so it gets the same
+    // treatment as the runner and the machines. The vector hull stays as the
+    // fallback for a browser that never decoded the PNG.
+    const boatArt = window.RunnerArt;
+    const boatH = s * 1.95;
+    // The art's ground line IS the waterline: the hull is drawn with the bottom
+    // of the cell as the bottom of the boat, so it has to sit a little under
+    // the surface, not on top of the quay.
+    const drawnBoat = bot && boatArt && boatArt.drawProp &&
+      boatArt.drawProp(ctx, 'boat', time * 60, bx, waterTop + s * 0.9 + (bot ? bot.bob : 0), boatH, 1);
+    if (!drawnBoat) {
+      ctx.fillStyle = '#1d2a33';
+      ctx.beginPath();
+      ctx.moveTo(bx - s * 1.7, by);
+      ctx.lineTo(bx + s * 1.9, by);
+      ctx.lineTo(bx + s * 1.3, by + s * 0.72);
+      ctx.lineTo(bx - s * 1.2, by + s * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(140,200,190,0.45)';
+      ctx.lineWidth = Math.max(1, 1.4 * scale);
+      ctx.stroke();
+      // cabin with the one lit window that tells him it is ready
+      ctx.fillStyle = '#243642';
+      ctx.fillRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
+      ctx.strokeStyle = 'rgba(140,200,190,0.35)';
+      ctx.strokeRect(bx - s * 0.5, by - s * 0.86, s * 1.5, s * 0.86);
+    }
+    // the lit window is drawn either way: it is the signal, not decoration
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const lg = ctx.createRadialGradient(bx + s * 0.6, by - s * 0.6, 1, bx + s * 0.6, by - s * 0.6, s * 1.5);
@@ -3303,13 +3317,15 @@
     ctx.fillStyle = lg;
     ctx.beginPath(); ctx.arc(bx + s * 0.6, by - s * 0.6, s * 1.5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    ctx.fillStyle = 'rgba(255,226,170,' + (0.7 + 0.3 * win) + ')';
-    ctx.fillRect(bx + s * 0.34, by - s * 0.62, s * 0.52, s * 0.3);
-    // bow light on the mast
-    ctx.fillStyle = '#2a3238';
-    ctx.fillRect(bx + s * 1.0, by - s * 1.5, s * 0.12, s * 0.68);
-    ctx.fillStyle = 'rgba(120,240,200,' + (0.5 + 0.5 * win) + ')';
-    ctx.beginPath(); ctx.arc(bx + s * 1.06, by - s * 1.52, s * 0.11, 0, Math.PI * 2); ctx.fill();
+    if (!drawnBoat) {
+      ctx.fillStyle = 'rgba(255,226,170,' + (0.7 + 0.3 * win) + ')';
+      ctx.fillRect(bx + s * 0.34, by - s * 0.62, s * 0.52, s * 0.3);
+      // bow light on the mast
+      ctx.fillStyle = '#2a3238';
+      ctx.fillRect(bx + s * 1.0, by - s * 1.5, s * 0.12, s * 0.68);
+      ctx.fillStyle = 'rgba(120,240,200,' + (0.5 + 0.5 * win) + ')';
+      ctx.beginPath(); ctx.arc(bx + s * 1.06, by - s * 1.52, s * 0.11, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.restore();
 
     // --- name plate on the quay ---------------------------------------------
