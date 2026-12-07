@@ -140,7 +140,7 @@ window.RunnerArt = (function () {
     //          of his torso, with a ~23 px pod.
     // Passing fig as the drawn height cancels out (k = fig/fig = 1) and draws the
     // sheet at full cell size, which is what was happening.
-    sentry: { src: 'assets/sentry.png?v=6143d37a', cols: 4, cell: 128, fig: 88, size: 46, fps: 7 },
+    sentry: { src: 'assets/sentry.png?v=558669c6', cols: 4, cell: 128, fig: 88, size: 46, fps: 7 },
     // The patrolling guard: an oxblood Fallout mech, drawn on two feet and much
     // heavier than the hunter. Frames 0/1 are a two-step walk, 2 is standing
     // guard (used when it has been knocked back or is turning) and 3 is the hit
@@ -150,12 +150,12 @@ window.RunnerArt = (function () {
     // `ground` is where the boots sit inside the cell, as a fraction: the packer
     // puts them at the bottom with a 2 px pad, so the drawn figure has to be
     // lifted by (cell - ground*cell - figure) or the guard sinks below the floor.
-    walker: { src: 'assets/walker.png?v=71a63c88', cols: 4, cell: 176, fig: 143, size: 62, ground: 174 / 176, fps: 6 },
+    walker: { src: 'assets/walker.png?v=7fcb6cfa', cols: 4, cell: 176, fig: 143, size: 62, ground: 174 / 176, fps: 6 },
     // The red flyers: a camera-sentry on a rotor ring, chosen over the Matrix
     // squid because the hunter already owns the "floating thing with a tail"
     // silhouette. Drawn 54 px -- smaller than the guard, bigger than the hunter's
     // body -- so three machines can never be confused for one another.
-    drone: { src: 'assets/drone.png?v=65232040', cols: 4, cell: 160, fig: 130, size: 54, fps: 7 }
+    drone: { src: 'assets/drone.png?v=be21d024', cols: 4, cell: 160, fig: 130, size: 54, fps: 7 }
   };
 
   // --- pickups -------------------------------------------------------------
@@ -163,7 +163,7 @@ window.RunnerArt = (function () {
   // machines: a procedural polygon in the sector's own palette read as part of
   // the scenery, and loot that looks like the wall is loot nobody picks up.
   // One atlas, one cell size, one shared ground anchor (scripts/loot-sheet.py).
-  const LOOT_SHEET = { src: 'assets/loot.png?v=357898fc', cell: 96, cols: 9 };
+  const LOOT_SHEET = { src: 'assets/loot.png?v=0a446017', cell: 96, cols: 9 };
   const LOOT_CELLS = {
     shard: 0,   // scrap money in NEON: broken glass in a brass frame
     cap: 1,     // scrap money in ASH: a bottle cap
@@ -183,7 +183,7 @@ window.RunnerArt = (function () {
   // was an open crate, and an open crate in a game that also spawns weapon
   // crates reads as a crate, not as ammunition.
   const PROP_SHEETS = {
-    ammo: { src: 'assets/ammo-box.png?v=7d14a383', cell: 128, cols: 1 }
+    ammo: { src: 'assets/ammo-box.png?v=1651c49c', cell: 128, cols: 1 }
   };
 
   function propReady(kind) {

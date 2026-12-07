@@ -1404,6 +1404,40 @@ function main() {
   // Input listeners.
   assert((sandbox.__listeners.get('keydown') || []).length > 0, 'keyboard listener');
 
+  // Every asset URL must carry the hash of the file it points at.
+  //
+  // This is the ammunition bug, stated as a rule. 3.5.0 redrew
+  // assets/ammo-box.png but left the URL at ?v=5122c4a0, the hash of the OLD
+  // file. The PNG loader and the WebView both cache by full URL, so the phone
+  // kept drawing the pre-3.5.0 box for months while the file on disk was
+  // already right. A stale stamp is invisible in a screenshot of a fresh
+  // checkout and obvious on a phone that has played before, which is the worst
+  // possible place to find it.
+  {
+    const crypto = require('crypto');
+    const sha1 = (p) => crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex').slice(0, 8);
+    const sources = ['js/audio.js', 'js/world.js', 'js/runner-art.js', 'js/game.js', 'index.html']
+      .map((f) => ({ f, src: fs.readFileSync(path.join(ROOT, f), 'utf8') }));
+    let checked = 0;
+    for (const { f, src } of sources) {
+      const re = /assets\/[A-Za-z0-9._-]+\.png(?:\?v=([0-9a-f]*))?/g;
+      let m;
+      while ((m = re.exec(src))) {
+        const rel = m[0].split('?')[0];
+        const full = path.join(ROOT, rel);
+        // Only the game sheets matter here: the raw/reference art is never
+        // loaded by the game, and index.html only links the icons.
+        if (!fs.existsSync(full)) continue;
+        assert(m[1], rel + ' in ' + f + ' has no cache stamp (?v=…)');
+        assert.strictEqual(m[1], sha1(full),
+          rel + ' in ' + f + ' is stamped ?v=' + m[1] + ' but the file is ' + sha1(full) +
+          ' — a stale stamp means a cached copy can outlive the art');
+        checked++;
+      }
+    }
+    assert(checked > 10, 'the cache-stamp check actually looked at the sheets (' + checked + ')');
+  }
+
   for (const f of ['js/audio.js', 'js/world.js', 'js/runner-art.js', 'js/game.js', 'index.html',
     'assets/icon-512.png', 'assets/icon-source.png', 'assets/favicon-32.png',
     'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png']) {
