@@ -516,6 +516,15 @@ function main() {
     assert.strictEqual(art.propReady('ammo'), false, 'the canister reports not-ready headless');
     assert.strictEqual(art.drawProp({}, 'ammo', 0, 0, 0, 30, 1), false, 'drawProp refuses when undecoded');
     assert.strictEqual(art.drawProp({}, 'nope', 0, 0, 0, 30, 1), false, 'unknown prop is not drawn');
+    // The boat the run ends on is a prop too, and its cell is WIDER than it is
+    // tall (420 x 176): a square cell would either shrink the plate to a sliver
+    // or keep a margin big enough to look like a bug. The height is what the
+    // caller asks for, so the sheet has to carry its own cell height.
+    const boatSheet = art.PROP_SHEETS.boat;
+    assert(boatSheet, 'the finale boat has its own sheet');
+    assert(boatSheet.ch && boatSheet.ch !== boatSheet.cell, 'the boat cell is not square');
+    assert(boatSheet.cell > boatSheet.ch, 'the boat is wider than it is tall');
+    assert(boatSheet.ground > 0.9 && boatSheet.ground <= 1, 'the boat sits on its waterline');
   }
 
   // Shared hero art: the illustrated sheets are the real look, so every state

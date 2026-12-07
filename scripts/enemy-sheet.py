@@ -67,6 +67,21 @@ SHEETS = [
         'gain': 1.75,
     },
     {
+        'name': 'boat',
+        'raw': 'assets/sheet-boat-raw.png',
+        # Not an enemy either: the boat the run ends on. Until now the finale was
+        # three rectangles of hull and a lit window drawn in game.js, which is
+        # fine for a silhouette in the distance and not fine for the one object
+        # the whole run is running towards. The plate is long and low, so the
+        # cell is a pair: a square would leave half the cell empty.
+        'bounds': [0, 10000, 10000, 10000],
+        'frames': 1,
+        'out': 'assets/boat.png',
+        'cell': (420, 176),
+        'anchor': 'center',
+        'gain': 1.45,
+    },
+    {
         'name': 'walker',
         'raw': 'assets/sheet-walker-raw.png',
         # The red rectangle the level used to draw for a patrolling guard: an
@@ -283,10 +298,16 @@ def cut(im, bounds, count=4):
 def pack(frames, cell, anchor):
     """Same cell for every frame, same anchor inside it.
 
+    `cell` is either a square size or a (width, height) pair. The pair exists for
+    things that are not people and not machines: a jet boat is 2.4 times longer
+    than it is tall, and packing it into a square would either shrink it to a
+    sliver or keep a margin big enough to look like a bug.
+
     Every frame is scaled by ONE factor, taken from the frame that needs it most,
     not one factor each: a fresh scale per frame would make the same machine grow
     and shrink as its state changes, which reads as a bug at gameplay size.
     """
+    cw, ch = (cell, cell) if isinstance(cell, int) else cell
     boxes = [bbox(f) for f in frames]
     scale = 1.0
     for box in boxes:
@@ -294,8 +315,8 @@ def pack(frames, cell, anchor):
             continue
         bw = box[2] - box[0]
         bh = box[3] - box[1]
-        scale = min(scale, (cell - 8) / bw, (cell - 8) / bh)
-    out = Image.new('RGBA', (cell * len(frames), cell), (0, 0, 0, 0))
+        scale = min(scale, (cw - 8) / bw, (ch - 8) / bh)
+    out = Image.new('RGBA', (cw * len(frames), ch), (0, 0, 0, 0))
     for i, f in enumerate(frames):
         box = boxes[i]
         if not box:
@@ -304,11 +325,11 @@ def pack(frames, cell, anchor):
         bw, bh = body.size
         body = body.resize((max(1, int(bw * scale)), max(1, int(bh * scale))), Image.LANCZOS)
         bw, bh = body.size
-        x = i * cell + (cell - bw) // 2
+        x = i * cw + (cw - bw) // 2
         if anchor == 'ground':
-            y = cell - bh - 2
+            y = ch - bh - 2
         else:
-            y = (cell - bh) // 2
+            y = (ch - bh) // 2
         out.paste(body, (x, y), body)
     return out
 
@@ -341,10 +362,12 @@ def check(spec):
     im = Image.open(spec['out'])
     w, h = im.size
     frames = spec.get('frames', 4)
-    assert h == spec['cell'], '%s: wrong cell height %d' % (spec['out'], h)
-    assert w == spec['cell'] * frames, '%s: expected %d cells, got %d' % (spec['out'], frames, w // spec['cell'])
+    spec_cell = spec['cell']
+    cw, ch = (spec_cell, spec_cell) if isinstance(spec_cell, int) else spec_cell
+    assert h == ch, '%s: wrong cell height %d' % (spec['out'], h)
+    assert w == cw * frames, '%s: expected %d cells, got %d' % (spec['out'], frames, w // cw)
     for i in range(frames):
-        cell = im.crop((i * spec['cell'], 0, (i + 1) * spec['cell'], spec['cell']))
+        cell = im.crop((i * cw, 0, (i + 1) * cw, ch))
         box = cell.getbbox()
         assert box, '%s: cell %d is empty' % (spec['out'], i)
         assert box[2] - box[0] > 20 and box[3] - box[1] > 20, '%s: cell %d is too small' % (spec['out'], i)
