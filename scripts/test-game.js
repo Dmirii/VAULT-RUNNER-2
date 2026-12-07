@@ -510,6 +510,12 @@ function main() {
     assert.strictEqual(art.enemyReady('sentry'), false, 'enemy art reports not-ready in a headless run');
     assert.strictEqual(art.drawEnemy({}, 'sentry', 0, 0, 0, 80, false, 1, 0), false, 'drawEnemy refuses when undecoded');
     assert.strictEqual(art.drawEnemy({}, 'nope', 0, 0, 0, 80, false, 1, 0), false, 'unknown enemy is not drawn');
+    // The ammunition canister is a prop, not a loot cell: it has to answer the
+    // same way as the enemy sheets, so game.js can fall back to its bright token
+    // on a cold first frame instead of drawing nothing where a pickup should be.
+    assert.strictEqual(art.propReady('ammo'), false, 'the canister reports not-ready headless');
+    assert.strictEqual(art.drawProp({}, 'ammo', 0, 0, 0, 30, 1), false, 'drawProp refuses when undecoded');
+    assert.strictEqual(art.drawProp({}, 'nope', 0, 0, 0, 30, 1), false, 'unknown prop is not drawn');
   }
 
   // Shared hero art: the illustrated sheets are the real look, so every state

@@ -39,26 +39,34 @@ jobs:
 
       # A workflow with a typo in it fails in three seconds with no log at all,
       # and the APK never gets built. Check the YAML before spending the run.
+      #
+      # yaml and a real canvas are needed by the checks only, never by the game.
+      # They are installed here and dropped before packaging, so no build tool
+      # can end up inside the APK.
+      - name: Install the check-only packages
+        run: npm i --no-save yaml @napi-rs/canvas
+
       - name: Verify the workflow files parse
-        run: |
-          npm i --no-save yaml
-          node scripts/check-workflow.js
+        run: node scripts/check-workflow.js
 
       - name: Verify the build version
         run: node scripts/apk-version.js
 
-      # yaml/package.json are only needed by these two steps; the APK itself
-      # must not gain a runtime dependency because of a paperwork check.
-      - name: Drop the verification-only packages
-        run: rm -rf node_modules/yaml node_modules/.bin 2>/dev/null || true
-
       - name: Regenerate launcher icon from the game rig
-        run: |
-          npm i --no-save @napi-rs/canvas
-          npm run icons
+        run: npm run icons
 
-      - name: Run headless game smoke test
-        run: node scripts/test-game.js
+      # With a canvas installed the smoke test stops skipping the art part: the
+      # sheets that ship decode, and the icon is compared byte for byte against
+      # what scripts/export-icons.js produces.
+      - name: Run the headless game smoke test
+        run: npm test
+
+      # The game has no runtime dependencies; the checks above installed two.
+      # Dropping them here keeps the packaging step reading the same tree a
+      # plain checkout has, so a dependency creeping into index.html fails now
+      # instead of on a phone.
+      - name: Drop the check-only packages
+        run: rm -rf node_modules
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
