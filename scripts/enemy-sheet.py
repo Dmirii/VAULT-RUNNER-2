@@ -110,6 +110,23 @@ SHEETS = [
         'gain': 1.45,
     },
     {
+        'name': 'pod',
+        'raw': 'assets/sheet-pod-raw.png',
+        # Not an enemy either: the checkpoint. Until now it was a thin green line
+        # with a dot on top, which read as a lollipop sign, not as a machine the
+        # runner is meant to walk up to and trade at. The prototype is the user's
+        # own: a hibernation pod out of The Matrix -- a ribbed steel capsule with
+        # a body in green fluid inside. Three states, drawn in the row: asleep,
+        # lit (the checkpoint is claimed, the machine is a shop), and open and
+        # empty (a spare body was taken out of it).
+        'bounds': [26, 574, 1160],
+        'frames': 3,
+        'out': 'assets/pod.png',
+        'cell': 200,
+        'anchor': 'ground',
+        'gain': 1.5,
+    },
+    {
         'name': 'walker',
         'raw': 'assets/sheet-walker-raw.png',
         # The red rectangle the level used to draw for a patrolling guard: an
@@ -380,10 +397,15 @@ def process(spec):
 
 
 def stamp(out):
-    """The cache-busting hash the game puts on the URL, like the hero sheets."""
+    """The cache-busting hash the game puts on the URL, like the hero sheets.
+
+    SHA-1, first 8 hex digits -- the game's own `?v=` stamp and the smoke test
+    both use that one function, so printing a SHA-256 here meant the number in
+    this log was never the number to paste into runner-art.js.
+    """
     import hashlib
     with open(out, 'rb') as fh:
-        return hashlib.sha256(fh.read()).hexdigest()[:8]
+        return hashlib.sha1(fh.read()).hexdigest()[:8]
 
 
 def check(spec):

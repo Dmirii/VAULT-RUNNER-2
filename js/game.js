@@ -778,6 +778,7 @@
         player.matrix = false;
         A.matrix(false);
         camera.x = Math.max(0, player.x - viewW * 0.35);
+        openSpawnPod();
         addFloater('ТЕЛО · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
         burst(player.x, player.y, '#b8ffe0', 30, 300);
         return;
@@ -874,12 +875,28 @@
     return true;
   }
 
+  // The pod the body came back out of, so the lid can stand open for a beat
+  // instead of the machine pretending nothing happened. Purely a read: the state
+  // decays on its own and touches no gameplay number.
+  function openSpawnPod() {
+    if (!level || !level.checkpoints) return;
+    let best = null;
+    let bestD = 160;
+    for (let i = 0; i < level.checkpoints.length; i++) {
+      const cp = level.checkpoints[i];
+      const d = Math.abs(cp.x - player.spawnX);
+      if (d < bestD) { bestD = d; best = cp; }
+    }
+    if (best) best.open = 5;
+  }
+
   function respawn() {
     player.x = player.spawnX;
     player.y = player.spawnY;
     player.vx = 0;
     player.vy = 0;
     player.invuln = 1.6;
+    openSpawnPod();
     player.focus = Math.max(player.focus, 45);
     player.matrix = false;
     A.matrix(false);
@@ -1705,6 +1722,8 @@
     // focus, so a long stretch without one is the real risk.
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cp = level.checkpoints[i];
+      // The lid closes itself: the art state is a read of an event, not a mode.
+      if (cp.open > 0) cp.open = Math.max(0, cp.open - dt);
       if (!cp.active && Math.abs(cp.x - p.x) < 36 && Math.abs(cp.y - p.y) < 60) {
         cp.active = true;
         p.spawnX = cp.x;
@@ -3116,34 +3135,76 @@
   }
 
   function drawCheckpoints() {
+    // A checkpoint is the hibernation pod from the run's own mythology: a steel
+    // capsule with a body suspended in green fluid. The prototype is the user's
+    // (the pod from The Matrix), and it replaced a thin green line with a dot on
+    // top, which read as a lollipop sign rather than as a machine you walk up to
+    // and trade at. Three states, drawn from one sheet: asleep before the run
+    // reaches it, lit once claimed (and therefore a shop), open and empty on the
+    // way back if the spare body inside it has been taken.
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cp = level.checkpoints[i];
       const p = worldToScreen(cp.x, cp.y);
-      const h = 78 * scale;
+      const s = scale;
+      if (p.x < -160 * s || p.x > cw + 160 * s) continue;
+      // A body fits inside the real thing, so the capsule is only a little
+      // taller than the runner himself (58 px of art): at 96 it towered over him
+      // and the figure in the glass read as a giant.
+      const h = 78 * s;                       // capsule height, base plate on the road
+      // 0 asleep, 1 lit and claimed (which makes it a shop), 2 open because a
+      // body just came back out of it.
+      const state = cp.open > 0 ? 2 : (cp.active ? 1 : 0);
       ctx.save();
-      ctx.strokeStyle = cp.active ? '#39ff88' : '#264833';
-      ctx.lineWidth = 3 * scale;
-      ctx.shadowColor = '#39ff88';
-      ctx.shadowBlur = cp.active ? 16 * scale : 0;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x, p.y - h);
-      ctx.stroke();
-      ctx.fillStyle = cp.active ? '#39ff88' : '#1e3d28';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y - h, 7 * scale, 0, Math.PI * 2);
-      ctx.fill();
-      if (cp.active) {
-        ctx.globalAlpha = 0.3 + Math.sin(time * 5) * 0.12;
-        ctx.fillStyle = '#39ff88';
+      // A claimed pod pours light onto the road even before the halo is drawn:
+      // the checkpoint has to advertise itself from the far side of the screen.
+      if (state === 1) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.22 + 0.06 * Math.sin(time * 2.2);
+        const g = ctx.createRadialGradient(p.x, p.y - h * 0.45, 4, p.x, p.y - h * 0.45, h * 1.15);
+        g.addColorStop(0, 'rgba(57,255,136,0.5)');
+        g.addColorStop(0.55, 'rgba(57,255,136,0.14)');
+        g.addColorStop(1, 'rgba(57,255,136,0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(p.x, p.y - h, 20 * scale, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y - h * 0.45, h * 1.15, 0, Math.PI * 2);
         ctx.fill();
-        // A lit machine is a shop, so it advertises itself the same way loot
-        // does: a tall amber column you can see from the other side of the
-        // road. A checkpoint hidden in the fog is a checkpoint nobody uses.
-        // Amber, not green: the checkpoint's own line is green because it is
-        // part of the sector, and the column has to be the thing that is not.
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      // Contact shadow: the capsule is a heavy object on the road, and without
+      // one it reads as a sticker pasted over the tiles.
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = '#020604';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 2 * s, 26 * s, 7 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      const art = window.RunnerArt;
+      const drawn = art && art.drawPod && art.drawPod(ctx, state, time * 60 + i * 20, p.x, p.y + 2 * s, h, 1);
+      if (!drawn) {
+        // Before the sheet decodes (a cold first second) the machine still has
+        // to exist: the capsule's own silhouette, not the old lollipop.
+        const lit = state === 1;
+        ctx.fillStyle = lit ? '#12261a' : '#0e1a13';
+        roundRect(p.x - 13 * s, p.y - h, 26 * s, h, 5 * s);
+        ctx.fill();
+        ctx.strokeStyle = lit ? '#39ff88' : '#264833';
+        ctx.lineWidth = 1.6 * s;
+        ctx.stroke();
+        ctx.fillStyle = lit ? 'rgba(57,255,136,0.55)' : 'rgba(30,61,40,0.9)';
+        roundRect(p.x - 8 * s, p.y - h * 0.88, 16 * s, h * 0.62, 3 * s);
+        ctx.fill();
+        if (lit) {
+          ctx.fillStyle = '#ffb84d';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y - h * 0.1, 2.6 * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // The tall amber column is what you see from the other side of the road.
+      // Amber, not green: the pod's own light is green, so the shop's column has
+      // to be the thing that is not.
+      if (state === 1) {
+        ctx.save();
         ctx.globalAlpha = 0.26 + 0.08 * Math.sin(time * 2.2);
         ctx.globalCompositeOperation = 'lighter';
         const beam = ctx.createLinearGradient(p.x, p.y - h * 3.4, p.x, p.y);
@@ -3152,28 +3213,27 @@
         beam.addColorStop(1, 'rgba(255,214,140,0.95)');
         ctx.fillStyle = beam;
         ctx.beginPath();
-        ctx.moveTo(p.x - 3 * scale, p.y);
-        ctx.lineTo(p.x - 12 * scale, p.y - h * 3.2);
-        ctx.lineTo(p.x + 12 * scale, p.y - h * 3.2);
-        ctx.lineTo(p.x + 3 * scale, p.y);
+        ctx.moveTo(p.x - 3 * s, p.y);
+        ctx.lineTo(p.x - 12 * s, p.y - h * 3.2);
+        ctx.lineTo(p.x + 12 * s, p.y - h * 3.2);
+        ctx.lineTo(p.x + 3 * s, p.y);
         ctx.closePath();
         ctx.fill();
-        ctx.globalCompositeOperation = 'source-over';
+        ctx.restore();
       }
       // Standing at it, the HUD offers the machine.
       if (shopCp === cp) {
-        const bob = Math.sin(time * 3) * 2 * scale;
-        ctx.globalAlpha = 1;
+        const bob = Math.sin(time * 3) * 2 * s;
         const label = 'E · АВТОМАТ';
-        ctx.font = '800 ' + Math.round(10 * scale) + 'px ui-monospace, Menlo, Consolas, monospace';
+        ctx.font = '800 ' + Math.round(10 * s) + 'px ui-monospace, Menlo, Consolas, monospace';
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = 'rgba(4,11,8,0.9)';
-        roundRect(p.x - tw / 2 - 8, p.y - h - 46 * scale + bob, tw + 16, 18 * scale, 3 * scale);
+        roundRect(p.x - tw / 2 - 8, p.y - h - 34 * s + bob, tw + 16, 18 * s, 3 * s);
         ctx.fill();
         ctx.strokeStyle = '#ffb84d';
         ctx.lineWidth = 1;
         ctx.stroke();
-        text(label, p.x, p.y - h - 36 * scale + bob, 10 * scale, '#ffb84d', 'center', 800);
+        text(label, p.x, p.y - h - 24 * s + bob, 10 * s, '#ffb84d', 'center', 800);
       }
       ctx.restore();
     }
@@ -4858,6 +4918,38 @@
       cx, y + h + 28, god ? 9 : 8, god ? '#39ff88' : 'rgba(118,166,134,0.45)', 'center', god ? 800 : 600);
   }
 
+  // The invulnerability read, drawn UNDER the hero: a green shield halo and a
+  // ring of ticks that breathe with the blink. It says "he cannot be hit" in the
+  // place the player is already looking -- around the body -- instead of taking
+  // the body away and hoping they notice the empty space.
+  function drawGraceAura(blink, grace) {
+    if (!grace || !player) return;
+    const p = worldToScreen(player.x, player.y);
+    const s = scale;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 9);
+    const r = (26 + 2.5 * pulse) * s;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(p.x, p.y - 8 * s, 2, p.x, p.y - 8 * s, r * 1.8);
+    g.addColorStop(0, 'rgba(57,255,136,' + (blink ? 0.26 : 0.16) + ')');
+    g.addColorStop(0.55, 'rgba(57,255,136,0.07)');
+    g.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 8 * s, r * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    // The ring itself turns, so grace is a state you can read at a glance even
+    // while the body is mid-flash.
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = blink ? 0.55 : 0.3;
+    ctx.strokeStyle = '#39ff88';
+    ctx.lineWidth = 1.3 * s;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y + player.h * 0.5 * s, 22 * s, 7 * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.save();
@@ -4903,9 +4995,19 @@
         ctx.arc(gp.x, gp.y - 6 * scale, r, 0, Math.PI * 2);
         ctx.fill();
       }
-      const blink = player.invuln > 0 && Math.floor(player.invuln * 14) % 2 === 0;
+      // Invulnerability is shown as a rim, not as a vanishing act. The old blink
+      // dropped the runner to 35% opacity for the whole grace window -- at spawn,
+      // after a spare body, after a fall rescue and for 2+ seconds after every
+      // sector card -- so on a dark road he was simply gone. A player reads
+      // "I am safe" from the glow around the body, never from the body itself
+      // disappearing.
+      const grace = player.invuln > 0;
+      const blink = grace && Math.floor(player.invuln * 14) % 2 === 0;
+      drawGraceAura(blink, grace);
       const lean = player.dodge > 0 ? -0.42 * Math.sin((0.34 - player.dodge) / 0.34 * Math.PI) : 0;
-      drawRunner(player.x, player.y, player.dir, player.ducking, blink ? 0.35 : 1, false, lean);
+      // Even at the darkest beat of the flash the hero stays readable: 0.9 is a
+      // shimmer, 0.35 was an invisibility cloak.
+      drawRunner(player.x, player.y, player.dir, player.ducking, grace ? (blink ? 0.9 : 1) : 1, false, lean);
     }
     drawBullets();
     drawParticles();
