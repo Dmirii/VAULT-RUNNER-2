@@ -489,6 +489,56 @@ function main() {
     assert(src.indexOf('boatAnchor') >= 0, 'the boat is placed at the pier');
   }
 
+  // The pier is geometry, so it is asserted as geometry. 3.7.6 anchored the port
+  // two tiles up the screen `(GROUND_ROW - 2)`, which put the quay at world y 384
+  // while the runner's feet are at 480: he stood 48 px above his own road, i.e.
+  // wading in the harbour, and the road tiles drew on underneath the water. The
+  // one rule that keeps the port honest is that the deck IS the road line.
+  {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'js', 'game.js'), 'utf8');
+    const port = src.slice(src.indexOf('function drawPort()'), src.indexOf('function boatAnchor()'));
+    assert(port.indexOf('worldToScreen(level.finishX, W.GROUND_ROW * TILE)') >= 0,
+      'the port is anchored on the road surface, not two tiles above it');
+    assert(port.indexOf('GROUND_ROW - 2') < 0, 'the old two-tile-high port anchor is gone');
+    assert(/const deckY = p\.y;/.test(port), 'the quay top is the runner\'s own ground line');
+    // Water starts below the quay and never covers it: the harbour used to start
+    // at deckY + 1.1 tiles and paint from `deckX - 2`, swallowing the quay lip.
+    assert(/const waterTop = deckY \+ s \* 1\.15/.test(port), 'the waterline sits below the deck');
+    assert(port.indexOf('ctx.fillRect(deckX, waterTop') >= 0, 'the water starts at the quay, not behind it');
+    // The boat is a step bigger than the thing it replaced (was 1.95 tiles): it
+    // is what you are running towards, and it has to read at a glance.
+    const boat = src.slice(src.indexOf('function boatAnchor()'), src.indexOf('function drawDusk()'));
+    assert(/const boatH = s \* 2\.3/.test(src), 'the boat is drawn a little larger');
+    assert(port.indexOf('drawProp(ctx, \'boat\'') >= 0, 'the boat is illustrated art, not rectangles');
+    assert(src.indexOf("drawProp(ctx, 'boat', time * 60, bx") >= 0, 'the boat sits in the water line');
+  }
+
+  // The weapon crate must not be the ammo box again. It used to be cell 5 --
+  // the open cartridge box -- tinted amber or cyan, so a box of rounds and a box
+  // with a gun in it were the same object in two colours on the same road. The
+  // atlas now carries a separate closed case, and the two crates differ by the
+  // colour of its stencilled chevrons only.
+  {
+    const art = sandbox.RunnerArt;
+    assert.strictEqual(typeof art.drawCase, 'function', 'the weapon case has its own draw call');
+    assert(art.LOOT_CELLS.crate_shotgun !== art.LOOT_CELLS.ammo &&
+      art.LOOT_CELLS.crate_rail !== art.LOOT_CELLS.ammo,
+      'a weapon crate is not the ammo box');
+    const py = require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'loot-sheet.py'), 'utf8');
+    const frames = py.slice(py.indexOf('FRAMES = ['), py.indexOf('NAMES ='));
+    const rows = frames.split('\n').filter((l) => l.indexOf('# 7 crate') >= 0 || l.indexOf('# 8 crate') >= 0);
+    assert.strictEqual(rows.length, 2, 'both weapon crates have a frame row');
+    assert(rows.every((l) => l.indexOf('crate-case-raw.png') >= 0),
+      'the crates come from their own art, not from the ammo-box crop');
+    assert(rows.every((l) => l.indexOf('1062') < 0), 'the crate cell is no longer the ammo box');
+    // ...and it stands ON the road, not a tile above it. `(GROUND_ROW - 1)`
+    // hung every crate in the air, the same off-by-one-tile anchor that floated
+    // the pier: a case has to share the runner's own ground line.
+    game.start();
+    const cr = game.level().crates;
+    assert(cr.every((c) => c.y === 10 * 48), 'the weapon cases stand on the road surface');
+  }
+
   // Enemy art: illustrated, but simpler than the hero -- fewer frames, no ground
   // line (it floats). The contract is the same: a sheet, cells, and a draw call
   // that reports failure instead of drawing nothing.

@@ -173,7 +173,7 @@ window.RunnerArt = (function () {
   // machines: a procedural polygon in the sector's own palette read as part of
   // the scenery, and loot that looks like the wall is loot nobody picks up.
   // One atlas, one cell size, one shared ground anchor (scripts/loot-sheet.py).
-  const LOOT_SHEET = { src: 'assets/loot.png?v=0a446017', cell: 96, cols: 9 };
+  const LOOT_SHEET = { src: 'assets/loot.png?v=b88c08c6', cell: 96, cols: 9 };
   const LOOT_CELLS = {
     shard: 0,   // scrap money in NEON: broken glass in a brass frame
     cap: 1,     // scrap money in ASH: a bottle cap
@@ -182,9 +182,37 @@ window.RunnerArt = (function () {
     health: 4,  // medkit canister
     ammo: 5,    // cartridge box
     life: 6,    // a spare body in a tube
-    crate_shotgun: 7,   // weapon crate, amber stencil
-    crate_rail: 8       // weapon crate, cyan stencil
+    crate_shotgun: 7,   // weapon case, amber chevrons
+    crate_rail: 8       // weapon case, cyan chevrons
   };
+
+  // The weapon case is a WIDE, LOW object (a gun lies inside it), so it cannot
+  // be sized like a pickup: drawLoot sizes height, and height alone would make a
+  // case as tall as a medkit and half the road long. `drawCase` sizes the WIDTH
+  // and inherits the atlas' own ground line, so an open and a closed crate are
+  // the same object at two opacities.
+  function drawCase(ctx, kind, tick, x, y, wpx, alpha) {
+    if (!ctx) return false;
+    const idx = LOOT_CELLS[kind];
+    if (idx == null) return false;
+    const img = images[LOOT_SHEET.src];
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const s = LOOT_SHEET.cell;
+    const k = wpx / (s * 0.92);
+    const dw = s * k;
+    const dh = s * k;
+    const t = (tick || 0) / 60;
+    const bob = Math.sin(t * 1.6) * dh * 0.02;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(x, y + bob);
+    ctx.drawImage(img, idx * s, 0, s, s, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
 
   // Props that are pickups but are not loot cells. Each is its own single-frame
   // sheet, drawn at the same ground line as the loot atlas so they can stand
@@ -1684,6 +1712,7 @@ window.RunnerArt = (function () {
     lootReady: lootReady,
     LOOT_CELLS: LOOT_CELLS,
     drawProp: drawProp,
+    drawCase: drawCase,
     propReady: propReady,
     drawPod: drawPod,
     PROP_SHEETS: PROP_SHEETS,
