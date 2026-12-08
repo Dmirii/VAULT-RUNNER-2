@@ -173,7 +173,7 @@ window.RunnerArt = (function () {
   // machines: a procedural polygon in the sector's own palette read as part of
   // the scenery, and loot that looks like the wall is loot nobody picks up.
   // One atlas, one cell size, one shared ground anchor (scripts/loot-sheet.py).
-  const LOOT_SHEET = { src: 'assets/loot.png?v=b88c08c6', cell: 96, cols: 9 };
+  const LOOT_SHEET = { src: 'assets/loot.png?v=f2a99af3', cell: 96, cols: 11 };
   const LOOT_CELLS = {
     shard: 0,   // scrap money in NEON: broken glass in a brass frame
     cap: 1,     // scrap money in ASH: a bottle cap
@@ -183,7 +183,12 @@ window.RunnerArt = (function () {
     ammo: 5,    // cartridge box
     life: 6,    // a spare body in a tube
     crate_shotgun: 7,   // weapon case, amber chevrons
-    crate_rail: 8       // weapon case, cyan chevrons
+    crate_rail: 8,      // weapon case, cyan chevrons
+    // Opened, emptied case. Two more cells, because a looted case must not be the
+    // closed case at low alpha: the ghost of a box you have already opened is
+    // indistinguishable from a box you have not.
+    case_open_shotgun: 9,
+    case_open_rail: 10
   };
 
   // The weapon case is a WIDE, LOW object (a gun lies inside it), so it cannot

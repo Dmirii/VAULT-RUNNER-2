@@ -101,6 +101,7 @@
     { id: 'focus', name: '+40 ФОКУС', desc: 'замедление', cost: 30, color: '#38e8ff' },
     { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас', cost: 120, color: '#b8ffe0' }
   ];
+  let extraLabel = null;   // the one line a pickup raises about its own effect
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
   let lifelineUsed = false; // the second chance has already been spent
@@ -912,6 +913,7 @@
   function applyPickup(type, def, p) {
     const d = def || PICKUPS[type];
     if (!d) return false;
+    extraLabel = null;
     score += d.score || 0;
     switch (d.kind) {
       case 'credits':
@@ -936,7 +938,13 @@
           // No gun yet: the rounds go into the first crate's clip instead of
           // being wasted, so early ammo is not a dead pickup.
           p.reserve = Math.min(40, (p.reserve || 0) + d.value);
-          addFloater('+ПАТРОНЫ В ЗАПАС', p.x, p.y - 44, d.color);
+          // The label is raised ONCE, by takePickup below, from what actually
+          // happened to the number. This used to raise an unconditional
+          // "+ПАТРОНЫ В ЗАПАС" here and then "+6 В ЗАПАС · ДО ПЕРВОГО ЯЩИКА"
+          // on top of it, at the same x and y: two strings in the same pixels
+          // render as a doubled, half-reversed smear that reads like mirrored
+          // text over the spot where the box was taken.
+          extraLabel = p.reserve >= 40 ? 'ЗАПАС ПОЛОН' : null;
         } else {
           p.ammo = Math.min(w.ammoPerCrate * 2, p.ammo + d.value);
         }
@@ -961,7 +969,7 @@
     // one.
     let line = d.label;
     if (d.kind === 'ammo' && weaponStats().id === 'blaster') {
-      line = '+' + (d.value || 6) + ' В ЗАПАС · ДО ПЕРВОГО ЯЩИКА';
+      line = extraLabel || ('+' + (d.value || 6) + ' В ЗАПАС · ДО ПЕРВОГО ЯЩИКА');
     }
     addFloater(line, p.x, p.y - 44, d.color);
     scorePop = Math.min(1, scorePop + (d.kind === 'credits' ? 0.35 : 0.8));
@@ -2705,13 +2713,57 @@
     if (!p.onGround && !floorUnder(p)) setDownOnFloor(p);
   }
 
+  // Wrap one line of card copy to the card's own text column.
+  //
+  // The card is a fixed layout -- portrait column, rule, text -- and on a
+  // portrait phone the text column is 250 px wide while a sentence is 420. The
+  // copy used to be drawn as one line per authored entry, so everything past
+  // "Пустошь. Пепел вместо снега, и ветер" ran off the right edge of the panel
+  // and out of the screen. Wrapping is the fix; the authored strings stay as
+  // they are, one sentence each.
+  function wrapText(str, maxW, size, weight) {
+    ctx.font = (weight || 600) + ' ' + Math.round(size) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    const words = String(str).split(' ');
+    const out = [];
+    let line = '';
+    for (let i = 0; i < words.length; i++) {
+      const next = line ? line + ' ' + words[i] : words[i];
+      if (line && ctx.measureText(next).width > maxW) {
+        out.push(line);
+        line = words[i];
+      } else {
+        line = next;
+      }
+    }
+    if (line) out.push(line);
+    return out;
+  }
+
   function drawPreambleCard(alpha) {
     if (!preamble) return;
     const sec = preamble.sec;
     const appear = Math.min(1, preamble.t / 0.35);
-    const w = Math.min(cw * 0.78, 700);
+    // Portrait screens are tall and narrow. The landscape card -- a bust in a
+    // column on the left, copy beside it -- cannot be squeezed into 520 px of
+    // width: the copy column ends up 250 px wide and every sentence runs off the
+    // right edge. Above a square the portrait moves to its own row on top and
+    // the copy gets the full width of the card, and the copy is wrapped to it.
+    const portrait = ch > cw * 1.05;
+    const w = Math.min(portrait ? cw - 28 : cw * 0.78, 700);
     const lines = sec.preamble || [];
-    const h = 176 + lines.length * 22;
+    const txCol = portrait ? 18 : w * 0.31 + 20;
+    const bodyW = w - txCol - 18;
+    const body = [];
+    for (let i = 0; i < lines.length; i++) {
+      const wrapped = wrapText(lines[i], bodyW, 12, 600);
+      for (let j = 0; j < wrapped.length; j++) body.push(wrapped[j]);
+    }
+    const faceH = portrait ? Math.min(w * 0.44, 190) : Math.min(w * 0.30, 176);
+    const topPad = portrait ? 18 : 28;
+    const headH = portrait ? faceH + 44 : 62;   // portrait block, or the title row
+    // The portrait layout spends its extra room on the bust and on the title
+    // row under it; the copy and the countdown must still fit INSIDE the panel.
+    const h = (portrait ? faceH + 140 : 176) + body.length * 22;
     const x = cw / 2 - w / 2;
     const y = ch * 0.5 - h / 2;
     ctx.save();
@@ -2738,16 +2790,16 @@
     }
     // The hero, alive, delivering it: he breathes and blinks the whole time.
     // Same rule as the intro card: the bust ends inside the frame, it is clipped
-    // to its own column, and the phosphor floor line goes UNDER him.
-    const faceH = h * 0.84;
-    const faceX = x + w * 0.17;
-    const faceY = y + h * 0.45;
+    // to its own slot, and the phosphor floor line goes UNDER him.
+    const faceX = portrait ? x + w * 0.5 : x + w * 0.17;
+    const faceY = portrait ? y + 14 + faceH * 0.5 : y + h * 0.45;
     let alive = false;
     if (window.RunnerArt && window.RunnerArt.drawCompanion) {
       const tickMs = preamble.t * 60;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x + 1, y + 1, w * 0.31 - 2, h - 2);
+      if (portrait) ctx.rect(x + 1, y + 1, w - 2, faceH + 16);
+      else ctx.rect(x + 1, y + 1, w * 0.31 - 2, h - 2);
       ctx.clip();
       alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
         blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
@@ -2762,10 +2814,10 @@
       // reads as a bug, not as a style.
       // The rig hangs from its hips, not from its feet: the body spans roughly
       // -0.42h..+0.58h around the anchor, so the anchor sits a touch high.
-      const standH = h * 0.9;
+      const standH = (portrait ? faceH : h) * 0.9;
       const standDrawn = window.RunnerArt && window.RunnerArt.draw &&
-        window.RunnerArt.draw(ctx, 'idle', preamble.t * 60, faceX, faceY - h * 0.06,
-          standH, standH, false, 1, null);
+        window.RunnerArt.draw(ctx, 'idle', preamble.t * 60, faceX,
+          faceY - (portrait ? 0 : h * 0.06), standH, standH, false, 1, null);
       if (!standDrawn) {
         ctx.strokeStyle = 'rgba(57,255,136,0.18)';
         ctx.lineWidth = 1;
@@ -2775,44 +2827,57 @@
       }
     }
     // the phosphor floor he stands on, under his boots and inside the frame
-    const bootY2 = y + h - 8;
+    const bootY = portrait ? y + faceH + 20 : y + h - 8;
+    const bootHalf = w * (portrait ? 0.17 : 0.105);
     ctx.strokeStyle = 'rgba(57,255,136,0.32)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(faceX - w * 0.105, bootY2);
-    ctx.lineTo(faceX + w * 0.105, bootY2);
+    ctx.moveTo(faceX - bootHalf, bootY);
+    ctx.lineTo(faceX + bootHalf, bootY);
     ctx.stroke();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const pool2 = ctx.createRadialGradient(faceX, bootY2, 1, faceX, bootY2, w * 0.14);
-    pool2.addColorStop(0, 'rgba(57,255,136,0.15)');
-    pool2.addColorStop(1, 'rgba(57,255,136,0)');
-    ctx.fillStyle = pool2;
+    const pool = ctx.createRadialGradient(faceX, bootY, 1, faceX, bootY, w * 0.14);
+    pool.addColorStop(0, 'rgba(57,255,136,0.15)');
+    pool.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = pool;
     ctx.beginPath();
-    ctx.ellipse(faceX, bootY2, w * 0.14, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(faceX, bootY, w * 0.14, 10, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    const colX = x + w * 0.31;
-    ctx.strokeStyle = 'rgba(255,184,77,0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(colX, y + 20);
-    ctx.lineTo(colX, y + h - 20);
-    ctx.stroke();
 
-    const tx = colX + 20;
+    if (!portrait) {
+      // a rule between the bust and the copy, on the wide card only
+      ctx.strokeStyle = 'rgba(255,184,77,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.31, y + 20);
+      ctx.lineTo(x + w * 0.31, y + h - 20);
+      ctx.stroke();
+    }
+
+    const tx = x + txCol;
+    const headY = portrait ? bootY + 26 : y + topPad;
+    // A title the card cannot fit is a title the player cannot read: on a narrow
+    // card the sector name is set smaller until it fits the copy column.
+    let titleSize = portrait ? 15 : 17;
+    ctx.font = '900 ' + Math.round(titleSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    while (titleSize > 10 && ctx.measureText(sec.name).width > bodyW) {
+      titleSize -= 1;
+      ctx.font = '900 ' + Math.round(titleSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    }
     // Which leg of the road this is, without a row of pips cluttering the card.
-    text('СМЕНА ЛОКАЦИИ · ' + (preamble.idx + 1) + '/' + SECTORS.length, tx, y + 28, 9, '#ffb84d', 'left', 800);
-    text(sec.name, tx, y + 52, 17, sec.accent, 'left', 900);
-    text(sec.air || '', tx, y + 68, 9, '#76a686', 'left', 700);
+    text('СМЕНА ЛОКАЦИИ · ' + (preamble.idx + 1) + '/' + SECTORS.length, tx, headY, 9, '#ffb84d', 'left', 800);
+    text(sec.name, tx, headY + 23, titleSize, sec.accent, 'left', 900);
+    text(sec.air || '', tx, headY + 39, 9, '#76a686', 'left', 700);
     ctx.strokeStyle = 'rgba(57,255,136,0.25)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(tx, y + 78);
-    ctx.lineTo(x + w - 18, y + 78);
+    ctx.moveTo(tx, headY + 50);
+    ctx.lineTo(x + w - 18, headY + 50);
     ctx.stroke();
-    for (let i = 0; i < lines.length; i++) {
-      text(lines[i], tx, y + 100 + i * 22, 12, '#cfe9d8', 'left', 600);
+    for (let i = 0; i < body.length; i++) {
+      text(body[i], tx, headY + 72 + i * 22, 12, '#cfe9d8', 'left', 600);
     }
     // It leaves on its own, so say when instead of hiding the control.
     const left = Math.max(0, PRE_SECONDS - preamble.t);
@@ -3086,7 +3151,7 @@
 
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
   // can never exist in the world without a look. The look is illustrated
-  // (assets/loot.png?v=b88c08c6), not procedural: everything the player can touch has to
+  // (assets/loot.png?v=f2a99af3), not procedural: everything the player can touch has to
   // be drawn like the hero and the machines, never in the level's own shapes
   // and never in the level's own palette.
   function lootArtKind(def, c) {
@@ -3246,7 +3311,10 @@
       const p = worldToScreen(c.x, c.y);
       const s = scale;
       const wdef = WEAPONS[c.weapon];
-      const kind = c.weapon === 'rail' ? 'crate_rail' : 'crate_shotgun';
+      // An opened case is drawn as an opened case, not as the closed one dimmed.
+      const kind = c.weapon === 'rail'
+        ? (c.open ? 'case_open_rail' : 'crate_rail')
+        : (c.open ? 'case_open_shotgun' : 'crate_shotgun');
       // A case, not a pickup: sized by its length (a shotgun fits inside), so it
       // reads as luggage you open rather than as another cartridge box.
       const w = 62 * s;
@@ -3256,7 +3324,7 @@
         // like a missed one.
         const art = window.RunnerArt;
         const drawn = art && art.drawCase &&
-          art.drawCase(ctx, kind, time * 60, p.x, p.y, w, 0.38);
+          art.drawCase(ctx, kind, time * 60, p.x, p.y, w, 1);
         if (!drawn) {
           ctx.globalAlpha = 0.42;
           ctx.fillStyle = '#1a2418';

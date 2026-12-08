@@ -698,6 +698,27 @@ window.VRWorld = (function () {
       if (solid(Math.floor(c.x / TILE), Math.floor(c.y / TILE))) collectibles.splice(i, 1);
     }
 
+    // A near-road prop standing on a pickup is not background, it is a decoy.
+    //
+    // Nothing collides here, so the scatter loop happily put a rad barrel in
+    // front of the sector-2 ammo belt and a wreck in front of two coins: the
+    // pickup vanished when taken and a barrel-sized silhouette stayed exactly
+    // where it had been, which reads as the shell that refuses to disappear.
+    // Same rule as the buried pickups above -- the pickup wins, the ambient
+    // prop is dropped. Layer 3 only: the far skyline never covers the road.
+    const footprint = collectibles.concat(crates);
+    for (let i = decor.length - 1; i >= 0; i--) {
+      const d = decor[i];
+      if (d.layer !== 3) continue;
+      // A lamp is a pole with a light on it and reads fine beside a pickup; a
+      // barrel, a wreck or a sign is a solid body that keeps the pickup's place.
+      const pad = d.kind === 'lamp' ? 0 : 30;
+      for (let k = 0; k < footprint.length; k++) {
+        const f = footprint[k];
+        if (f.x > d.x - pad && f.x < d.x + d.w + pad) { decor.splice(i, 1); break; }
+      }
+    }
+
     // Intro and control signs.
     signs.push({ x: 3 * TILE, y: (GROUND_ROW - 3) * TILE, text: '← → / A D — БЕГ' });
     signs.push({ x: 8 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SPACE / ↑ — ПРЫЖОК ×2' });
