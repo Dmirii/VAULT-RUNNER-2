@@ -1024,6 +1024,28 @@
     if (tx < 0 || tx >= level.width || ty < 0 || ty >= level.rows) return 0;
     return level.tiles[ty * level.width + tx];
   }
+  // The height the machine's own base has to stand at.
+  //
+  // The road is the block of tiles that contains the ground row. Scanning down
+  // from the sky finds a CEILING first -- the first machine sits under an
+  // overhang three rows up, and that is exactly how the pod ended up hanging in
+  // the air with its base plate floating while the runner walked through it.
+  // So: take the ground row, climb to the top of the solid block it belongs to,
+  // and that top face is the floor. A pit under the column falls back to the
+  // authored lane.
+  function floorHeight(x, fallbackY) {
+    const tx = Math.floor(x / TILE);
+    let ty = W.GROUND_ROW;
+    if (!solidAt(tx, ty)) {
+      for (let t = ty + 1; t < W.ROWS; t++) {
+        if (solidAt(tx, t)) { ty = t; break; }
+      }
+    }
+    if (!solidAt(tx, ty)) return fallbackY;
+    while (ty > 0 && solidAt(tx, ty - 1)) ty--;
+    return ty * TILE;
+  }
+
   function solidAt(tx, ty) {
     const t = tileAt(tx, ty);
     return t === 1 || t === 2 || t === 4 || t === 5;
@@ -1724,10 +1746,25 @@
       const cp = level.checkpoints[i];
       // The lid closes itself: the art state is a read of an event, not a mode.
       if (cp.open > 0) cp.open = Math.max(0, cp.open - dt);
-      if (!cp.active && Math.abs(cp.x - p.x) < 36 && Math.abs(cp.y - p.y) < 60) {
+      // The window is measured in FEET, not in worlds: the record's y is the
+      // authored lane, and at the first machine that lane is a ledge above the
+      // road, so comparing centres put the claim out of reach for a runner
+      // standing right under the capsule.
+      const floorY = floorHeight(cp.x, cp.y + player.h * 0.5);
+      cp.floorY = floorY;
+      const feetY = p.y + p.h * 0.5;
+      // The capsule is a column of air, not a point: the claim window is the
+      // floor under it (a runner standing on the base plate, not floating a
+      // storey above it) plus a generous horizontal reach, so he never has to
+      // stop exactly on the pixel.
+      const reachY = Math.abs(feetY - floorY) < 46 ||
+        (feetY <= floorY + 4 && feetY >= floorY - TILE * 2.2);
+      if (!cp.active && Math.abs(cp.x - p.x) < 44 && reachY) {
         cp.active = true;
         p.spawnX = cp.x;
-        p.spawnY = cp.y - 20;
+        // Come back standing on the floor, never inside it: spawnY is the body
+        // centre, so it is half a body above the base plate.
+        p.spawnY = floorY - p.h * 0.5;
         p.checkpoint = i + 1;
         p.hp = Math.min(p.maxHp, p.hp + 1);
         p.focus = p.maxFocus;
@@ -2635,16 +2672,23 @@
       ctx.stroke();
     }
     // The hero, alive, delivering it: he breathes and blinks the whole time.
-    const faceH = h * 1.02;
+    // Same rule as the intro card: the bust ends inside the frame, it is clipped
+    // to its own column, and the phosphor floor line goes UNDER him.
+    const faceH = h * 0.84;
     const faceX = x + w * 0.17;
-    const faceY = y + h * 0.5;
+    const faceY = y + h * 0.45;
     let alive = false;
     if (window.RunnerArt && window.RunnerArt.drawCompanion) {
       const tickMs = preamble.t * 60;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x + 1, y + 1, w * 0.31 - 2, h - 2);
+      ctx.clip();
       alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
         blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
         glance: Math.sin(tickMs / 90) * 0.7
       });
+      ctx.restore();
     }
     if (!alive) {
       // The bust is a big image and on a slow first load it is not decoded yet
@@ -2665,6 +2709,24 @@
         ctx.stroke();
       }
     }
+    // the phosphor floor he stands on, under his boots and inside the frame
+    const bootY2 = y + h - 8;
+    ctx.strokeStyle = 'rgba(57,255,136,0.32)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(faceX - w * 0.105, bootY2);
+    ctx.lineTo(faceX + w * 0.105, bootY2);
+    ctx.stroke();
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pool2 = ctx.createRadialGradient(faceX, bootY2, 1, faceX, bootY2, w * 0.14);
+    pool2.addColorStop(0, 'rgba(57,255,136,0.15)');
+    pool2.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = pool2;
+    ctx.beginPath();
+    ctx.ellipse(faceX, bootY2, w * 0.14, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
     const colX = x + w * 0.31;
     ctx.strokeStyle = 'rgba(255,184,77,0.22)';
     ctx.lineWidth = 1;
@@ -2720,9 +2782,13 @@
     }
     // The hero himself delivers the hand-off, drawn live: he breathes, blinks
     // and glances away while the card is up.
-    const faceH = h * 1.06;
+    // The bust has to END inside the card: at 1.06 of the card height it was
+    // cropped by both edges, there were no boots to put a floor line under, and
+    // the "boots" line landed across his chest. 0.92 lifted a little leaves a
+    // strip of card under him for the floor to sit in.
+    const faceH = h * 0.8;
     const faceX = x + w * 0.185;
-    const faceY = y + h * 0.5;
+    const faceY = y + h * 0.44;
     let alive = false;
     if (window.RunnerArt && window.RunnerArt.drawCompanion) {
       const tickMs = (legendTime > 0 ? legendTime : time) * 60;
@@ -2746,13 +2812,31 @@
         ctx.stroke();
       }
     }
-    // a phosphor floor line under his boots ties him to the vault palette
-    ctx.strokeStyle = 'rgba(57,255,136,0.35)';
-    ctx.lineWidth = 2;
+    // A phosphor floor line under his boots ties him to the vault palette -- and
+    // it has to stay UNDER them. It used to sit at 0.93 of the card while the
+    // bust occupies the full height and hangs from its centre, so the line ran
+    // straight across his chest and read as a glitch, which is exactly how it
+    // was reported. The line is anchored to the bottom of the portrait column
+    // instead, and it stops short of the card's edge so it reads as floor.
+    const bootY = y + h - 11;
+    ctx.strokeStyle = 'rgba(57,255,136,0.32)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(faceX - w * 0.11, y + h * 0.93);
-    ctx.lineTo(faceX + w * 0.11, y + h * 0.93);
+    ctx.moveTo(faceX - w * 0.115, bootY);
+    ctx.lineTo(faceX + w * 0.115, bootY);
     ctx.stroke();
+    // and a soft pool of light on that floor, so the line is a place he stands
+    // rather than a rule drawn near him
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pool = ctx.createRadialGradient(faceX, bootY, 1, faceX, bootY, w * 0.16);
+    pool.addColorStop(0, 'rgba(57,255,136,0.16)');
+    pool.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.ellipse(faceX, bootY, w * 0.16, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
     // vertical rule between portrait and text
     const colX = x + w * 0.36;
     ctx.strokeStyle = 'rgba(255,184,77,0.22)';
@@ -2952,7 +3036,12 @@
     }
     if (def.kind === 'focus') return 'focus';
     if (def.kind === 'health') return 'health';
-    if (def.kind === 'ammo') return 'ammo';
+    // Rounds look like the place they were found in: a loose hull in the neon
+    // ruins, a belt strip once the road turns to dust. Same rule as money.
+    if (def.kind === 'ammo') {
+      const sec = pickupSector(c.x);
+      return sec.id === 'matrix' ? 'shell' : 'shell-belt';
+    }
     if (def.kind === 'life') return 'life';
     return null;
   }
@@ -2960,8 +3049,14 @@
   // Loot height in world pixels. Big enough to read as an object rather than a
   // dot, small enough not to fight the hero (he is ~72 px).
   function lootHeight(kind) {
+    // The shell prop is LOW and its art already fills the cell, so a single hull
+    // and a belt strip have to be sized separately: one number for both made the
+    // hull a stick and the belt a slab.
+    if (kind === 'shell') return 36;
+    if (kind === 'shell-belt') return 30;
     if (kind === 'life') return 40;
-    if (kind === 'health' || kind === 'ammo') return 30;
+    if (kind === 'health') return 30;
+    if (kind === 'ammo') return 30;
     if (kind === 'focus') return 27;
     return 26;
   }
@@ -3053,8 +3148,11 @@
         // Ammunition is a canister, not a loot cell: it has its own sheet, so it
         // is drawn with its own call. Everything else keeps the shared atlas.
         const art = window.RunnerArt;
-        const drawn = (kind === 'ammo' && art && art.drawProp)
-          ? art.drawProp(ctx, 'ammo', time * 60 + i * 40, p.x, p.y + h * 0.52, h * 1.15, 1)
+        // Rounds are props, not loot cells: their sheets are wide and ground
+        // anchored on their own wood, so they are drawn with their own call.
+        const isShell = kind === 'shell' || kind === 'shell-belt';
+        const drawn = (isShell && art && art.drawProp)
+          ? art.drawProp(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.52, h * 1.05, 1)
           : (art && art.drawLoot &&
             art.drawLoot(ctx, kind, time * 60 + i * 40, p.x, p.y + h * 0.42,
               h, c.type === 'echo' ? 0.85 + 0.15 * Math.sin(time * 2 + i) : 1, { seed: i * 1.3 }));
@@ -3144,7 +3242,11 @@
     // way back if the spare body inside it has been taken.
     for (let i = 0; i < level.checkpoints.length; i++) {
       const cp = level.checkpoints[i];
-      const p = worldToScreen(cp.x, cp.y);
+      // The base plate stands on the floor under the capsule, and the record's
+      // own y only matters as a fallback: see groundUnder().
+      const floorY = cp.active ? cp.floorY : floorHeight(cp.x, cp.y + player.h * 0.5);
+      cp.floorY = floorY;
+      const p = worldToScreen(cp.x, floorY);
       const s = scale;
       if (p.x < -160 * s || p.x > cw + 160 * s) continue;
       // A body fits inside the real thing, so the capsule is only a little

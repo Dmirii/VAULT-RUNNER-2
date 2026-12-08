@@ -186,12 +186,10 @@ window.RunnerArt = (function () {
     crate_rail: 8       // weapon crate, cyan stencil
   };
 
-  // Props that are pickups but are not loot cells: the ammunition canister. It
-  // is its own single-frame sheet, drawn at the same ground line as the loot
-  // atlas so the two can stand next to each other on the road. v3.6.2 redrew it
-  // as a closed steel box with the brass showing through a window: the old one
-  // was an open crate, and an open crate in a game that also spawns weapon
-  // crates reads as a crate, not as ammunition.
+  // Props that are pickups but are not loot cells. Each is its own single-frame
+  // sheet, drawn at the same ground line as the loot atlas so they can stand
+  // next to each other on the road. `ammo` is the old steel canister, kept only
+  // so a cached page cannot ask for a missing image; the pickup draws `shell`.
   const PROP_SHEETS = {
     ammo: { src: 'assets/ammo-box.png?v=1651c49c', cell: 128, cols: 1, ground: 126 / 128 },
     // The boat the run ends on. Not drawn with the loot props: it is big, it is
@@ -203,7 +201,15 @@ window.RunnerArt = (function () {
     // row: asleep, lit (claimed -- and therefore a shop), and open and empty
     // because the spare body inside it has been taken. The user's own
     // prototype: the hibernation pod from The Matrix.
-    pod: { src: 'assets/pod.png?v=dc490a78', cell: 200, ch: 200, cols: 3, ground: 196 / 200 }
+    pod: { src: 'assets/pod.png?v=dc490a78', cell: 200, ch: 200, cols: 3, ground: 196 / 200 },
+    // Shotgun rounds, and the reason the ammo pickup stopped being a steel box
+    // with screws on the lid: shells have to look like shells. Two sheets on the
+    // same ground line -- one red hull with a brass base, and a belt strip of
+    // five. The game picks by sector, the way money does. The strip gets its own
+    // wide cell because it is 2:1 landscape; sharing a square cell with the hull
+    // would have scaled it down to a sliver.
+    shell: { src: 'assets/shell.png?v=d6cb375e', cell: 96, ch: 96, cols: 1, ground: 94 / 96 },
+    'shell-belt': { src: 'assets/shell-belt.png?v=90aa986f', cell: 200, ch: 96, cols: 1, ground: 94 / 96 }
   };
 
   function propReady(kind) {
@@ -215,13 +221,14 @@ window.RunnerArt = (function () {
 
   // The canister does not spin like a crystal: it is a heavy box. It breathes --
   // a slow bob and a 4% pulse -- and the six cells inside are what makes it glow.
-  function drawProp(ctx, kind, tick, x, y, hpx, alpha) {
+  function drawProp(ctx, kind, tick, x, y, hpx, alpha, cellIndex) {
     if (!ctx) return false;
     const sh = PROP_SHEETS[kind];
     if (!sh) return false;
     const img = images[sh.src];
     if (!img || !img.complete || !img.naturalWidth) return false;
     const t = (tick || 0) / 60;
+    const col = Math.max(0, Math.min((sh.cols || 1) - 1, cellIndex | 0));
     const cellH = sh.ch || sh.cell;
     // hpx is the drawn HEIGHT of the object, so the cell is scaled to keep the
     // art's own ground fraction; without it the prop overshoots and sinks.
@@ -235,7 +242,7 @@ window.RunnerArt = (function () {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(x, y + bob);
-    ctx.drawImage(img, 0, 0, sh.cell, cellH, -dw / 2, -dh, dw, dh);
+    ctx.drawImage(img, col * sh.cell, 0, sh.cell, cellH, -dw / 2, -dh, dw, dh);
     ctx.restore();
     return true;
   }
