@@ -673,7 +673,11 @@ window.VRWorld = (function () {
       for (let k = 0; k < 24 && (!ground(tx2) || get(tx2, GROUND_ROW - 1) !== 0); k++) tx2++;
       crates.push({
         x: (tx2 + 0.5) * TILE,
-        y: (GROUND_ROW - 1) * TILE,
+        // A case stands ON the road, and the road's surface is the TOP face of
+        // the ground tile: `GROUND_ROW * TILE`. `(GROUND_ROW - 1) * TILE` put
+        // every crate a whole tile up in the air -- the same off-by-one-tile
+        // anchor that floated the pier over its own water.
+        y: GROUND_ROW * TILE,
         weapon: i === 1 ? 'rail' : 'shotgun',
         open: false
       });

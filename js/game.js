@@ -3086,7 +3086,7 @@
 
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
   // can never exist in the world without a look. The look is illustrated
-  // (assets/loot.png?v=0a446017), not procedural: everything the player can touch has to
+  // (assets/loot.png?v=b88c08c6), not procedural: everything the player can touch has to
   // be drawn like the hero and the machines, never in the level's own shapes
   // and never in the level's own palette.
   function lootArtKind(def, c) {
@@ -3247,18 +3247,20 @@
       const s = scale;
       const wdef = WEAPONS[c.weapon];
       const kind = c.weapon === 'rail' ? 'crate_rail' : 'crate_shotgun';
-      const h = 44 * s;
+      // A case, not a pickup: sized by its length (a shotgun fits inside), so it
+      // reads as luggage you open rather than as another cartridge box.
+      const w = 62 * s;
       ctx.save();
       if (c.open) {
-        // Opened: the box stands open and dim, so a cleared crate never looks
+        // Opened: the case stands open and dim, so a cleared crate never looks
         // like a missed one.
         const art = window.RunnerArt;
-        const drawn = art && art.drawLoot &&
-          art.drawLoot(ctx, kind, time * 60, p.x, p.y + 4 * s, h * 0.9, 0.34, { seed: i });
+        const drawn = art && art.drawCase &&
+          art.drawCase(ctx, kind, time * 60, p.x, p.y, w, 0.38);
         if (!drawn) {
           ctx.globalAlpha = 0.42;
           ctx.fillStyle = '#1a2418';
-          roundRect(p.x - w * 0.5, p.y - h * 0.3, 34 * s, 10 * s, 3 * s);
+          roundRect(p.x - 17 * s, p.y - 8 * s, 34 * s, 10 * s, 3 * s);
           ctx.fill();
         }
         ctx.restore();
@@ -3272,14 +3274,14 @@
       ctx.shadowBlur = 26 * s;
       ctx.lineWidth = 1.6 * s;
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 2 * s, 26 * s, 8 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, p.y + 2 * s, 34 * s, 8 * s, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.shadowBlur = 0;
-      const bob = Math.sin(time * 2.4 + i) * 2 * s;
+      const bob = Math.sin(time * 2.4 + i) * 1.6 * s;
       const art = window.RunnerArt;
-      const drawn = art && art.drawLoot &&
-        art.drawLoot(ctx, kind, time * 60 + i * 30, p.x, p.y + 4 * s + bob, h, 1, { seed: i });
+      const drawn = art && art.drawCase &&
+        art.drawCase(ctx, kind, time * 60 + i * 30, p.x, p.y + bob, w, 1);
       if (!drawn) {
         // cold start, before the atlas decodes: the old readable box
         ctx.fillStyle = '#14200f';
@@ -3412,7 +3414,7 @@
   // tells. What stands at the end now is what the hero is actually running for.
   function drawPort() {
     if (typeof level.finishX !== 'number') return;
-    const p = worldToScreen(level.finishX, (W.GROUND_ROW - 2) * TILE);
+    const p = worldToScreen(level.finishX, W.GROUND_ROW * TILE);
     const s = TILE * scale;
     const t = time;
     if (p.x > cw + 900 * scale || p.x < -900 * scale) return;
@@ -3420,23 +3422,28 @@
 
     // --- the quay -----------------------------------------------------------
     // A stone lip at the end of the ground, with bollards and a coiled rope: the
-    // road stops being road here. It sits ON the ground line, not above it --
-    // the first version floated it half a tile up and the road ran under the
-    // water like a bridge into nowhere.
-    const deckY = p.y + s * 0.72;
+    // road stops being road here. Its top edge is the road's own surface line --
+    // the runner's feet and the quay are the same y, so he stands ON the quay
+    // instead of wading above the water. The first version anchored the whole
+    // port two tiles up the screen, and the hero ended up walking in the
+    // harbour while his road ran underneath it like a bridge into nowhere.
+    const deckY = p.y;
     const deckX = p.x - s * 9;
     // Stone quay: the road stops being road, so the ground under his feet reads
     // as cut stone from here on, not as another stretch of the same tiles.
     ctx.fillStyle = '#0f1a1a';
-    ctx.fillRect(deckX, deckY, s * 13.4, s * 1.1);
-    ctx.fillStyle = '#22322e';
-    ctx.fillRect(deckX, deckY, s * 13.4, s * 0.22);
+    ctx.fillRect(deckX, deckY, s * 13.4, s * 1.4);
+    // The deck's surface band is centred on the road's own line, so the quay is
+    // literally the road continued in stone: his boots land in the middle of it
+    // instead of on its top edge with a hole under them.
+    ctx.fillStyle = '#2b3d38';
+    ctx.fillRect(deckX, deckY - s * 0.16, s * 13.4, s * 0.4);
     for (let i = 0; i < 6; i++) {
       ctx.fillStyle = i % 2 ? 'rgba(140,220,200,0.07)' : 'rgba(0,0,0,0.22)';
-      ctx.fillRect(deckX + i * s * 2.2, deckY + s * 0.26, s * 1.9, s * 0.8);
+      ctx.fillRect(deckX + i * s * 2.2, deckY + s * 0.26, s * 1.9, s * 0.62);
       ctx.strokeStyle = 'rgba(0,0,0,0.35)';
       ctx.lineWidth = 1;
-      ctx.strokeRect(deckX + i * s * 2.2 + 0.5, deckY + s * 0.26 + 0.5, s * 1.9, s * 0.8);
+      ctx.strokeRect(deckX + i * s * 2.2 + 0.5, deckY + s * 0.26 + 0.5, s * 1.9, s * 0.62);
     }
     // bollards
     for (const bx of [deckX + s * 1.2, deckX + s * 11.6]) {
@@ -3453,7 +3460,7 @@
     // one place in the game that is not a floor.
     // The harbour goes to the bottom of the screen: without this the road tiles
     // carried on under the water and the port looked like a bridge.
-    const waterTop = deckY + s * 1.1;
+    const waterTop = deckY + s * 1.15;
     const waterH = Math.max(s * 4, ch - waterTop + s);
     const wg = ctx.createLinearGradient(0, waterTop, 0, waterTop + waterH);
     wg.addColorStop(0, 'rgba(10,30,34,0.95)');
@@ -3462,7 +3469,7 @@
     // The harbour covers everything below the quay, all the way across: the
     // ground tiles continue past the port in the level data, and a road running
     // under the water is exactly the "bridge into nowhere" this replaced.
-    ctx.fillRect(deckX - s * 2, waterTop, Math.max(0, cw - deckX) + s * 4, waterH);
+    ctx.fillRect(deckX, waterTop, Math.max(0, cw - deckX) + s * 4, waterH);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 14; i++) {
@@ -3484,18 +3491,21 @@
     ctx.restore();
 
     // --- pier: posts and planks ---------------------------------------------
-    const pierX = p.x + s * 0.4;
+    // The jetty stands to the right of where the boat is tied, not over it: it
+    // used to start half a tile past the finish line, so the planks ran straight
+    // across the cabin and the boat read as parked under a bridge.
+    const pierX = p.x + s * 3.4;
     for (let i = 0; i < 4; i++) {
       const px2 = pierX + i * s * 1.5;
       ctx.fillStyle = '#3a2a18';
-      ctx.fillRect(px2, deckY - s * 0.3, s * 0.22, s * 3.1);
+      ctx.fillRect(px2, deckY, s * 0.22, s * 2.9);
       ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.fillRect(px2 + s * 0.14, deckY - s * 0.3, s * 0.08, s * 3.1);
+      ctx.fillRect(px2 + s * 0.14, deckY, s * 0.08, s * 2.9);
     }
     ctx.fillStyle = '#241a10';
-    ctx.fillRect(pierX - s * 0.2, deckY - s * 0.34, s * 6.2, s * 0.34);
+    ctx.fillRect(pierX - s * 0.2, deckY, s * 5.0, s * 0.34);
     ctx.fillStyle = '#40301c';
-    ctx.fillRect(pierX - s * 0.2, deckY - s * 0.34, s * 6.2, s * 0.1);
+    ctx.fillRect(pierX - s * 0.2, deckY, s * 5.0, s * 0.1);
 
     // --- the boat: "ПРОРЫВ" ------------------------------------------------
     // It is tied up while the boat clock runs, casts off when it does not, and
@@ -3511,12 +3521,12 @@
     // treatment as the runner and the machines. The vector hull stays as the
     // fallback for a browser that never decoded the PNG.
     const boatArt = window.RunnerArt;
-    const boatH = s * 1.95;
+    const boatH = s * 2.3;
     // The art's ground line IS the waterline: the hull is drawn with the bottom
     // of the cell as the bottom of the boat, so it has to sit a little under
     // the surface, not on top of the quay.
     const drawnBoat = bot && boatArt && boatArt.drawProp &&
-      boatArt.drawProp(ctx, 'boat', time * 60, bx, waterTop + s * 0.9 + (bot ? bot.bob : 0), boatH, 1);
+      boatArt.drawProp(ctx, 'boat', time * 60, bx, waterTop + s * 0.62 + (bot ? bot.bob : 0), boatH, 1);
     if (!drawnBoat) {
       ctx.fillStyle = '#1d2a33';
       ctx.beginPath();
@@ -3570,15 +3580,20 @@
   // Where the boat is this frame. It is tied up at the pier, casts off on the
   // last stretch of the clock, and is gone when the clock is out -- the water
   // keeps working after the boat does not.
+  //
+  // It is tied alongside the pier, two tiles off the finish line. It was 3.6
+  // tiles out, which put a third of a bigger hull off the right edge of a
+  // portrait phone: the one object the whole run points at was the one object
+  // the phone cropped.
   function boatAnchor() {
     if (typeof level.finishX !== 'number') return null;
     const s = TILE * scale;
     const bx = worldToScreen(level.finishX, 0).x;
-    if (!boat) return { x: bx + s * 3.6, bob: Math.sin(time * 1.1) * 1.6 * scale, here: true };
+    if (!boat) return { x: bx + s * 1.2, bob: Math.sin(time * 1.1) * 1.6 * scale, here: true };
     const k = Math.max(0, Math.min(1, boat.left / BOAT_SECONDS));
     const cast = k < 0.28 ? (0.28 - k) / 0.28 : 0;
     return {
-      x: bx + s * 3.6 + cast * s * 7,
+      x: bx + s * 1.2 + cast * s * 7,
       bob: Math.sin(time * 1.1) * 1.6 * scale + cast * Math.sin(time * 2) * 1.2 * scale,
       here: boat.left > 0
     };
@@ -3611,7 +3626,9 @@
     // always knows which way the water is.
     const fx = level.finishX;
     if (typeof fx !== 'number') return;
-    const p = worldToScreen(fx, (level.groundRow || 9) * TILE);
+    // `|| 9` used to put the lighthouse a whole row above the road whenever the
+    // level reported no ground row; the road is always GROUND_ROW.
+    const p = worldToScreen(fx, (level.groundRow || W.GROUND_ROW) * TILE);
     const s = TILE * scale;
     if (p.x > cw + 200 || p.x < -200) return;
     const t = time;

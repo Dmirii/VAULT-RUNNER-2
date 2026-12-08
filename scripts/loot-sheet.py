@@ -10,6 +10,7 @@ Two generated sheets feed this one atlas:
 
   assets/sheet-money-raw.png  shard / bottle cap / fuel cell  (scrap money)
   assets/sheet-loot-raw.png   cap / focus crystal / medkit / ammo box / spare body
+  assets/crate-case-raw.png   the weapon case: closed, latched, one per weapon
 
 Frames are cut on measured x bounds, keyed white out with a border flood fill
 (never a global key -- the glass has near-white highlights), lifted for the dark
@@ -37,18 +38,21 @@ FRAMES = [
     ('assets/sheet-loot-raw.png', 786, 987),     # 4 health  -- medkit canister
     ('assets/sheet-loot-raw.png', 1062, 1438),   # 5 ammo    -- cartridge box
     ('assets/sheet-loot-raw.png', 1504, 1765),   # 6 life    -- spare body
-    ('assets/sheet-loot-raw.png', 1062, 1438),   # 7 crate   -- weapon crate, brass
-    ('assets/sheet-loot-raw.png', 1062, 1438),   # 8 crate   -- weapon crate, cyan
+    ('assets/crate-case-raw.png', 0, 1536),      # 7 crate   -- weapon case, amber chevrons
+    ('assets/crate-case-raw.png', 0, 1536),      # 8 crate   -- weapon case, cyan chevrons
 ]
 
 NAMES = ['shard', 'cap', 'fuel', 'focus', 'health', 'ammo', 'life', 'crate_shotgun', 'crate_rail']
 
-# Tints applied to the whole figure, for the crates only: the weapon crates share
-# one box and differ by what is stencilled on them, which is also how they read
-# in the HUD.
+# The weapon crates used to BE the ammo box with an amber or cyan wash over it,
+# so the two things you meet on the same road -- a box of rounds and a box with
+# a gun in it -- were the same object in two colours. They are now their own
+# closed case: long, flat, latched, with a chevron stripe. Only the painted
+# markings take the colour (STENCIL below), never the steel, so the crate cannot
+# read as a recoloured pickup.
 TINT = {
-    'crate_shotgun': (255, 184, 77),
-    'crate_rail': (56, 232, 255),
+    'crate_shotgun': None,  # the case already comes painted amber
+    'crate_rail': 178,      # cyan, the rail's colour in the HUD
 }
 
 
@@ -135,6 +139,30 @@ def tint(im, r, g, b, amount=0.30):
     return im
 
 
+def stencil(im, hue, amount=0.9, hue_from=(24, 36), sat_min=110):
+    """Move only the painted stripe and lamp of the weapon case to a new hue.
+
+    The two crates are one box with two stencils, exactly as the HUD names them.
+    Tinting the whole figure was the bug: a wash over the steel turned the ammo
+    crate's olive box into a coloured ammo crate. Here the body keeps its paint
+    and only the orange markings move -- shotgun stays amber, the rail goes cyan.
+    """
+    im = im.convert('RGBA')
+    hsv = im.convert('HSV')
+    px = hsv.load()
+    w, h = hsv.size
+    target = int(hue * 255 / 360) % 256
+    for y in range(h):
+        for x in range(w):
+            hh, ss, vv = px[x, y]
+            deg = hh * 360.0 / 255.0
+            if hue_from[0] <= deg <= hue_from[1] and ss >= sat_min:
+                px[x, y] = (target, min(255, int(ss * 1.05)), vv)
+    out = hsv.convert('RGBA')
+    out.putalpha(im.split()[3])
+    return im, out
+
+
 def lift(im, gain=1.5, contrast=1.08):
     """Pull the art out of the sectors' shadow.
 
@@ -205,8 +233,8 @@ def process():
         # NEON is green from wall to rain, so the two pickups that carry their
         # own glow were the two that vanished: the money glass goes warm and the
         # spare body goes ice blue. Only the glow moves -- frames stay brass.
-        if NAMES[i] in TINT:
-            im = tint(im, *TINT[NAMES[i]])
+        if TINT.get(NAMES[i]) is not None:
+            _, im = stencil(im, TINT[NAMES[i]])
         if NAMES[i] == 'life':
             im = recolour(im, hue_from=(60, 175), hue_to=192, sat=0.72)
         elif NAMES[i] == 'shard':
@@ -237,7 +265,10 @@ def check():
         assert box, '%s: cell %d (%s) is empty' % (OUT, i, NAMES[i])
         # A crystal is legitimately narrow; the check is that the cell is not
         # a speck, and that the figure fills the cell vertically.
-        assert box[2] - box[0] > 24 and box[3] - box[1] > 40, \
+        # A case is wide and low on purpose (a gun lies in it), so it is
+        # checked by area against its own ground line, not by height alone.
+        area_ok = (box[3] - box[1] > 40) or (box[2] - box[0] > 60 and box[3] - box[1] > 20)
+        assert box[2] - box[0] > 24 and area_ok, \
             '%s: cell %d (%s) is too small' % (OUT, i, NAMES[i])
         # the art must sit on the shared ground line, not float in the middle
         assert box[3] >= CELL - 6, '%s: cell %d (%s) is not grounded' % (OUT, i, NAMES[i])
