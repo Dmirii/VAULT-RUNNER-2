@@ -3246,7 +3246,10 @@
       ctx.font = '900 ' + Math.round(titleSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
     }
     // Which leg of the road this is, without a row of pips cluttering the card.
-    text('СМЕНА ЛОКАЦИИ · ' + (preamble.idx + 1) + '/' + SECTORS.length, tx, headY, 9, '#ffb84d', 'left', 800);
+    // A level is a place, so the card does not say "changing location": the
+    // shop is the location change. It says which road this is and out of how
+    // many.
+    text('УЧАСТОК ' + (preamble.idx + 1) + '/' + W.LEVELS, tx, headY, 9, '#ffb84d', 'left', 800);
     text(sec.name, tx, headY + 23, titleSize, sec.accent, 'left', 900);
     text(sec.air || '', tx, headY + 39, 9, '#76a686', 'left', 700);
     ctx.strokeStyle = 'rgba(57,255,136,0.25)';
