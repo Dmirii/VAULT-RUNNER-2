@@ -197,7 +197,13 @@ window.RunnerArt = (function () {
     // The boat the run ends on. Not drawn with the loot props: it is big, it is
     // wide, and it sits in the water instead of on a ground line, so its cell is
     // a pair (420 x 176) rather than a square.
-    boat: { src: 'assets/boat.png?v=b033761f', cell: 420, ch: 176, cols: 1, ground: 174 / 176 }
+    boat: { src: 'assets/boat.png?v=b033761f', cell: 420, ch: 176, cols: 1, ground: 174 / 176 },
+    // The checkpoint machine, and the reason it stopped being a line with a dot
+    // on top (scripts/enemy-sheet.py, spec `pod`). One sheet, three states in a
+    // row: asleep, lit (claimed -- and therefore a shop), and open and empty
+    // because the spare body inside it has been taken. The user's own
+    // prototype: the hibernation pod from The Matrix.
+    pod: { src: 'assets/pod.png?v=dc490a78', cell: 200, ch: 200, cols: 3, ground: 196 / 200 }
   };
 
   function propReady(kind) {
@@ -230,6 +236,34 @@ window.RunnerArt = (function () {
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(x, y + bob);
     ctx.drawImage(img, 0, 0, sh.cell, cellH, -dw / 2, -dh, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  // A pod is a prop with states, so it gets a state argument instead of a bob.
+  // `state`: 0 asleep, 1 lit, 2 open and empty. hpx is the drawn height of the
+  // capsule, and the capsule stands ON the ground line, so the cell's own ground
+  // fraction keeps the base plate on the road.
+  function drawPod(ctx, state, tick, x, y, hpx, alpha) {
+    if (!ctx) return false;
+    const sh = PROP_SHEETS.pod;
+    const img = images[sh.src];
+    if (!img || !img.complete || !img.naturalWidth) return false;
+    const t = (tick || 0) / 60;
+    const col = Math.max(0, Math.min(sh.cols - 1, state | 0));
+    const groundFrac = sh.ground;
+    const dh = hpx / groundFrac;
+    const k = dh / sh.ch;
+    const dw = sh.cell * k;
+    // A lit pod breathes: the fluid is alive in there. Asleep it is still.
+    const breathe = col === 1 ? 1 + 0.012 * Math.sin(t * 2.4) : 1;
+    ctx.save();
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(x, y);
+    ctx.drawImage(img, col * sh.cell, 0, sh.cell, sh.ch,
+      -dw / 2, -dh * breathe, dw, dh * breathe);
     ctx.restore();
     return true;
   }
@@ -1644,6 +1678,7 @@ window.RunnerArt = (function () {
     LOOT_CELLS: LOOT_CELLS,
     drawProp: drawProp,
     propReady: propReady,
+    drawPod: drawPod,
     PROP_SHEETS: PROP_SHEETS,
     ENEMY_SHEETS: ENEMY_SHEETS,
     heroBustReady: heroBustReady,

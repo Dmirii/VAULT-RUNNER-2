@@ -541,6 +541,17 @@ function main() {
     assert(boatSheet.ch && boatSheet.ch !== boatSheet.cell, 'the boat cell is not square');
     assert(boatSheet.cell > boatSheet.ch, 'the boat is wider than it is tall');
     assert(boatSheet.ground > 0.9 && boatSheet.ground <= 1, 'the boat sits on its waterline');
+
+    // The checkpoint is a hibernation pod now, not a line with a dot on top.
+    // Three states come from one sheet (asleep, lit, open), so the sheet has to
+    // carry three cells and the game has to ask for all three inside the sheet.
+    const podSheet = art.PROP_SHEETS.pod;
+    assert(podSheet, 'the checkpoint has its own sheet');
+    assert.strictEqual(podSheet.cols, 3, 'the pod has asleep, lit and open states');
+    assert(/^assets\/pod\.png\?v=[0-9a-f]{8}$/.test(podSheet.src), 'the pod sheet has a hashed URL');
+    assert(podSheet.ground > 0.9 && podSheet.ground <= 1, 'the pod stands on its base plate');
+    assert.strictEqual(typeof art.drawPod, 'function', 'drawPod exposed');
+    assert.strictEqual(art.drawPod({}, 1, 0, 0, 0, 80, 1), false, 'drawPod refuses when undecoded');
   }
 
   // Shared hero art: the illustrated sheets are the real look, so every state
@@ -1832,6 +1843,74 @@ try {
     assert(cardSeen, 'the location card opens on foot across the border');
     // and it is drawn: a card on screen for a whole second of frames
     for (let f = 0; f < 8; f++) paint('the location card');
+
+    // --- the hero is on screen, at full strength, always --------------------
+    // The report was "the hero vanished again", and it was not the camera or a
+    // body buried in the floor: the invulnerability blink drew him at 35%
+    // alpha for the whole grace window -- at spawn, after a spare body, after a
+    // fall rescue, and for over two seconds after every sector card. On a dark
+    // road that is a missing hero. Grace is a glow around the body now, so the
+    // body itself must never fall below a readable alpha on a playing frame.
+    {
+      const art3 = sandbox.RunnerArt;
+      const realDraw = art3.draw;
+      const seen = [];
+      const capture = function (c, anim, tick, x, y, w, h, flip, alpha, tint) {
+        // Only the hero's own call: the ghosts pass a tint, the HUD bust is a
+        // different size, and the location card draws him too.
+        if (!tint && w > 40) seen.push(alpha);
+        return realDraw.apply(this, arguments);
+      };
+      art3.draw = capture;
+      const lowest = (label, frames) => {
+        seen.length = 0;
+        for (let f = 0; f < frames; f++) paint(label);
+        const min = seen.length ? Math.min.apply(null, seen) : 1;
+        assert(min >= 0.55, label + ': the hero is drawn at ' + min.toFixed(2) +
+          ' alpha, which is invisible on a dark road');
+        // And the animated shimmer is a shimmer, not a strobe.
+        const dim = seen.filter(a => a < 0.999).length;
+        assert(dim <= seen.length / 2, label + ': the hero flickers on ' + dim + ' of ' +
+          seen.length + ' frames');
+      };
+      game.start();
+      const hero = game.player();
+      lowest('the opening grace', 30);
+      // After a spare body: full HP, 2.2 s of grace, at the checkpoint.
+      hero.invuln = 0;
+      hero.hp = 1;
+      game.bullets().push({ x: hero.x + 14, y: hero.y, vx: -420, vy: 0, r: 6, friendly: false, life: 2, color: '#ff4d5a' });
+      game.tick(1 / 60);
+      assert(game.state() === 'playing', 'the spare-body rewind still keeps the run alive');
+      assert(game.player().invuln > 0, 'the rewind still grants grace');
+      lowest('the spare-body grace', 60);
+      // After a fall rescue in god mode.
+      if (!game.god()) game.toggleGod();
+      const gp = game.player();
+      gp.x = sectors[2].from * 48 + 6 * 48;
+      gp.y = 4000;
+      game.tick(1 / 60);
+      assert(game.player().invuln > 0, 'the fall rescue still grants grace');
+      assert(game.player().y < 4000, 'the rescue still pulls him out of the pit');
+      lowest('the fall-rescue grace', 60);
+      game.toggleGod();
+      // And walking across a sector border keeps him readable once the card
+      // closes: that is the exact moment the report described.
+      game.start();
+      const crosser = game.player();
+      crosser.x = sectors[1].from * 48 - 4 * 48;
+      crosser.y = (level.groundRow - 1) * 48;
+      game.hold('right', true);
+      for (let f = 0; f < 240 && !game.preamble(); f++) {
+        crosser.invuln = 0;
+        crosser.jumpBuffer = crosser.onGround ? 0.14 : crosser.jumpBuffer;
+        game.tick(1 / 60);
+      }
+      game.hold('right', false);
+      if (game.preamble()) game.skipPreamble();
+      lowest('the frame after the sector card', 40);
+      art3.draw = realDraw;
+    }
   }
 
   process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');
