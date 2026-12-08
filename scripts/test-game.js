@@ -1169,6 +1169,22 @@ function main() {
   assert(runner.x <= arena.to - 17, 'the wall holds the runner inside the arena');
   assert(game.agents().some(a => a.alive), 'and he is still standing there');
 
+  // The ENTRANCE is shut too. Before this only the far wall existed, so a player
+  // could walk in, watch John arrive, turn around and stroll back out of the
+  // frame while the fight was still running -- which is exactly what "появился
+  // агент, а я пошёл дальше за экран" was. The camera frames the stage, so
+  // "outside the arena" means "off the screen".
+  for (let f = 0; f < 240; f++) {
+    runner.invuln = 1e9;
+    runner.vx = -400;
+    game.tick(1 / 60);
+  }
+  assert(runner.x >= arena.from + 16, 'the entrance wall holds him in the arena (' + Math.round(runner.x) + ')');
+  const cam = game.camera();
+  const onScreen = (runner.x - cam.x) * cam.scale;
+  assert(onScreen > 0 && onScreen < 960, 'he is still on the screen while locked in (' + Math.round(onScreen) + ')');
+  assert.strictEqual(arena.locked, true, 'the fight reports itself as a lock');
+
   // God mode is a walkthrough: the wall is a rule for players, not for the
   // person checking the build.
   for (const ch of 'iddqd') game.typeWord(ch);
@@ -1179,6 +1195,13 @@ function main() {
     game.tick(1 / 60);
   }
   assert(runner.x > arena.to, 'god mode walks through the arena wall');
+  // ...and the camera comes with him. Parking the frame on the arena while the
+  // runner leaves it is how he ended up off the screen with a boss fight still
+  // running: the shot stayed on the stage, he did not.
+  const walkCam = game.camera();
+  const outShot = (runner.x - walkCam.x) * walkCam.scale;
+  assert(outShot > -40 && outShot < 1000,
+    'the camera follows him out of the arena in god mode (' + Math.round(outShot) + ')');
   for (const ch of 'iddqd') game.typeWord(ch);
   assert.strictEqual(game.god(), false, 'and it is off again');
 
