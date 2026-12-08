@@ -165,7 +165,17 @@ window.RunnerArt = (function () {
     // The red hunter of the fury road. It was four points and a dot in code;
     // its shape was always an arrowhead, so the prototype is the HK-Aerial from
     // The Terminator. Three frames: cruise, lunge, knocked aside.
-    hound: { src: 'assets/hound.png?v=097e2eb3', cols: 3, cell: 200, ch: 96, fig: 92, size: 30, fps: 8 }
+    hound: { src: 'assets/hound.png?v=097e2eb3', cols: 3, cell: 200, ch: 96, fig: 92, size: 30, fps: 8 },
+    // --- bosses -----------------------------------------------------------
+    // One per level, three poses each (idle / the attack it is known for /
+    // damaged), cut by scripts/enemy-sheet.py from one generated sheet. They are
+    // the only machines drawn wider than they are tall except the jet, so the
+    // interceptor declares its own cell pair. `size` is the drawn height -- the
+    // Warden and the Harvester stand head and shoulders over the runner (62),
+    // the Interceptor is a low wedge and reads big by LENGTH.
+    boss_warden: { src: 'assets/boss-warden.png?v=779f795b', cols: 3, cell: 240, fig: 200, size: 96, fps: 4 },
+    boss_harvester: { src: 'assets/boss-harvester.png?v=d25609d1', cols: 3, cell: 240, fig: 168, size: 104, ground: 176 / 240, fps: 4 },
+    boss_interceptor: { src: 'assets/boss-interceptor.png?v=a4cebcfc', cols: 3, cell: 300, ch: 176, fig: 100, size: 72, fps: 5 }
   };
 
   // --- pickups -------------------------------------------------------------

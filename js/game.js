@@ -61,9 +61,8 @@
   }
 
   function currentSector() {
-    if (!level || !player) return SECTORS[0];
-    const tx = Math.floor(player.x / TILE);
-    return SECTORS[W.sectorIndexAtTile(tx)];
+    if (!level) return SECTORS[0];
+    return SECTORS[level.tier || 0] || SECTORS[0];
   }
 
   let state = 'menu';
@@ -101,6 +100,7 @@
     { id: 'focus', name: '+40 ФОКУС', desc: 'замедление', cost: 30, color: '#38e8ff' },
     { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас', cost: 120, color: '#b8ffe0' }
   ];
+  let lastShot = [];      // the rounds the last trigger pull actually put in the air
   let extraLabel = null;   // the one line a pickup raises about its own effect
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
@@ -150,6 +150,7 @@
   // Legend card, shown over the opening seconds: it explains what happened at
   // the end of part 1 and what the player is looking at.
   let legendTime = 0;
+  let legendDone = false;   // the hand-off card is an opening, not a loop
   // The legend can be re-read from the pause screen; a small button toggles it.
   let showLegendPaused = false;
   // Portrait blinking: a slow, irregular rhythm reads as alive; a fixed timer
@@ -314,6 +315,28 @@
   // has a telegraph, every attack has an opening, and the numbers below are
   // tuned so a full clip of the blaster is not enough but a rail shot into the
   // window nearly is.
+  // --- bosses ---------------------------------------------------------------
+  // Every level ends on one machine, and the machine is the answer to what the
+  // level taught: the Warden shoots a spread you have to move for, the Harvester
+  // walks you down and slams, the Interceptor charges the lane. They are built on
+  // the agent's own body (type 'agent', an arena, a lock, a health read) because
+  // that is the only shape in the game that is already a duel -- what changes is
+  // the number in AGENT and which sheet draws it.
+  const BOSSES = {
+    warden: {
+      art: 'boss_warden', hp: 26, speed: 150, shoot: 1.35, telegraph: 0.5, windup: 0.55,
+      dash: 380, recover: 1.1, lag: 0.55, reward: 2500, bodies: 1, spread: 3, halo: '57,255,136'
+    },
+    harvester: {
+      art: 'boss_harvester', hp: 38, speed: 120, shoot: 1.9, telegraph: 0.6, windup: 0.7,
+      dash: 340, recover: 1.2, lag: 0.6, reward: 4000, bodies: 1, spread: 2, slam: true, halo: '255,160,60'
+    },
+    interceptor: {
+      art: 'boss_interceptor', hp: 52, speed: 230, shoot: 1.6, telegraph: 0.45, windup: 0.5,
+      dash: 620, recover: 0.85, lag: 0.45, reward: 6000, bodies: 2, spread: 3, halo: '255,90,60'
+    }
+  };
+
   const AGENT = {
     copy: {
       hp: 24, speed: 190, shoot: 1.15, telegraph: 0.42, windup: 0.5,
@@ -547,6 +570,74 @@
     };
   }
 
+  // Which level of the run we are on: 0 ruins, 1 dust, 2 the road to the port.
+  // Everything that used to be "the sector the runner is standing in" now reads
+  // this instead, because a level is one sector and the runner never leaves it
+  // by walking -- he leaves it through the yard at the end.
+  let levelIndex = 0;
+  let runScore = 0;        // the score carried across levels, before the local one
+  let levelTotal = 0;      // the run clock: every level, not the one he is on
+  let equip = null;        // what the truck carries between levels
+  let upgrade = null;      // the shop at the end of a level, while it is open
+
+  function levelSeed(tier, seed) {
+    // Each level is its own road: a different seed, so the three are not the
+    // same level three times in a different colour.
+    const base = (seed == null ? 0xC0FFEE : seed) >>> 0;
+    return (base ^ Math.imul(0x9E3779B1, (tier | 0) + 1)) >>> 0;
+  }
+
+  // Everything a level brings with it: the tile map, the roster, the crates, the
+  // pickups, the boss, the weather seed. Loading a level used to fill in only
+  // the level object; the player was left where he stood with the gun he had in
+  // his hands, so a run that started after another one opened on the old road's
+  // crate, at the old road's coordinate, with a shotgun he never picked up. The
+  // body, the bullets and the world's own state are reset here, in one place,
+  // for every caller -- a new run, the next level, and the tools.
+  function loadLevelAt(tier, seed) {
+    levelIndex = Math.max(0, Math.min(W.LEVELS - 1, tier | 0));
+    // Tests and tools hold on to `level()` across a restart, so the object is
+    // refilled in place instead of replaced: a stale handle then still points at
+    // the level the game is actually playing.
+    const fresh = W.buildLevelAt(seed == null ? levelSeed(levelIndex) : seed, levelIndex);
+    if (level && level !== fresh) {
+      for (const k in level) delete level[k];
+      Object.assign(level, fresh);
+    } else {
+      level = fresh;
+    }
+    // How much is out there at all: the HUD needs the denominator.
+    takenTotal = 0;
+    for (let i = 0; i < level.collectibles.length; i++) {
+      if (!level.collectibles[i].taken) takenTotal++;
+    }
+    enemies = level.enemies.map(W.makeEnemy);
+    bullets = [];
+    lastShot = [];
+    particles = [];
+    pickupFx = [];
+    scorePop = 0;
+    floaters = [];
+    afterimages = [];
+    resetPlayer();
+    camera.x = Math.max(0, player.x - viewW * 0.35);
+    camera.y = 0;
+    lastSectorIdx = 0;
+    sectorBanner = 0;
+    // One run, one hand-off: the legend opens the FIRST road. Carrying its clock
+    // into the yard raised it again after the shop, over the arrival card of the
+    // second place -- and two cards on one screen is none.
+    legendTime = legendDone ? LEGEND_SECONDS + 1 : 0;
+    // The arrival card is raised by whoever moved him here -- startPreamble from
+    // nextLevel -- and only after the body exists and stands where the new road
+    // puts him. Here it is cleared, never set.
+    preamble = null;
+    preambleSeen = [true, false, false];
+    lastPlayerX = player ? player.x : null;
+    showLegendPaused = false;
+    return fresh;
+  }
+
   function loadLevel(seed) {
     // Tests and tools hold on to `level()` across a restart, so the object is
     // refilled in place instead of replaced: a stale handle then still points at
@@ -615,11 +706,18 @@
     showLegendPaused = false;
   }
 
-  function startGame() {
+  // --- the run is three levels ----------------------------------------------
+  // What carries from one level to the next is what the runner IS: bodies, HP
+  // ceiling, focus, credits, the spare bodies in the bank. What does not carry
+  // is what belongs to a place: the weapon case is the level's own, the
+  // collectibles are the level's own, the checkpoints are the level's own. The
+  // truck takes him and the money; it does not take the shotgun.
+  function startRun() {
     A.unlock();
     A.setGameState(true);
     A.sfx('start');
     score = 0;
+    runScore = 0;
     coins = 0;
     gems = 0;
     taken = 0;
@@ -638,10 +736,93 @@
     missedBoat = false;
     newBest = false;
     levelTime = 0;
+    levelTotal = 0;
+    equip = null;        // the weapon, the HP he has left and the credits stay HERE
+    levelIndex = 0;
+    legendDone = false;  // a new run gets its hand-off again
+    // A run starts from the ground up: fresh body, empty hands, this level's own
+    // road. Nothing from a previous run survives except the record on the wall.
+    loadLevelAt(0);
     say('start');
-    loadLevel(0xC0FFEE);
     state = 'playing';
     A.startMusic();
+    A.setTrack(0, true);
+  }
+
+  function startGame() { startRun(); }
+
+  // --- what the truck carries ------------------------------------------------
+  function takeEquip() {
+    return {
+      weapon: player.weapon,
+      ammo: player.ammo,
+      reserve: player.reserve || 0,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      focus: player.focus,
+      maxFocus: player.maxFocus,
+      echoes: echoes,
+      coins: coins,
+      gems: gems,
+      score: score
+    };
+  }
+
+  function applyEquip(eq) {
+    if (!eq) return;
+    player.weapon = eq.weapon;
+    player.ammo = eq.ammo;
+    player.reserve = eq.reserve;
+    player.hp = eq.hp;
+    player.maxHp = eq.maxHp;
+    player.focus = eq.focus;
+    player.maxFocus = eq.maxFocus;
+    echoes = eq.echoes;
+    coins = eq.coins;
+    gems = eq.gems;
+    score = eq.score;
+  }
+
+  // The shop at the end of a level, then the next road. This is the whole of
+  // "a sector is a level": the runner does not walk into sector 2, he drives
+  // there, and the drive is where the spending happens.
+  function nextLevel() {
+    if (levelIndex >= W.LEVELS - 1) return false;
+    const eq = takeEquip();
+    levelIndex++;
+    // The hand-off is spent the moment the first road is left, even if he ran
+    // through it faster than the card could fade: it is an opening, not a jingle.
+    legendDone = true;
+    shop = null;
+    shopCp = null;
+    upgrade = null;
+    loadLevelAt(levelIndex);
+    applyEquip(eq);
+    // A weapon does not travel: the case of the new level is the new level's
+    // answer, and the first crate is the first thing to run for.
+    player.weapon = 'blaster';
+    player.ammo = 0;
+    // He starts the new road with the health he ended the last one, but never
+    // below half: a level that opens on one hit point is a level you lose to
+    // the first drone, which is not a difficulty curve.
+    player.hp = Math.max(Math.ceil(player.maxHp / 2), Math.min(player.maxHp, player.hp));
+    player.spawnX = player.x;
+    player.spawnY = player.y;
+    player.checkpoint = 0;
+    levelTotal += levelTime;
+    levelTime = 0;
+    boat = null;
+    fork = null;
+    agentFight = null;
+    pursuit = null;
+    A.setTrack(levelIndex, true);
+    A.checkpoint();
+    state = 'playing';
+    // The card the player gets on arrival names the place, the boss and what
+    // the level is short of. It is the same card as a sector border used to
+    // raise, only now it is the only way in.
+    startPreamble(levelIndex, true);
+    return true;
   }
 
   function goMenu() {
@@ -836,6 +1017,64 @@
     if (!shop) return false;
     shop = null;
     A.sfx('select');
+    return true;
+  }
+
+  // --- the end of a level: the shop, then the road ---------------------------
+  // The dispensary at a checkpoint sells what a run is short of in the middle of
+  // a road; this one sells what the NEXT level is going to be short of, which is
+  // a different question. Two things are on offer there and nothing else: a body
+  // for the bank, and a bigger health ceiling. A level that ends with a full
+  // shelf of consumables is a level you never have to be careful in.
+  const UPGRADE_ITEMS = [
+    { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас · уходит с тобой', base: 120, step: 110, color: '#b8ffe0', max: 3 },
+    { id: 'hp', name: '+1 HP НАВСЕГДА', desc: 'потолок здоровья на весь забег', base: 90, step: 80, color: '#ff4d5a', max: 5 },
+    { id: 'focus', name: '+50 ФОКУС', desc: 'замедление на старте', base: 40, step: 30, color: '#38e8ff', max: 150 }
+  ];
+
+  function openUpgrade() {
+    if (upgrade) return false;
+    level.reachedYard = true;
+    upgrade = { bought: 0, t: 0, sel: 0 };
+    if (player && player.matrix) matrixOff();
+    A.checkpoint();
+    return true;
+  }
+
+  function upgradePrice(it) {
+    return Math.round(it.base + it.step * (upgrade ? upgrade.bought : 0));
+  }
+
+  function upgradeFull(it) {
+    if (it.id === 'life') return echoes >= it.max;
+    if (it.id === 'hp') return player.maxHp >= it.max;
+    return player.maxFocus >= 150;
+  }
+
+  function buyUpgrade(id) {
+    if (!upgrade || level.isFinal) return false;
+    const it = UPGRADE_ITEMS.find(function (x) { return x.id === id; });
+    if (!it) return false;
+    if (upgradeFull(it)) { A.sfx('deny'); return false; }
+    const price = upgradePrice(it);
+    if (coins < price) { A.sfx('deny'); return false; }
+    coins -= price;
+    upgrade.bought++;
+    if (id === 'life') echoes = Math.min(it.max, echoes + 1);
+    else if (id === 'hp') { player.maxHp = Math.min(5, player.maxHp + 1); player.hp = player.maxHp; }
+    else { player.maxFocus = 150; player.focus = Math.min(player.maxFocus, player.focus + 50); }
+    score += 80;
+    A.gem();
+    burst(player.x, player.y - 10, it.color, 18, 160);
+    return true;
+  }
+
+  // Leave the yard. This is the only door between levels, so everything that
+  // belongs to a level and not to the runner is decided here, once.
+  function leaveYard() {
+    if (!upgrade || level.isFinal) return false;
+    upgrade = null;
+    nextLevel();
     return true;
   }
 
@@ -1064,29 +1303,36 @@
   }
 
   function moveBody(body, dt, isPlayer) {
-    body.x += body.vx * dt;
+    if (body.vx !== 0) {
+      body.x += body.vx * dt;
+      let box = body;
+      const tx0 = Math.floor((box.x - box.w / 2) / TILE);
+      const tx1 = Math.floor((box.x + box.w / 2) / TILE);
+      const sy0 = Math.floor((box.y - box.h / 2) / TILE);
+      const sy1 = Math.floor((box.y + box.h / 2) / TILE);
+      if (body.vx > 0) {
+        for (let ty = sy0; ty <= sy1; ty++) {
+          if (solidAt(tx1, ty)) {
+            body.x = tx1 * TILE - box.w / 2 - 0.01;
+            body.vx = 0;
+            break;
+          }
+        }
+      } else {
+        for (let ty = sy0; ty <= sy1; ty++) {
+          if (solidAt(tx0, ty)) {
+            body.x = (tx0 + 1) * TILE + box.w / 2 + 0.01;
+            body.vx = 0;
+            break;
+          }
+        }
+      }
+    }
     let box = body;
     let tx0 = Math.floor((box.x - box.w / 2) / TILE);
     let tx1 = Math.floor((box.x + box.w / 2) / TILE);
     let ty0 = Math.floor((box.y - box.h / 2) / TILE);
     let ty1 = Math.floor((box.y + box.h / 2) / TILE);
-    if (body.vx > 0) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        if (solidAt(tx1, ty)) {
-          body.x = tx1 * TILE - box.w / 2 - 0.01;
-          body.vx = 0;
-          break;
-        }
-      }
-    } else if (body.vx < 0) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        if (solidAt(tx0, ty)) {
-          body.x = (tx0 + 1) * TILE + box.w / 2 + 0.01;
-          body.vx = 0;
-          break;
-        }
-      }
-    }
 
     body.y += body.vy * dt;
     tx0 = Math.floor((box.x - box.w / 2) / TILE);
@@ -1244,16 +1490,32 @@
     return true;
   }
 
+  // The name on the bar. A boss is the PLACE's monster and is called by the
+  // place's name (СТОРОЖ, ЖНЕЦ, ПЕРЕХВАТЧИК); John is John only when it is
+  // actually John. The bar used to print "ДЖОН-01 · КОПИЯ" over the Warden,
+  // because the label was written back when every fight was John.
+  function fightLabel(ag) {
+    if (!ag) return 'ДЖОН-01 · КОПИЯ';
+    if (ag.boss) return W.BOSS_NAMES[ag.tier || 0] || 'БОСС';
+    return ag.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
+  }
+
   // ---- the agent -----------------------------------------------------------
   // One body per fight. `mode` is the only thing the rest of the game cares
   // about: 'copy' repeats the runner's input after a lag, 'glitch' is two
   // bodies that trade places and lie to you about which is which.
   function spawnAgent(fight, kind) {
-    const def = AGENT[kind] || AGENT.copy;
+    const boss = fight && fight.boss ? BOSSES[fight.boss] : null;
+    const def = boss || AGENT[kind] || AGENT.copy;
     const fromLeft = player.x < fight.x;
     const agent = {
       type: 'agent',
       kind: kind,
+      // A boss is the level's, and it carries its own art, health and size. The
+      // body is the agent's, because that is the fight the game already had.
+      boss: boss ? fight.boss : null,
+      art: boss ? boss.art : null,
+      spread: boss ? (boss.spread || 1) : 1,
       // He arrives from the far edge of the arena, whichever side the runner
       // came in from -- but never behind a wall: the arena's own edge, not a
       // spot 150 px away that can land on the wrong side of the lock.
@@ -1283,10 +1545,25 @@
       // the glitch twin: a second body that lies
       twin: null,
       swapTimer: def.swap || 0,
+      // ...and the tier it arrived in, which is the difficulty of its numbers
+      tier: (fight && fight.tier) || 0,
       // he does not shoot on the frame he appears
-      intro: 1.5
+      intro: boss ? 2.2 : 1.5
     };
-    if (kind === 'glitch') {
+    if (boss) {
+      // Wider and taller than a man: the body is what the bullets and the
+      // bullets' hitboxes agree on, so a machine drawn at 104 px gets a 104 px
+      // body instead of a 48 px one hidden inside its own art.
+      agent.w = 46;
+      agent.h = boss.slam ? 78 : 64;
+      // The level's difficulty, spent on the boss it ends with: +40% health per
+      // level on top of what the machine already is.
+      agent.hp = Math.round(def.hp * (1 + 0.4 * (fight.tier || 0)));
+      agent.maxHp = agent.hp;
+      // A boss does not lie with a twin, it just hits harder.
+      agent.twin = null;
+    }
+    if (kind === 'glitch' && !boss) {
       agent.twin = {
         x: agent.x + (fromLeft ? -110 : 110), y: agent.y, vx: 0, vy: 0,
         dir: -agent.dir, hp: 1, alive: true, ghost: true, hurtFlash: 0
@@ -1348,7 +1625,18 @@
 
     // --- fight: keep the range, shoot on the clock, dash when it is time ---
     e.dir = dir;
-    if (e.kind === 'copy') {
+    if (e.boss) {
+      // A boss does not mirror the runner, it owns the arena: it walks him down
+      // at its own pace, backs off a step when he is inside its barrel, and
+      // shoots on a clock. The three differ by the numbers in BOSSES (reach,
+      // cadence, dash) and by what their art is telling the player.
+      const want = e.boss === 'interceptor' ? 240 : 170;
+      const targetVx = dist > want + 50 ? def.speed : (dist < want - 60 ? -def.speed * 0.6 : 0);
+      e.vx += (targetVx - e.vx) * Math.min(1, dt * 3.5);
+      if (e.vx > 0 && dir < 0) e.vx = -Math.abs(e.vx);
+      if (e.vx < 0 && dir > 0) e.vx = Math.abs(e.vx);
+      e.phase += dt * 2;
+    } else if (e.kind === 'copy') {
       // He mirrors the runner: hold the same distance he last saw you keep,
       // and jump when you jump. That is why the fight reads as a duel.
       const want = 190;
@@ -1391,14 +1679,26 @@
 
     if (e.telegraph > 0) {
       if (e.telegraph <= 0.0001) {
-        // fired: a single amber round, aimed where you stood
+        // fired: a single amber round, aimed where you stood -- or, for a boss,
+        // a fan of them, which is the one shot a player cannot walk out of: it
+        // has to be jumped over or taken on the floor he chose.
         const dy = p.y - e.y - 6;
         const len = Math.hypot(dx, dy) || 1;
-        bullets.push({
-          x: e.x + dir * 16, y: e.y - 6,
-          vx: (dx / len) * 420, vy: (dy / len) * 420,
-          r: 5, friendly: false, life: 3, color: '#ffb84d', fromAgent: true
-        });
+        const shots = e.boss ? (e.spread || 1) : 1;
+        for (let k = 0; k < shots; k++) {
+          const spread = (k - (shots - 1) / 2) * 0.17;
+          const cos = Math.cos(spread);
+          const sin = Math.sin(spread);
+          const vx = ((dx / len) * cos - (dy / len) * sin) * 420;
+          const vy = ((dx / len) * sin + (dy / len) * cos) * 420;
+          bullets.push({
+            x: e.x + dir * 20, y: e.y - 6,
+            vx: vx, vy: vy,
+            r: e.boss ? 6 : 5, friendly: false, life: 3,
+            color: (BOSSES[e.boss] && e.boss !== 'warden') ? '#ff8e3c' : '#ffb84d',
+            fromAgent: true
+          });
+        }
         A.enemyShoot();
         e.shootTimer = def.shoot;
       }
@@ -1441,8 +1741,17 @@
     fight.agent = agent;
     A.checkpoint();
     say('agentIn');
-    camera.shake = 6;
-    addFloater(kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ', agent.x, agent.y - 70, '#ffb84d');
+    camera.shake = fight.boss ? 12 : 6;
+    if (fight.boss) {
+      // A boss announces itself with the level's own name for it, not with a
+      // copy of John: the player has met John three times already.
+      const nm = W.BOSS_NAMES[fight.tier || 0] || 'БОСС';
+      level.bossIntro = { name: nm, t: 2.6 };
+      addFloater(nm, agent.x, agent.y - 82, '#ff6b4a');
+      A.enemyShoot();
+    } else {
+      addFloater(kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ', agent.x, agent.y - 70, '#ffb84d');
+    }
   }
 
   function endAgentFight(agent) {
@@ -1469,10 +1778,21 @@
     if (agent.twin) agent.twin.alive = false;
     // He does not die. He leaves, and he says so.
     say('agentWin');
-    if (agentFight.kind === 'copy') {
+    // A boss pays once. The copy's old "leaves a spare body" rule was written
+    // when he was a mid-run encounter; now he IS the level's boss, and paying
+    // him twice for one fight is just a bigger number on the same moment.
+    if (agentFight.kind === 'copy' && !agent.boss) {
       // a spare body: he leaves one behind
       echoes = Math.min(3, echoes + 1);
       addFloater('ТЕЛО +1', agent.x, agent.y - 54, '#b8ffe0');
+    }
+    // A level's boss pays in the one currency the story is made of: a body. The
+    // last one pays two, because after it there is a boat and a choice to make.
+    if (agent.boss) {
+      const pay = (BOSSES[agent.boss] && BOSSES[agent.boss].bodies) || 1;
+      echoes = Math.min(5, echoes + pay);
+      addFloater('ТЕЛО +' + pay, agent.x, agent.y - 54, '#b8ffe0');
+      if (level) level.bossBeaten = true;
     }
     const done = agentFight;
     agentFight = null;
@@ -1505,6 +1825,10 @@
     const w = weaponStats();
     player.fireCooldown = w.cooldown;
     player.muzzleTimer = w.id === 'rail' ? 0.2 : 0.12;
+    // A shot is a shot, not the bullets already in the air: the test that counts
+    // what left the barrel has to read it from here, because a boss's fan and
+    // the previous trigger pull are in the same array.
+    lastShot = [];
     // Only the loud barrels count: the blaster is the quiet option, which is
     // what makes "play loud" a decision instead of a button.
     if (w.id !== 'blaster') addTail(1, w.id);
@@ -1526,6 +1850,7 @@
           damage: w.damage, pierce: false, hit: [],
           color: w.color
         });
+        lastShot.push(bullets[bullets.length - 1]);
       }
     } else if (w.id === 'rail') {
       // One long, thin, piercing round with a visible trail.
@@ -1536,6 +1861,7 @@
         damage: w.damage, pierce: true, hit: [], length: 42,
         color: w.color
       });
+      lastShot.push(bullets[bullets.length - 1]);
     } else {
       bullets.push({
         x: bx, y: by,
@@ -1544,6 +1870,7 @@
         damage: w.damage, pierce: false, hit: [],
         color: w.color
       });
+      lastShot.push(bullets[bullets.length - 1]);
     }
     spendAmmo();
     camera.shake = Math.max(camera.shake, w.kick);
@@ -1563,6 +1890,9 @@
     // The shop is a mode, not an overlay: the world holds while you count your
     // money, exactly like the fork does. It cannot be opened mid-air or mid-fight.
     if (shop) { shop.t += dt; return; }
+    // The yard at the end of a level holds the world the same way: the level is
+    // over, and the only thing left to do is spend or leave.
+    if (upgrade) { upgrade.t += dt; return; }
     const slowTarget = state === 'playing' && player && (player.matrix || player.dodge > 0) ? 1 : 0;
     focusFx += (slowTarget - focusFx) * Math.min(1, dt * (slowTarget ? 5.5 : 3.2));
     // Ambient weather is part of the time-slow read: rain, dust and fog nearly
@@ -1573,6 +1903,7 @@
     if (state !== 'playing') return;
     levelTime += dt;
     if (legendTime < LEGEND_SECONDS) legendTime += dt;
+    else legendDone = true;
     if (heroLineTime > 0) heroLineTime = Math.max(0, heroLineTime - dt);
     heroNextBlink -= dt;
     if (heroNextBlink <= 0) {
@@ -1582,30 +1913,12 @@
     if (heroBlink > 0) heroBlink = Math.max(0, heroBlink - dt * 6.5);
 
     const p = player;
-    const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
-    // A teleport is not a walk: tests and the debug handle jump the runner
-    // across the level, and a card that froze the world mid-jump would hang
-    // them. Measured against the sector boundary as well as against the last
-    // frame: two jumps in a row would make the second one look like a stroll.
-    const boundary = SECTORS[sectorIdx] ? (SECTORS[sectorIdx].from * TILE) : 0;
-    const stepped = Math.abs(p.x - (lastPlayerX == null ? p.x : lastPlayerX));
-    const crossedOnFoot = Math.abs(p.x - boundary) < TILE * 3 && stepped < TILE * 3;
+    // A level is one sector, so the runner cannot walk from one place to
+    // another any more: the card that introduces a place is raised on arrival
+    // (see nextLevel), not by crossing a line that was never a door. What used
+    // to be a border is now the end of the road, and the end of the road is
+    // where the level stops.
     lastPlayerX = p.x;
-    if (sectorIdx !== lastSectorIdx) {
-      lastSectorIdx = sectorIdx;
-      // The card already names the place, so the little banner would only
-      // repeat it on top of the card. If this sector was already introduced
-      // (walking back), the banner is all he gets -- no card twice.
-      if (crossedOnFoot && startPreamble(sectorIdx)) sectorBanner = 0;
-      else sectorBanner = 3.2;
-      // Each sector has its own procedural track; switch silently so the
-      // checkpoint sting stays clean.
-      A.setTrack(sectorIdx, true);
-      A.checkpoint();
-      const sec = SECTORS[sectorIdx];
-      const repeat = preambleSeen[sectorIdx] && !(preamble && preamble.idx === sectorIdx);
-      addFloater(repeat ? sec.preLine : sec.name, p.x, p.y - 90, sec.accent);
-    }
     if (sectorBanner > 0) sectorBanner = Math.max(0, sectorBanner - dt);
 
     // A card opened while the runner was in the air used to freeze him there, and
@@ -1835,6 +2148,24 @@
         if (Math.abs(p.x - f.x) < 120) startAgentFight(f);
       }
     }
+    /**
+     * The gate after the boss. A level's boss stands between the runner and the
+     * yard, so the yard cannot be walked round: if the machine is still standing,
+     * the last stretch is shut and says why. In god mode the gate opens, because
+     * a walkthrough has to be able to reach the ending it is checking.
+     */
+    const gateBoss = !level.isFinal && level.bossFight && !level.bossFight.done;
+    if (gateBoss && !god && player.x > level.finishX - 16 * TILE) {
+      const edge = level.finishX - 16 * TILE;
+      player.x = edge;
+      if (player.vx > 0) player.vx = 0;
+      if (!level.gateSaid) {
+        level.gateSaid = true;
+        const nm = level.bossName || 'БОСС';
+        addFloater('ШАГ ЗАКРЫТ · ' + nm + ' ЕЩЁ СТОИТ', player.x, player.y - 66, '#ff6b4a');
+        A.sfx('deny');
+      }
+    }
     // While he is alive the arena is SHUT, on both sides: he raises a wall of
     // code at each edge, and you finish the conversation before you leave the
     // room. Only the far wall existed before, which made the fight read as a
@@ -1844,6 +2175,27 @@
     //
     // God mode is a walkthrough and walks through both walls -- but see below:
     // walking through is now an explicit step, not an accident of the camera.
+    // --- the boss fight: the escort, the lock, the leash --------------------
+    // A boss is not fought alone in an empty room: the level's own flyers and
+    // walkers come with it. Two adds, spawned once when the duel opens -- the
+    // same machines the road has been teaching the player to kill, so the boss
+    // fight is not a new vocabulary, it is the old one under pressure.
+    if (agentFight && player && agentFight.boss) {
+      const f = agentFight;
+      const boss = enemies.find(function (en) { return en.type === 'agent' && en.boss; });
+      if (boss && boss.state !== 'intro' && f.adds == null) {
+        const tier = f.tier || 0;
+        f.adds = true;
+        enemies.push(Object.assign(W.makeEnemy({ type: 'drone', x: f.x - 120, y: f.y - 150, dir: 1 })));
+        if (tier >= 1) {
+          enemies.push(Object.assign(W.makeEnemy({
+            type: tier >= 2 ? 'hound' : 'walker',
+            x: f.x + 130, y: f.y - 40, dir: -1
+          })));
+        }
+        addFloater('СВИТА', f.x, f.y - 120, '#ff8e3c');
+      }
+    }
     if (agentFight && player) {
       const f = agentFight;
       const leftStop = f.from + LOCK_EDGE;
@@ -1901,7 +2253,22 @@
     // The finale is a schedule, not a duel. The port sends the boat on its own
     // timer so nothing can be waiting for it; the only question is whether the
     // runner is aboard.
-    if (!boat && level.finishX && p.x > level.finishX - 34 * TILE) {
+    // The end wall belongs to the PORT: a level that ends in a yard has to be
+    // walkable into the yard, so the gate is opened as soon as the level's boss
+    // is down (the wall's other job -- keeping the runner out before the fight --
+    // is done by the lock above).
+    if (!level.isFinal && !level.gateOpen && (!level.bossFight || level.bossFight.done)) {
+      level.gateOpen = true;
+      const gateCol = level.width - 9;
+      for (let ty = level.groundRow - 5; ty < level.groundRow; ty++) {
+        level.tiles[ty * level.width + gateCol] = 0;
+      }
+    }
+
+    // The port only exists at the end of the LAST road. Levels 1 and 2 end at a
+    // yard with a truck, and a boat clock started there would sail on a road
+    // that has neither water nor a pier.
+    if (!boat && level.isFinal && level.finishX && p.x > level.finishX - 34 * TILE) {
       boat = { left: BOAT_SECONDS, started: true, collapsed: false, announced: false };
       say('boat');
     }
@@ -1934,7 +2301,14 @@
       }
     }
 
-    if (p.x > level.finishX) {
+    if (p.x > level.finishX && state === 'playing') {
+      if (!level.isFinal) {
+        // Not the port: the yard where the truck waits, the end of a level.
+        // The shop opens here, because the money the road gave him is only
+        // worth what the next level costs, and he has not seen the next level.
+        openUpgrade();
+        return;
+      }
       // The one choice in the game: he is at the cabin, the boat is still there,
       // and you have a spare body. Give it, or burn it.
       if (echoes > 0 && boat && boat.left > 0 && liftReady()) { openFork(); return; }
@@ -1953,25 +2327,30 @@
         // A patrol, not a drone: it walks, it turns at the edge of the ground it
         // is standing on, and it turns at a wall. `walkPhase` counts the tiles it
         // has actually covered, which is what the two walk frames are chosen by.
+        //
+        // One turn per frame, decided once. The three separate "did I hit
+        // something" tests this used to run (a zeroed velocity, an empty tile
+        // ahead, no movement at all) fired in the same frame and flipped the
+        // direction back again -- a guard that bumped into a crate or a single
+        // step of stair stood there with its legs frozen for the whole level,
+        // which is exactly what the first guard of the run did.
         e.vy += W.GRAVITY * wdt;
-        e.vx = e.dir * 42;
-        const oldX = e.x;
-        moveBody(e, wdt, false);
-        e.stalled = false;
-        if (e.vx === 0) {
-          // walked into a wall (or a crate): turn around on the spot
-          e.dir *= -1;
-          e.stalled = true;
-        }
+        // A cliff is seen BEFORE the step, so the body never overhangs it.
         if (e.onGround) {
-          const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 6)) / TILE);
+          const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 8)) / TILE);
           const footTy = Math.floor((e.y + e.h / 2 + 8) / TILE);
           if (!solidAt(aheadTx, footTy)) {
             e.dir *= -1;
             e.stalled = true;
           }
         }
-        if (e.x === oldX && Math.abs(e.vx) < 1) {
+        e.vx = e.dir * 42;
+        const oldX = e.x;
+        moveBody(e, wdt, false);
+        // A wall is read off the result: the body was pushed back and did not
+        // travel. `vx === 0` alone is not enough -- moveBody sets it for the next
+        // frame anyway -- so the test is on the DISTANCE.
+        if (Math.abs(e.x - oldX) < 0.05 && Math.abs(e.vx) < 1) {
           e.dir *= -1;
           e.stalled = true;
         }
@@ -3481,6 +3860,9 @@
   // water anywhere on the map, so the "goal" contradicted the story the intro
   // tells. What stands at the end now is what the hero is actually running for.
   function drawPort() {
+    // Only the last level ends at water. A quay, a lighthouse and a boat at the
+    // end of a dust road would be a port in the middle of nowhere.
+    if (!level.isFinal) return;
     if (typeof level.finishX !== 'number') return;
     const p = worldToScreen(level.finishX, W.GROUND_ROW * TILE);
     const s = TILE * scale;
@@ -3691,7 +4073,9 @@
   function drawBeacons() {
     // The goal is the port, not an arbitrary flag: the harbour lighthouse, its
     // lamp sweeping the road, visible from the start of the level so the player
-    // always knows which way the water is.
+    // always knows which way the water is. Levels 1 and 2 have no water, so they
+    // get a flare over the yard instead (see drawYard).
+    if (!level.isFinal) return;
     const fx = level.finishX;
     if (typeof fx !== 'number') return;
     // `|| 9` used to put the lighthouse a whole row above the road whenever the
@@ -3732,6 +4116,145 @@
     ctx.lineTo(p.x - s * 3.4, p.y + s * 0.2);
     ctx.lineTo(p.x + s * 3.4, p.y + s * 0.2);
     ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // --- the end of a level: the yard, the truck, the stand ------------------
+  // The pier is the port's ending; the other two levels have to end somewhere a
+  // shotgun can be traded for a rail. So the last stretch of every level but the
+  // last is a floodlit yard with a truck parked across the road: drive on and
+  // the shop opens. It is drawn, not a menu button -- the player has to see
+  // where the level stops.
+  function drawYard() {
+    if (level.isFinal || typeof level.finishX !== 'number') return;
+    const p = worldToScreen(level.finishX, (level.groundRow || W.GROUND_ROW) * TILE);
+    const s = TILE * scale;
+    if (p.x > cw + 700 * scale || p.x < -700 * scale) return;
+    const t = time;
+    const accent = (SECTORS[level.tier] || SECTORS[0]).accent;
+    ctx.save();
+    // chain-link fence behind the road, so the yard reads as enclosed
+    ctx.strokeStyle = 'rgba(150,170,160,0.18)';
+    ctx.lineWidth = Math.max(1, s * 0.05);
+    for (let i = 0; i < 10; i++) {
+      const fx = p.x - s * 7 + i * s * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fx, p.y - s * 3.1);
+      ctx.lineTo(fx + s * 1.5, p.y);
+      ctx.moveTo(fx + s * 1.5, p.y - s * 3.1);
+      ctx.lineTo(fx, p.y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1b2620';
+    ctx.fillRect(p.x - s * 7, p.y - s * 3.2, s * 14, s * 0.12);
+    // two lamps on masts, the only light in the yard
+    for (const lx of [p.x - s * 4.2, p.x + s * 4.2]) {
+      ctx.fillStyle = '#26302a';
+      ctx.fillRect(lx, p.y - s * 4.6, s * 0.18, s * 4.6);
+      ctx.fillStyle = '#2e3a32';
+      ctx.fillRect(lx - s * 0.35, p.y - s * 4.8, s * 0.88, s * 0.24);
+      const glow = 0.6 + 0.4 * Math.sin(t * 3 + lx * 0.01);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(lx + s * 0.09, p.y - s * 4.66, 1, lx + s * 0.09, p.y - s * 4.66, s * 2.6);
+      g.addColorStop(0, 'rgba(255,226,170,' + (0.5 * glow).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,226,170,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx + s * 0.09, p.y - s * 4.66, s * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,240,210,' + (0.7 + 0.3 * glow).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(lx + s * 0.09, p.y - s * 4.66, s * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // the truck: a long box hauler across the road, nose to the right
+    const tx = p.x - s * 1.4;
+    const ty = p.y;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(tx + s * 3.2, ty + s * 0.05, s * 4.4, s * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // wheels
+    for (const wx of [tx + s * 0.9, tx + s * 1.9, tx + s * 4.5, tx + s * 5.5]) {
+      ctx.fillStyle = '#0a0d0b';
+      ctx.beginPath();
+      ctx.arc(wx, ty - s * 0.28, s * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(160,180,168,0.35)';
+      ctx.lineWidth = Math.max(1, s * 0.05);
+      ctx.stroke();
+    }
+    // trailer
+    ctx.fillStyle = '#232c26';
+    ctx.fillRect(tx, ty - s * 2.5, s * 3.4, s * 2.1);
+    ctx.fillStyle = '#2c3730';
+    ctx.fillRect(tx, ty - s * 2.5, s * 3.4, s * 0.18);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = Math.max(1, s * 0.06);
+    ctx.strokeRect(tx + s * 0.1, ty - s * 2.4, s * 3.2, s * 1.9);
+    ctx.globalAlpha = 1;
+    // cab
+    ctx.fillStyle = '#2a3a30';
+    ctx.fillRect(tx + s * 3.5, ty - s * 2.2, s * 2.1, s * 1.8);
+    ctx.fillStyle = '#3a4f42';
+    ctx.fillRect(tx + s * 3.5, ty - s * 2.2, s * 2.1, s * 0.16);
+    // windscreen, lit from inside: someone is waiting to drive
+    ctx.fillStyle = 'rgba(160,220,190,0.28)';
+    ctx.fillRect(tx + s * 4.5, ty - s * 1.9, s * 0.85, s * 0.8);
+    context_glow_window(tx + s * 4.9, ty - s * 1.5, s);
+    // headlights on, pointed down the road
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const hy of [ty - s * 0.9, ty - s * 0.4]) {
+      const g = ctx.createLinearGradient(tx + s * 5.6, hy, tx + s * 9.5, hy);
+      g.addColorStop(0, 'rgba(255,240,190,0.20)');
+      g.addColorStop(1, 'rgba(255,240,190,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(tx + s * 5.6, hy);
+      ctx.lineTo(tx + s * 9.5, hy - s * 0.8);
+      ctx.lineTo(tx + s * 9.5, hy + s * 0.8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    // the shop stand: a counter with three crates on it, under the near lamp
+    const bx = p.x + s * 2.2;
+    ctx.fillStyle = '#241d15';
+    ctx.fillRect(bx - s * 1.5, ty - s * 0.9, s * 3.0, s * 0.9);
+    ctx.fillStyle = '#3b2f21';
+    ctx.fillRect(bx - s * 1.6, ty - s * 1.02, s * 3.2, s * 0.14);
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = i === 0 ? '#3f2a1c' : (i === 1 ? '#243a30' : '#3a2020');
+      ctx.fillRect(bx - s * 1.2 + i * s * 0.85, ty - s * 1.5, s * 0.7, s * 0.48);
+      ctx.strokeStyle = 'rgba(255,200,140,0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - s * 1.2 + i * s * 0.85, ty - s * 1.5, s * 0.7, s * 0.48);
+    }
+    // a hanging sign over the counter, blinking on its own clock
+    const lit = 0.72 + 0.28 * Math.sin(t * 4.2);
+    ctx.save();
+    ctx.globalAlpha = lit;
+    text('МАСТЕРСКАЯ · ДАЛЬШЕ', bx, ty - s * 2.4, Math.max(8, 9 * scale), accent, 'center', 800);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // A tiny helper so the truck's cabin can be lit without repeating the
+  // gradient maths inline: a warm rectangle of light inside the glass.
+  function context_glow_window(x, y, s) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(x, y, 1, x, y, s * 1.1);
+    g.addColorStop(0, 'rgba(190,255,215,0.35)');
+    g.addColorStop(1, 'rgba(190,255,215,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, s * 1.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -3935,6 +4458,46 @@
   // He is drawn from the same sheets as the runner, so the silhouette does the
   // work: the only things added are the tells the fight depends on -- the
   // telegraph glow before a dash, and the amber charge before a shot.
+  // A boss is drawn from its own sheet on the agent's body: same arena, same
+  // lock, same health read, a machine instead of a man.
+  function drawBossBody(e, p, s) {
+    const def = BOSSES[e.boss] || BOSSES.warden;
+    const art = window.RunnerArt;
+    const sheet = art && art.ENEMY_SHEETS && art.ENEMY_SHEETS[def.art];
+    if (!sheet || !art.drawEnemy) return false;
+    const size = (sheet.size || 96) * s;
+    const halo = def.halo || '255,184,77';
+    const groundY = p.y + e.h * 0.5 * s;
+    ctx.save();
+    // Its own light, like the agent's: a boss the player cannot find is not a
+    // boss, it is a rumour.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, size * 0.85);
+    glow.addColorStop(0, 'rgba(' + halo + ',0.20)');
+    glow.addColorStop(0.55, 'rgba(' + halo + ',0.08)');
+    glow.addColorStop(1, 'rgba(' + halo + ',0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, size * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // shadow on the road, so the machine has weight
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, groundY + 2 * s, e.w * 0.75 * s, 5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Frame: idle, the attack it is known for while it winds up, and the damaged
+    // frame once it is nearly out of health -- the art is the health bar.
+    let frame = 0;
+    if (e.hurtFlash > 0 || (e.hp / e.maxHp) < 0.33) frame = 2;
+    else if (e.telegraph > 0 || e.state === 'dash') frame = 1;
+    const y = sheet.ground ? groundY - size * 0.5 : p.y;
+    const ok = art.drawEnemy(ctx, def.art, time * 60, p.x, y, size, e.dir < 0, 1, frame);
+    ctx.restore();
+    return ok;
+  }
+
   function drawAgentBody(e, p, s) {
     const size = 58 * s;
     const feetY = p.y + 23 * s;
@@ -4030,8 +4593,8 @@
 
     // Name plate, only while he is actually fighting.
     if (agentFight && (e.state !== 'intro')) {
-      const label = e.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
-      text(label, p.x, drawY - 34 * s, 9 * s, '#ffb84d', 'center', 800);
+      const label = fightLabel(e);
+      text(label, p.x, drawY - 34 * s, 9 * s, e.boss ? '#ff8e3c' : '#ffb84d', 'center', 800);
       // his health, as a thin bar: a boss bar in the corner would be a different
       // game, and this one is a duel.
       const bw = 46 * s;
@@ -4052,6 +4615,7 @@
       const p = worldToScreen(e.x, e.y);
       const s = scale;
       if (e.type === 'agent') {
+        if (e.boss && drawBossBody(e, p, s)) continue;
         drawAgentBody(e, p, s);
         continue;
       }
@@ -4721,8 +5285,8 @@
       roundRect(bx, by, bw, compact ? 26 : 32, 4);
       ctx.fill();
       ctx.stroke();
-      const label = ag.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
-      text(label, bx + 8, by + (compact ? 9 : 11), compact ? 8 : 9, '#ffb84d', 'left', 800);
+      const label = fightLabel(ag);
+      text(label, bx + 8, by + (compact ? 9 : 11), compact ? 8 : 9, ag.boss ? '#ff8e3c' : '#ffb84d', 'left', 800);
       text(god ? 'ЛОК СНЯТ · GOD' : 'ДВЕРЬ ЗАПЕРТА', bx + bw - 8, by + (compact ? 9 : 11),
         compact ? 7 : 8, god ? '#39ff88' : '#cfe9d8', 'right', 700);
       const frac = Math.max(0, ag.hp / ag.maxHp);
@@ -5199,6 +5763,55 @@
     text('1–4 — купить · E / ESC — уйти', cx, y + h + 16, 9, '#76a686', 'center', 700);
   }
 
+  // The yard between levels: what the truck is carrying, what is for sale, and
+  // one button that drives on. It is a shop, not a scoreboard -- the numbers are
+  // there because they are what the next level will cost.
+  function drawUpgrade() {
+    if (!upgrade) return;
+    ctx.fillStyle = 'rgba(2,6,4,0.78)';
+    ctx.fillRect(0, 0, cw, ch);
+    const w = Math.min(cw - 28, 520);
+    const rowH = 54;
+    // Room for the rows, then the button, then the legend UNDER it: the legend
+    // used to sit on the button's own label.
+    const h = Math.min(ch - 24, 120 + rowH * UPGRADE_ITEMS.length + 122);
+    const x = (cw - w) / 2;
+    const y = (ch - h) / 2;
+    const cx = cw / 2;
+    const accent = (SECTORS[levelIndex] || SECTORS[0]).accent;
+    panel(x, y, w, h);
+    text('МАСТЕРСКАЯ · УРОВЕНЬ ' + (levelIndex + 1) + '/' + W.LEVELS, cx, y + 28, 11, accent, 'center', 900);
+    text('ГРУЗОВИК ЖДЁТ · СЛЕДУЮЩИЙ УЧАСТОК ЖЁСТЧЕ', cx, y + 46, 8, '#76a686', 'center', 700);
+    // What he is carrying: the three numbers a level can take away from him.
+    const stat = 'ТЕЛА ' + echoes + ' · HP ' + player.hp + '/' + player.maxHp + ' · ФОКУС ' + Math.round(player.focus);
+    text(stat, cx, y + 68, 9, '#9ce6b8', 'center', 700);
+    text('₵ ' + coins, cx, y + 98, 28, '#e6eee9', 'center', 900);
+    for (let i = 0; i < UPGRADE_ITEMS.length; i++) {
+      const it = UPGRADE_ITEMS[i];
+      const price = upgradePrice(it);
+      const full = upgradeFull(it);
+      const ry = y + 120 + i * rowH;
+      const afford = !full && coins >= price;
+      buttons.push({ id: 'yard:' + it.id, x: x + 14, y: ry, w: w - 28, h: rowH - 10 });
+      ctx.save();
+      ctx.fillStyle = afford ? 'rgba(10,26,17,0.94)' : 'rgba(8,12,10,0.72)';
+      ctx.strokeStyle = full ? 'rgba(57,255,136,0.5)' : (afford ? it.color : 'rgba(38,72,51,0.8)');
+      ctx.lineWidth = 1.4;
+      roundRect(x + 14, ry, w - 28, rowH - 10, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      text(it.name, x + 30, ry + 18, 13, full ? '#39ff88' : (afford ? it.color : '#4a6a55'), 'left', 800);
+      text(it.desc, x + 30, ry + 34, 9, full ? '#76a686' : (afford ? '#9ce6b8' : '#3d5a47'), 'left', 600);
+      text(full ? 'ЕСТЬ' : '₵ ' + price, x + w - 30, ry + 24, full ? 10 : 13,
+        full ? '#39ff88' : (afford ? '#e6eee9' : '#4a6a55'), 'right', 800);
+    }
+    const by = y + h - 66;
+    const bw = w - 48;
+    drawButton('yard:go', levelIndex >= W.LEVELS - 2 ? 'К ПОСЛЕДНЕМУ УЧАСТКУ' : 'ДАЛЬШЕ', cx - bw / 2, by, bw, Math.max(34, 40), true);
+    text('1–3 — купить · E / ENTER — ехать', cx, y + h - 16, 9, '#76a686', 'center', 700);
+  }
+
   function drawFork() {
     ctx.fillStyle = 'rgba(2,6,4,0.78)';
     ctx.fillRect(0, 0, cw, ch);
@@ -5294,6 +5907,7 @@
     drawSigns();
     drawBeacons();
     drawTiles();
+    drawYard();
     drawPort();
     drawWreck();
     drawCrates();
@@ -5352,6 +5966,15 @@
       ctx.fillStyle = sec.tint;
       ctx.fillRect(0, 0, cw, ch);
     }
+    // The damage flash belongs to the WORLD, not to the screen: it is the light
+    // of the hit, so it goes under the HUD and under every panel. Drawn last it
+    // washed the shop red -- and because the yard freezes the clock, the wash
+    // never faded while the panel was open, which is how a red shop with an
+    // unreadable button happened.
+    if (camera.flash > 0) {
+      ctx.fillStyle = 'rgba(255,77,90,' + (camera.flash * 0.45) + ')';
+      ctx.fillRect(0, 0, cw, ch);
+    }
     ctx.restore();
 
     if (state === 'playing' && legendTime < LEGEND_SECONDS) {
@@ -5377,12 +6000,9 @@
     else if (state === 'lost') drawLost();
     else if (state === 'fork') drawFork();
     if (shop && state === 'playing') drawShop();
+    if (upgrade && state === 'playing') drawUpgrade();
     else if (state === 'paused') drawPaused();
 
-    if (camera.flash > 0) {
-      ctx.fillStyle = 'rgba(255,77,90,' + (camera.flash * 0.45) + ')';
-      ctx.fillRect(0, 0, cw, ch);
-    }
   }
 
   // --- input ---------------------------------------------------------------
@@ -5405,6 +6025,8 @@
   function activate(id) {
     A.unlock();
     if (id === 'track') { A.nextTrack(); return; }
+    if (id === 'yard:go') { leaveYard(); return; }
+    if (id.indexOf('yard:') === 0) { buyUpgrade(id.slice(5)); return; }
     if (id === 'shop:close') { closeShop(); return; }
     if (id.indexOf('shop:') === 0) { buy(id.slice(5)); return; }
     if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') return;
@@ -5496,6 +6118,14 @@
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
     // The dispensary owns the input while it is open: numbers buy, E/ESC/Enter
     // leave, and nothing leaks through to the runner underneath.
+    // The yard owns the input the way the dispensary does: numbers buy, E/Enter
+    // drive on. Nothing may leak through to a runner standing in a finished level.
+    if (upgrade) {
+      if (c === 'KeyE' || c === 'Enter') { leaveYard(); return; }
+      const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
+      if (n && UPGRADE_ITEMS[Number(n[1]) - 1]) { buyUpgrade(UPGRADE_ITEMS[Number(n[1]) - 1].id); return; }
+      return;
+    }
     if (shop) {
       if (c === 'KeyE' || c === 'Escape' || c === 'Enter' || c === 'KeyP') { closeShop(); return; }
       const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
@@ -5598,6 +6228,25 @@
   try {
     window.VRGame = {
       start: startGame,
+      // the run as three levels, reachable from tools and tests the same way the
+      // yard reaches them
+      tier: function () { return levelIndex; },
+      levels: function () { return W.LEVELS; },
+      nextLevel: nextLevel,
+      pre: function () { return preambleSeen.slice(); },
+      yard: function () {
+        return upgrade
+          ? {
+              coins: coins,
+              level: levelIndex,
+              items: UPGRADE_ITEMS.map(function (it) { return { id: it.id, cost: upgradePrice(it), name: it.name, full: upgradeFull(it) }; }),
+              bought: upgrade.bought
+            }
+          : null;
+      },
+      buyUpgrade: buyUpgrade,
+      leaveYard: leaveYard,
+      bosses: function () { return BOSSES; },
       pause: togglePause,
       menu: goMenu,
       state: function () { return state; },
@@ -5607,6 +6256,7 @@
       level: function () { return level; },
       enemies: function () { return enemies; },
       bullets: function () { return bullets; },
+      lastShot: function () { return lastShot; },
       matrixOn: matrixOn,
       matrixOff: matrixOff,
       dodge: tryDodge,
