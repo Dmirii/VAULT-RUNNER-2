@@ -520,6 +520,22 @@ function main() {
     // tall (420 x 176): a square cell would either shrink the plate to a sliver
     // or keep a margin big enough to look like a bug. The height is what the
     // caller asks for, so the sheet has to carry its own cell height.
+    // The two enemies that were still drawn in code: the shield bearer (a
+    // rectangle the player called a fridge) and the hunter (four points and a
+    // dot). Both must now resolve to a sheet with real poses, and the hunter's
+    // cell is a plate, not a square.
+    for (const kind of ['shielder', 'hound']) {
+      const sh = art.ENEMY_SHEETS[kind];
+      assert(sh, 'enemy is illustrated: ' + kind);
+      assert(/\.png\?v=[0-9a-f]{8}$/.test(sh.src), 'sheet has a hashed URL: ' + kind);
+      assert(sh.cols >= 3, 'at least three poses: ' + kind);
+      assert(sh.fig > 0 && sh.size > 0, 'drawn size is declared: ' + kind);
+      assert.strictEqual(art.enemyReady(kind), false, 'headless run reports not-ready: ' + kind);
+    }
+    assert.strictEqual(art.ENEMY_SHEETS.hound.ch, 96, 'the hunter cell is a plate');
+    assert(art.ENEMY_SHEETS.hound.cell > art.ENEMY_SHEETS.hound.ch, 'wider than tall');
+    assert(art.ENEMY_SHEETS.shielder.ground > 0.9, 'the bruiser stands on the ground line');
+
     const boatSheet = art.PROP_SHEETS.boat;
     assert(boatSheet, 'the finale boat has its own sheet');
     assert(boatSheet.ch && boatSheet.ch !== boatSheet.cell, 'the boat cell is not square');

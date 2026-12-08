@@ -67,6 +67,34 @@ SHEETS = [
         'gain': 1.75,
     },
     {
+        'name': 'shielder',
+        'raw': 'assets/sheet-shielder-raw.png',
+        # The "fridge": a shield bearer from the dust sector that was drawn in
+        # game.js as a rounded rectangle with a plate on one side. The user read
+        # it as a fridge, which is a fair reading of a rectangle. Fallout's
+        # super mutant was the chosen prototype: the same bulk and the same
+        # slab, but it is a body now.
+        'bounds': [20, 440, 880, 1275],
+        'out': 'assets/shielder.png',
+        'cell': 176,
+        'anchor': 'ground',
+        'gain': 1.5,
+    },
+    {
+        'name': 'hound',
+        'raw': 'assets/sheet-hound-raw.png',
+        # The red arrowhead on the fury road. Its silhouette WAS an arrowhead --
+        # four points and a dot -- so the prototype is the one that shape came
+        # from: the HK-Aerial from The Terminator. Three poses: cruise, lunge,
+        # knocked aside. The cell is a pair because the machine is a plate.
+        'bounds': [10, 736, 1425, 2160],
+        'frames': 3,
+        'out': 'assets/hound.png',
+        'cell': (200, 96),
+        'anchor': 'center',
+        'gain': 1.5,
+    },
+    {
         'name': 'boat',
         'raw': 'assets/sheet-boat-raw.png',
         # Not an enemy either: the boat the run ends on. Until now the finale was

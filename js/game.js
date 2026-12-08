@@ -99,7 +99,7 @@
     { id: 'med', name: '+1 HP', desc: 'тело и аптечка', cost: 40, color: '#ff4d5a' },
     { id: 'ammo', name: '+12 ПАТРОНОВ', desc: 'в текущий ствол', cost: 25, color: '#ffb84d' },
     { id: 'focus', name: '+40 ФОКУС', desc: 'замедление', cost: 30, color: '#38e8ff' },
-    { id: 'life', name: 'СЛЕПОК', desc: 'ещё одна жизнь', cost: 120, color: '#b8ffe0' }
+    { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас', cost: 120, color: '#b8ffe0' }
   ];
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
@@ -174,7 +174,7 @@
     gem: { kind: 'focus', value: 25, score: 250, color: '#38e8ff', label: 'ФОКУС +25', radius: 18 },
     cell: { kind: 'health', value: 1, score: 150, color: '#ff4d5a', label: '+HP', radius: 19 },
     ammo: { kind: 'ammo', value: 6, score: 100, color: '#cfe9d8', label: '+6 ПАТРОНОВ', radius: 17 },
-    echo: { kind: 'life', value: 1, score: 500, color: '#b8ffe0', label: 'СЛЕПОК +1 ЖИЗНЬ', radius: 22 }
+    echo: { kind: 'life', value: 1, score: 500, color: '#b8ffe0', label: 'ТЕЛО +1 ЖИЗНЬ', radius: 22 }
   };
 
   const LINES = {
@@ -778,7 +778,7 @@
         player.matrix = false;
         A.matrix(false);
         camera.x = Math.max(0, player.x - viewW * 0.35);
-        addFloater('СЛЕПОК · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
+        addFloater('ТЕЛО · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
         burst(player.x, player.y, '#b8ffe0', 30, 300);
         return;
       }
@@ -1418,7 +1418,7 @@
     if (agentFight.kind === 'copy') {
       // a spare body: he leaves one behind
       echoes = Math.min(3, echoes + 1);
-      addFloater('СЛЕПОК +1', agent.x, agent.y - 54, '#b8ffe0');
+      addFloater('ТЕЛО +1', agent.x, agent.y - 54, '#b8ffe0');
     }
     const done = agentFight;
     agentFight = null;
@@ -3864,55 +3864,77 @@
         ctx.beginPath(); ctx.arc(e.dir * w * 0.1, -h * 0.26, (hot ? 4.5 : 3) * s, 0, Math.PI * 2); ctx.fill();
         ctx.shadowBlur = 0;
       } else if (e.type === 'shielder') {
-        // Shield bearer: the plate is drawn on his facing side, which is
-        // exactly the side bullets bounce off.
+        // Shield bearer: the plate is on his facing side, which is exactly the
+        // side bullets bounce off. Illustrated since v3.7.2 -- the old body was
+        // a rounded rectangle with a plate stuck to it, which the player
+        // correctly called a fridge. The frame follows his state, not a clock:
+        // the braced pose (2) is the tell that shooting him in the face is
+        // pointless right now.
+        const art = window.RunnerArt;
         const w = e.w * s;
         const h = e.h * s;
-        ctx.fillStyle = 'rgba(0,0,0,0.4)';
-        ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.62, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#221b12';
-        roundRect(-w / 2, -h / 2, w, h, 4 * s);
-        ctx.fill();
-        ctx.strokeStyle = '#c88a3a';
-        ctx.lineWidth = 1.6 * s;
-        ctx.stroke();
-        ctx.fillStyle = '#5a4325';
-        roundRect(e.dir * (w * 0.34) - w * 0.12, -h * 0.44, w * 0.24, h * 0.86, 3 * s);
-        ctx.fill();
-        ctx.strokeStyle = '#ffcf8a';
-        ctx.lineWidth = 1.2 * s;
-        ctx.stroke();
-        ctx.fillStyle = '#39ff88';
-        ctx.globalAlpha = 0.7;
-        ctx.fillRect(e.dir * w * 0.16 - 2 * s, -h * 0.3, 4 * s, 3 * s);
-        ctx.globalAlpha = 1;
+        const artH = ((art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.shielder &&
+          art.ENEMY_SHEETS.shielder.size) || 62) * s;
+        const frame = e.hurtFlash > 0 ? 3 : (e.braced ? 2 : (Math.abs(e.vx) > 4 ? 1 : 0));
+        const drawn = art && art.enemyReady && art.enemyReady('shielder') &&
+          art.drawEnemy(ctx, 'shielder', time * 60, 0, h * 0.5 - artH * 0.5, artH, e.dir < 0, 1, frame);
+        if (!drawn) {
+          ctx.fillStyle = 'rgba(0,0,0,0.4)';
+          ctx.beginPath(); ctx.ellipse(0, h / 2 + 3 * s, w * 0.62, 4 * s, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#221b12';
+          roundRect(-w / 2, -h / 2, w, h, 4 * s);
+          ctx.fill();
+          ctx.strokeStyle = '#c88a3a';
+          ctx.lineWidth = 1.6 * s;
+          ctx.stroke();
+          ctx.fillStyle = '#5a4325';
+          roundRect(e.dir * (w * 0.34) - w * 0.12, -h * 0.44, w * 0.24, h * 0.86, 3 * s);
+          ctx.fill();
+          ctx.strokeStyle = '#ffcf8a';
+          ctx.lineWidth = 1.2 * s;
+          ctx.stroke();
+          ctx.fillStyle = '#39ff88';
+          ctx.globalAlpha = 0.7;
+          ctx.fillRect(e.dir * w * 0.16 - 2 * s, -h * 0.3, 4 * s, 3 * s);
+          ctx.globalAlpha = 1;
+        }
       } else if (e.type === 'hound') {
         // Hunting drone: low, long, with a slicing wake. It reads as a blade
-        // with an engine, which is the whole point of the third sector.
+        // with an engine -- its silhouette was always an arrowhead, so from
+        // v3.7.2 it is drawn as one: an HK-Aerial plate (The Terminator) packed
+        // into three frames. Cruise, lunge, and the frame it dies in.
+        const art = window.RunnerArt;
         const w = e.w * s;
-        const h = e.h * s;
-        ctx.fillStyle = '#1b0f0c';
-        ctx.strokeStyle = '#ff4d5a';
-        ctx.lineWidth = 1.6 * s;
-        ctx.beginPath();
-        ctx.moveTo(e.dir * w * 0.5, 0);
-        ctx.lineTo(-e.dir * w * 0.18, -h * 0.5);
-        ctx.lineTo(-e.dir * w * 0.46, 0);
-        ctx.lineTo(-e.dir * w * 0.18, h * 0.5);
-        ctx.closePath();
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = e.lunge > 0 ? '#ffffff' : '#ff4d5a';
-        ctx.shadowColor = '#ff4d5a';
-        ctx.shadowBlur = 12 * s;
-        ctx.beginPath(); ctx.arc(e.dir * w * 0.22, 0, (e.lunge > 0 ? 5 : 3.4) * s, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-        // thruster trail
-        ctx.strokeStyle = 'rgba(255,120,90,0.5)';
-        ctx.lineWidth = 2 * s;
-        ctx.beginPath();
-        ctx.moveTo(-e.dir * w * 0.42, 0);
-        ctx.lineTo(-e.dir * (w * 0.42 + 16 * (0.6 + Math.sin(time * 20) * 0.4)) * 1, 0);
-        ctx.stroke();
+        const artH = ((art && art.ENEMY_SHEETS && art.ENEMY_SHEETS.hound &&
+          art.ENEMY_SHEETS.hound.size) || 30) * s;
+        const frame = e.hurtFlash > 0 ? 2 : (e.lunge > 0 ? 1 : 0);
+        const drawn = art && art.enemyReady && art.enemyReady('hound') &&
+          art.drawEnemy(ctx, 'hound', time * 60, 0, 0, artH, e.dir > 0, 1, frame);
+        if (!drawn) {
+          const h = e.h * s;
+          ctx.fillStyle = '#1b0f0c';
+          ctx.strokeStyle = '#ff4d5a';
+          ctx.lineWidth = 1.6 * s;
+          ctx.beginPath();
+          ctx.moveTo(e.dir * w * 0.5, 0);
+          ctx.lineTo(-e.dir * w * 0.18, -h * 0.5);
+          ctx.lineTo(-e.dir * w * 0.46, 0);
+          ctx.lineTo(-e.dir * w * 0.18, h * 0.5);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = e.lunge > 0 ? '#ffffff' : '#ff4d5a';
+          ctx.shadowColor = '#ff4d5a';
+          ctx.shadowBlur = 12 * s;
+          ctx.beginPath(); ctx.arc(e.dir * w * 0.22, 0, (e.lunge > 0 ? 5 : 3.4) * s, 0, Math.PI * 2); ctx.fill();
+          ctx.shadowBlur = 0;
+          // thruster trail
+          ctx.strokeStyle = 'rgba(255,120,90,0.5)';
+          ctx.lineWidth = 2 * s;
+          ctx.beginPath();
+          ctx.moveTo(-e.dir * w * 0.42, 0);
+          ctx.lineTo(-e.dir * (w * 0.42 + 16 * (0.6 + Math.sin(time * 20) * 0.4)) * 1, 0);
+          ctx.stroke();
+        }
       } else if (e.type === 'drone') {
         // The red flyer: a camera-sentry with a rotor ring. The frame is the
         // state, like the hunter -- spinning on its beat, a red scan cone while
@@ -4710,7 +4732,7 @@
     const cx = cw / 2;
     const gave = fork && fork.chosen === 'give';
     text(gave ? 'ПОРТ ТВОЙ' : 'НА БОРТУ', cx, y + h * 0.14, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
-    if (gave) text('слепок ушёл вместе с ним', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
+    if (gave) text('тело ушло вместе с ним', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
     else text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
     text(String(score), cx, y + h * 0.3, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
     text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.41, 12, '#9ce6b8', 'center', 700);
@@ -4798,13 +4820,14 @@
     const cx = cw / 2;
     text('ОН У ЛЮКА', cx, y + h * 0.1, Math.min(22, w * 0.05), '#ffb84d', 'center', 900);
     text('Катер ещё здесь. У тебя есть запасное тело.', cx, y + h * 0.18, 11, '#d7f5e1', 'center', 700);
-    text('Он просит одно. Всего одно.', cx, y + h * 0.24, 11, '#9ce6b8', 'center', 700);
+    text('Не жизнь — копия тела из хранилища.', cx, y + h * 0.235, 10, '#9ce6b8', 'center', 700);
+    text('Потратишь её — умрёшь здесь по-настоящему.', cx, y + h * 0.285, 10, '#9ce6b8', 'center', 700);
     const bw = w * 0.8;
     const bh = Math.max(50, h * 0.15);
-    drawButton('give', 'ОТДАТЬ СЛЕПОК', cx - bw / 2, y + h * 0.36, bw, bh, true);
-    text('он получает тело и уходит · порт твой', cx, y + h * 0.36 + bh + 14, 9, '#76a686', 'center', 700);
-    drawButton('burn', 'СЖЕЧЬ СЛЕПОК', cx - bw / 2, y + h * 0.62, bw, bh, false);
-    text('жизнь сгорит · кабина твоя', cx, y + h * 0.62 + bh + 14, 9, '#76a686', 'center', 700);
+    drawButton('give', 'ОТДАТЬ ТЕЛО', cx - bw / 2, y + h * 0.4, bw, bh, true);
+    text('он получает тело и уходит · порт твой', cx, y + h * 0.4 + bh + 14, 9, '#76a686', 'center', 700);
+    drawButton('burn', 'СЖЕЧЬ ТЕЛО', cx - bw / 2, y + h * 0.64, bw, bh, false);
+    text('тело сгорит · кабина твоя', cx, y + h * 0.64 + bh + 14, 9, '#76a686', 'center', 700);
     text('КАТЕР ' + Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + h * 0.92, 10, '#ffb84d', 'center', 800);
   }
 

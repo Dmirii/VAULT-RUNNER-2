@@ -155,7 +155,17 @@ window.RunnerArt = (function () {
     // squid because the hunter already owns the "floating thing with a tail"
     // silhouette. Drawn 54 px -- smaller than the guard, bigger than the hunter's
     // body -- so three machines can never be confused for one another.
-    drone: { src: 'assets/drone.png?v=be21d024', cols: 4, cell: 160, fig: 130, size: 54, fps: 7 }
+    drone: { src: 'assets/drone.png?v=be21d024', cols: 4, cell: 160, fig: 130, size: 54, fps: 7 },
+    // The shield bearer of the dust. Until v3.7.2 he was a rounded rectangle
+    // with a plate on one side, which the player correctly identified as a
+    // fridge. Four frames, standing: ground anchor puts the boots on the row.
+    // Frames: 0 stand, 1 walk, 2 shield up (the braced pose the bullets bounce
+    // off), 3 hurt.
+    shielder: { src: 'assets/shielder.png?v=9fcab0ed', cols: 4, cell: 176, fig: 168, size: 62, ground: 174 / 176, fps: 6 },
+    // The red hunter of the fury road. It was four points and a dot in code;
+    // its shape was always an arrowhead, so the prototype is the HK-Aerial from
+    // The Terminator. Three frames: cruise, lunge, knocked aside.
+    hound: { src: 'assets/hound.png?v=097e2eb3', cols: 3, cell: 200, ch: 96, fig: 92, size: 30, fps: 8 }
   };
 
   // --- pickups -------------------------------------------------------------
@@ -1221,9 +1231,14 @@ window.RunnerArt = (function () {
     const img = images[sh.src];
     if (!img || !img.complete || !img.naturalWidth) return false;
     const t = tick || 0;
+    // Every sheet so far has square cells, so `ch` used to be `cell`. The flying
+    // hunter is a long plate (200 x 96) and cannot be packed into a square
+    // without either shrinking it to a sliver or leaving fields that read as a
+    // bug, so the height is its own number when the sheet declares one.
+    const cellH = sh.ch || sh.cell;
     const k = hpx / sh.fig;
     const dw = sh.cell * k;
-    const dh = sh.cell * k;
+    const dh = cellH * k;
     let idx;
     if (frame != null) idx = Math.max(0, Math.min(sh.cols - 1, frame | 0));
     else idx = ((Math.floor((t / 60) * sh.fps) % sh.cols) + sh.cols) % sh.cols;
@@ -1241,9 +1256,9 @@ window.RunnerArt = (function () {
     // down from the sprite's own boot line -- computing it from dh (the padded
     // cell) instead of hpx is what put the guard above the floor.
     const top = sh.ground
-      ? y + hpx / 2 - sh.ground * sh.cell * k
+      ? y + hpx / 2 - sh.ground * cellH * k
       : y - dh / 2;
-    ctx.drawImage(img, idx * sh.cell, 0, sh.cell, sh.cell, x - dw / 2, top, dw, dh);
+    ctx.drawImage(img, idx * sh.cell, 0, sh.cell, cellH, x - dw / 2, top, dw, dh);
     ctx.restore();
     return true;
   }
