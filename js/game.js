@@ -324,6 +324,10 @@
     }
   };
 
+  // How far inside its own edge each arena wall stands. The wall is a column of
+  // code with a body: stopping exactly on the far edge lines the runner up with
+  // the glyphs drawn on top of him.
+  const LOCK_EDGE = 18;
   const LEGEND_SECONDS = 9;
   const LEGEND = {
     kicker: 'ПРОТОКОЛ «ARGON» ЗАВЕРШЁН — ДАЛЬШЕ ПЕШКОМ',
@@ -1242,7 +1246,10 @@
     const agent = {
       type: 'agent',
       kind: kind,
-      x: fight.x + (fromLeft ? 150 : -150),
+      // He arrives from the far edge of the arena, whichever side the runner
+      // came in from -- but never behind a wall: the arena's own edge, not a
+      // spot 150 px away that can land on the wrong side of the lock.
+      x: Math.max(fight.from + LOCK_EDGE + 40, Math.min(fight.to - LOCK_EDGE - 40, fight.x + (fromLeft ? 150 : -150))),
       y: fight.y,
       baseY: fight.y,
       w: 30,
@@ -1806,27 +1813,69 @@
     // --- the appointment ---------------------------------------------------
     // Walking into a fight arena starts it. Walking into it while another fight
     // is already running cannot happen: the arenas are far apart.
+    //
+    // Not while a location card is up, though. The card freezes the world and
+    // covers the top half of the screen, and a fight that begins underneath it
+    // begins unwatched: the player reads a card, the card closes, and there is a
+    // man with 24 HP already standing in the lane and a wall behind him. The
+    // appointment is kept, just not during the intermission.
     const fights = level.agentFights || [];
-    for (let i = 0; i < fights.length; i++) {
-      const f = fights[i];
-      if (f.done || agentFight) continue;
-      if (Math.abs(p.x - f.x) < 120) startAgentFight(f);
-    }
-    // While he is alive the arena is shut: he raises a wall of code at the far
-    // edge, and you finish the conversation before you leave the room. Without
-    // this a runner can simply sprint past both bosses, which makes them
-    // decoration instead of an exam. God mode is a walkthrough, so it walks
-    // through the wall too -- the boss still stands there and still shoots.
-    if (agentFight && !god && player.x > agentFight.to - 18) {
-      player.x = agentFight.to - 18;
-      if (player.vx > 0) player.vx = 0;
-      if (!agentFight.walled) {
-        agentFight.walled = true;
-        addFloater('СТЕНА КОДА', player.x, player.y - 60, '#ffb84d');
+    if (!preamble) {
+      for (let i = 0; i < fights.length; i++) {
+        const f = fights[i];
+        if (f.done || agentFight) continue;
+        if (Math.abs(p.x - f.x) < 120) startAgentFight(f);
       }
     }
-    // The wall is rebuilt every frame while the fight lasts, so it survives the
-    // camera and the physics: it is a rule, not a sprite.
+    // While he is alive the arena is SHUT, on both sides: he raises a wall of
+    // code at each edge, and you finish the conversation before you leave the
+    // room. Only the far wall existed before, which made the fight read as a
+    // dead end you could sidestep: walk in, watch him arrive, turn around, and
+    // the game lets you stroll back out of the screen while the boss is still
+    // standing there. That is not a duel, it is a cutscene with a hitbox.
+    //
+    // God mode is a walkthrough and walks through both walls -- but see below:
+    // walking through is now an explicit step, not an accident of the camera.
+    if (agentFight && player) {
+      const f = agentFight;
+      const leftStop = f.from + LOCK_EDGE;
+      const rightStop = f.to - LOCK_EDGE;
+      // The camera frames the stage and not the runner, so use the arena as the
+      // frame: anything it cannot show is out of bounds too.
+      // The arena is 8 tiles and a wide screen shows more than that, so the two
+      // walls are the frame: a lock made of camera edges would silently invert
+      // itself whenever the camera is wider than the room.
+      const lo = leftStop;
+      const hi = Math.max(lo + 1, rightStop);
+      if (!god) {
+        if (player.x > hi) {
+          player.x = hi;
+          if (player.vx > 0) player.vx = 0;
+        } else if (player.x < lo) {
+          player.x = lo;
+          if (player.vx < 0) player.vx = 0;
+        }
+        // The wall is a wall, not a suggestion: he cannot jump over it either.
+        // It is six tiles of code, taller than anything the runner can clear.
+        if (player.jumpBuffer > 0 && player.x > hi - 26) {
+          player.jumpBuffer = 0;
+        }
+      }
+      // One announcement per fight, when he first tries to leave: a wall you
+      // cannot cross has to say why, or it reads as an invisible bug.
+      const pressedBack = !god && player.x <= lo + 0.5;
+      const pressedAhead = !god && player.x >= hi - 0.5;
+      if ((pressedBack || pressedAhead) && !f.lockSaid) {
+        f.lockSaid = true;
+        addFloater('ДВЕРЬ ЗАПЕРТА · ОН ЖДЁТ', player.x, player.y - 62, '#ffb84d');
+        A.sfx('deny');
+      }
+      f.locked = !god;
+      f.lockLo = lo;
+      f.lockHi = hi;
+    }
+    // The walls are rebuilt every frame while the fight lasts, so they survive
+    // the camera and the physics: they are a rule, not a sprite.
 
     // The tail: standing still and shooting both count as noise, but the clock
     // is slow enough that a careful runner never sees him twice.
@@ -2174,10 +2223,26 @@
     // A boss fight frames the stage, not the runner: follow the fight's camera
     // mark so the wall and the whole arena stay on screen while he dashes at
     // you. Outside a fight the camera is the usual over-the-shoulder chase.
-    if (agentFight && agentFight.camX != null) {
+    // ...but only while he is IN the room. Parking the camera on the arena while
+    // the runner walks out of it is how he ended up off the screen with a boss
+    // fight still running: the frame stayed on the stage, he did not. The lock
+    // keeps a player inside; in god mode he can leave, and then the camera has
+    // to come with him.
+    if (agentFight && agentFight.camX != null &&
+        p.x > agentFight.from - 40 && p.x < agentFight.to + 40) {
       const fovX = Math.max(0, Math.min(level.width * TILE - viewW, agentFight.camX - viewW * 0.5));
       targetX = targetX * 0.25 + fovX * 0.75;
     }
+    // Whatever framed what: the runner is on the screen. A lock keeps a player
+    // inside the room, but god mode walks out, and the stage framing then held
+    // the camera on an empty arena while the runner ran a screen and a half
+    // away. This is the one rule the camera is never allowed to break.
+    const followX = Math.max(0, Math.min(level.width * TILE - viewW, p.x - viewW * 0.38 + lookAhead));
+    const safeL = p.x - viewW * 0.9;
+    const safeR = p.x - viewW * 0.1;
+    if (targetX < safeL) targetX = safeL;
+    if (targetX > safeR) targetX = Math.max(followX, safeR);
+    targetX = Math.max(0, Math.min(level.width * TILE - viewW, targetX));
     camera.x += (targetX - camera.x) * Math.min(1, dt * 5.5);
     // Where the runner sits on the screen, as a fraction of its height. In
     // portrait he is a little above the middle and the road fills the rest; in
@@ -3663,9 +3728,7 @@
   // The wall of code: the visual half of the rule that keeps the fight a fight.
   // Five columns of falling glyphs, scrolling at different speeds -- a buffer he
   // refuses to flush, not a fence.
-  function drawArenaWall() {
-    if (!agentFight || god) return;
-    const wx = agentFight.to - 18;
+  function drawCodeColumn(wx) {
     if (wx < camera.x - 60 || wx > camera.x + viewW + 60) return;
     const bottom = (level.groundRow - 1) * TILE;
     const top = bottom - 6.4 * TILE;
@@ -3680,10 +3743,15 @@
     // at a glance, without becoming a fence that hides the man behind it.
     const gr = ctx.createLinearGradient(bot.x - w, 0, bot.x + w, 0);
     gr.addColorStop(0, 'rgba(255,184,77,0)');
-    gr.addColorStop(0.5, 'rgba(255,184,77,0.10)');
+    gr.addColorStop(0.5, 'rgba(255,184,77,0.16)');
     gr.addColorStop(1, 'rgba(255,184,77,0)');
     ctx.fillStyle = gr;
     ctx.fillRect(bot.x - w, tp.y, w * 2, h);
+    // Two bright rails down the middle of the field: at a glance the wall is a
+    // gate with posts, not a patch of brighter rain.
+    ctx.fillStyle = 'rgba(255,196,96,0.20)';
+    ctx.fillRect(bot.x - w * 0.5, tp.y, 1.4 * scale, h);
+    ctx.fillRect(bot.x + w * 0.5, tp.y, 1.4 * scale, h);
     for (let c = 0; c < 11; c++) {
       const fx = (c / 10) * 2 - 1;
       const cx = bot.x + fx * w * 0.86;
@@ -3700,7 +3768,48 @@
         ctx.fillRect(cx - gw * 0.5, y, gw, gh);
       }
     }
+    // The bottom of the column is a threshold, not a fade: two bright feet on
+    // the road plus a warning strip, so the lane the player is stopped in looks
+    // like the place he is stopped.
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.55 + 0.45 * Math.sin(time * 3.2);
+    ctx.fillStyle = 'rgba(255,184,77,' + (0.5 * pulse).toFixed(3) + ')';
+    ctx.fillRect(bot.x - w * 0.7, bot.y - 3 * scale, w * 1.4, 3 * scale);
+    ctx.beginPath();
+    ctx.arc(bot.x, bot.y - 1.5 * scale, 10 * scale, 0, Math.PI * 2);
+    const pool = ctx.createRadialGradient(bot.x, bot.y - 1.5 * scale, 1, bot.x, bot.y - 1.5 * scale, 10 * scale);
+    pool.addColorStop(0, 'rgba(255,196,96,' + (0.35 * pulse).toFixed(3) + ')');
+    pool.addColorStop(1, 'rgba(255,196,96,0)');
+    ctx.fillStyle = pool;
+    ctx.fill();
+    // A header beam across the top: the columns end somewhere, and an end you
+    // cannot see reads as scenery instead of as a wall.
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(255,184,77,' + (0.35 + 0.2 * pulse).toFixed(3) + ')';
+    ctx.fillRect(bot.x - w, tp.y - 2, w * 2, 2 * scale);
+    // A small stencil on the column itself: the wall is a lock and it says so.
+    if (h > 120) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.save();
+      ctx.translate(bot.x, tp.y + h * 0.5);
+      ctx.rotate(-Math.PI / 2);
+      ctx.font = '800 ' + Math.round(8 * scale) + 'px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255,214,140,' + (0.55 + 0.25 * pulse).toFixed(3) + ')';
+      ctx.fillText('LOCK · ЖДИ', 0, 0);
+      ctx.restore();
+    }
     ctx.restore();
+  }
+
+  // The two walls of the arena. Before this there was only the far one, and the
+  // fight could be walked out of backwards; the entrance is a wall while he is
+  // alive, exactly like the exit.
+  function drawArenaWall() {
+    if (!agentFight || god) return;
+    drawCodeColumn(agentFight.lockLo != null ? agentFight.lockLo : agentFight.from + LOCK_EDGE);
+    drawCodeColumn(agentFight.lockHi != null ? agentFight.lockHi : agentFight.to - LOCK_EDGE);
   }
 
   function drawCameo() {
@@ -4509,6 +4618,37 @@
       text(sec.air || sec.name, cw / 2, ch * 0.19 + 31, 9, '#9ce6b8', 'center', 700);
       ctx.restore();
     }
+    // The duel, in the one place a player already looks for state: the top of the
+    // screen. A boss fight used to be announced only by a floating name next to
+    // his body, which scrolls away the moment he dashes -- so "he arrived" and
+    // "why can I not move on" had no shared answer on screen.
+    const showDuel = agentFight && agentFight.agent && agentFight.agent.alive &&
+      (!god || (player.x > agentFight.from - 40 && player.x < agentFight.to + 40));
+    if (showDuel) {
+      const ag = agentFight.agent;
+      const bw = Math.min(cw * 0.46, compact ? 260 : 340);
+      const by = top + 4;
+      const bx = cw / 2 - bw / 2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(3,8,5,0.82)';
+      ctx.strokeStyle = 'rgba(255,184,77,0.55)';
+      ctx.lineWidth = 1.1;
+      roundRect(bx, by, bw, compact ? 26 : 32, 4);
+      ctx.fill();
+      ctx.stroke();
+      const label = ag.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
+      text(label, bx + 8, by + (compact ? 9 : 11), compact ? 8 : 9, '#ffb84d', 'left', 800);
+      text(god ? 'ЛОК СНЯТ · GOD' : 'ДВЕРЬ ЗАПЕРТА', bx + bw - 8, by + (compact ? 9 : 11),
+        compact ? 7 : 8, god ? '#39ff88' : '#cfe9d8', 'right', 700);
+      const frac = Math.max(0, ag.hp / ag.maxHp);
+      ctx.fillStyle = 'rgba(255,184,77,0.14)';
+      ctx.fillRect(bx + 8, by + (compact ? 17 : 20), bw - 16, compact ? 5 : 6);
+      ctx.fillStyle = ag.state === 'recover' ? '#ffe2a8' : '#ffb84d';
+      ctx.shadowColor = '#ffb84d';
+      ctx.shadowBlur = 8;
+      ctx.fillRect(bx + 8, by + (compact ? 17 : 20), (bw - 16) * frac, compact ? 5 : 6);
+      ctx.restore();
+    }
     // Tiny scrolling ASCII uplink line under the track name.
     const uplink = '[' + asciiLine(Math.floor(time * 2) + (track.index + 1) * 31, 8) + '] NODE-' + String(currentSector().id).toUpperCase() + ' :: LINK OK';
     text(uplink, cw - pad, top + 90, 8, 'rgba(57,255,136,0.6)', 'right', 400);
@@ -4633,7 +4773,10 @@
     // to the middle of the screen, so the label drops below it instead of
     // colliding with the HP bar and the track name.
     const wideHud = cw >= 640 && !compact;
-    const statusY = compact ? 0 : top + (wideHud ? 20 : 156);
+    // The line lives under the dial banner when there is one, or it prints over
+    // it: "ДВЕРЬ ЗАПЕРТА" and "SHIFT+↓ — УКЛОНЕНИЕ" sharing a row read as one
+    // broken sentence.
+    const statusY = compact ? 0 : top + (wideHud ? (agentFight ? 44 : 20) : 156);
     if (compact) return;
     if (player.matrix) {
       text('◉ ЦИФРОВОЙ ФОКУС · 0.30×', cw / 2, statusY, wideHud ? 14 : 12, '#63f5d2', 'center', 900);
