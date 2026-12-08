@@ -110,6 +110,41 @@ SHEETS = [
         'gain': 1.45,
     },
     {
+        'name': 'shell',
+        'raw': 'assets/sheet-shells-raw.png',
+        # Not an enemy either: the shotgun's own ammunition. The ammo pickup drew
+        # a steel box with SCREWS on the lid (an earlier canister, redrawn with a
+        # hex-head detail), which the player read -- correctly -- as hardware, not
+        # as shells. Rounds for a shotgun have to look like shotgun rounds: a red
+        # hull with a brass base. Four poses, all standing on the ground line:
+        # live shell, spent/olive shell, the carton, and a belt strip.
+        # The live red hull with a brass base. One round reads as "a round" at
+        # pickup size; the open carton in the same master did not -- scaled down
+        # its lid became a mushroom and the six shells inside blurred into red
+        # dots, which is the same failure the old steel box had. The spent olive
+        # hull stays in the master, unshipped: loot never shows a dud.
+        'slices': [(108, 398)],
+        'frames': 1,
+        'out': 'assets/shell.png',
+        'cell': 96,
+        'anchor': 'ground',
+        'gain': 1.45,
+    },
+    {
+        'name': 'shell-belt',
+        'raw': 'assets/sheet-shells-raw.png',
+        # The same rounds on a belt strip, for the sectors where a belt reads
+        # better than a single hull. Its own sheet because the strip is 2:1
+        # landscape: packed into a square cell with the hull it would have been
+        # scaled down to a sliver.
+        'slices': [(1104, 1722)],
+        'frames': 1,
+        'out': 'assets/shell-belt.png',
+        'cell': (200, 96),
+        'anchor': 'ground',
+        'gain': 1.45,
+    },
+    {
         'name': 'pod',
         'raw': 'assets/sheet-pod-raw.png',
         # Not an enemy either: the checkpoint. Until now it was a thin green line
@@ -326,9 +361,15 @@ def bbox(im):
     return im.getbbox()
 
 
-def cut(im, bounds, count=4):
-    """Split on the given x edges; a 4th edge is the image width."""
+def cut(im, bounds, count=4, slices=None):
+    """Split on the given x edges; a 4th edge is the image width.
+
+    `slices` is the explicit form, for a row whose wanted panels are not next to
+    each other: a list of (x0, x1) pairs, one per frame.
+    """
     w, h = im.size
+    if slices:
+        return [im.crop((max(0, a), 0, min(w, b), h)) for a, b in slices]
     edges = list(bounds)
     if len(edges) < 4:
         edges = edges + [w]
@@ -381,7 +422,7 @@ def pack(frames, cell, anchor):
 
 def process(spec):
     raw = Image.open(spec['raw'])
-    cut_frames = cut(raw, spec['bounds'], spec.get('frames', 4))
+    cut_frames = cut(raw, spec.get('bounds'), spec.get('frames', 4), spec.get('slices'))
     frames = []
     for f in cut_frames:
         f = key_white(f)

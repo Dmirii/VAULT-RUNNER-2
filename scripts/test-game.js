@@ -418,6 +418,36 @@ function main() {
   game.tick(1 / 60);
   assert(p.hp < hpBefore || game.state() === 'gameover', 'contact damages player');
 
+  // A checkpoint is a machine that stands on the road. The record's y is the
+  // authored lane, and at the first machine that lane is a ledge above the road:
+  // drawing from it hung the capsule in the air with its base plate floating, and
+  // the runner walked through it. Every machine must sit its base on the floor
+  // under its own column -- which is the TOP of the ground block, not the first
+  // solid pixel found scanning down from the sky (that is a ceiling).
+  {
+    const solidAtTile = (tx, ty) => {
+      const t = level.tiles[ty * level.width + tx];
+      return t === 1 || t === 2 || t === 4 || t === 5;
+    };
+    for (const c of game.level().checkpoints) {
+      const tx = Math.floor(c.x / 48);
+      const feet = game.player().h / 2;
+      // where the player would stand: feet on the floor
+      const p = game.player();
+      p.x = c.x;
+      p.y = (10 * 48) - feet;
+      p.vy = 0;
+      p.invuln = 1e9;
+      game.tick(1 / 60);
+      const standingY = p.y + feet;
+      assert(solidAtTile(tx, Math.floor((standingY + 2) / 48)),
+        'the checkpoint at ' + Math.round(c.x) + ' has solid road under it');
+      assert.strictEqual(Math.round(c.floorY), Math.round(standingY),
+        'the checkpoint at ' + Math.round(c.x) + ' stands on the road the runner walks on (' +
+        c.floorY + ' vs ' + standingY + ')');
+    }
+  }
+
   // Checkpoint activation.
   game.start();
   const cp = game.level().checkpoints[0];
@@ -516,6 +546,18 @@ function main() {
     assert.strictEqual(art.propReady('ammo'), false, 'the canister reports not-ready headless');
     assert.strictEqual(art.drawProp({}, 'ammo', 0, 0, 0, 30, 1), false, 'drawProp refuses when undecoded');
     assert.strictEqual(art.drawProp({}, 'nope', 0, 0, 0, 30, 1), false, 'unknown prop is not drawn');
+    // Shells are what the shotgun eats, and they have to look like shells: two
+    // cells on one ground line, a single hull and a belt strip, chosen by sector
+    // the way money is. The old pickup was a steel box with screws on the lid.
+    const shellSheet = art.PROP_SHEETS.shell;
+    const beltSheet = art.PROP_SHEETS['shell-belt'];
+    assert(shellSheet && beltSheet, 'the shotgun ammo has its own sheets');
+    assert(/^assets\/shell\.png\?v=[0-9a-f]{8}$/.test(shellSheet.src), 'the shell sheet has a hashed URL');
+    assert(/^assets\/shell-belt\.png\?v=[0-9a-f]{8}$/.test(beltSheet.src), 'the belt sheet has a hashed URL');
+    assert(shellSheet.ground > 0.9 && beltSheet.ground > 0.9, 'the rounds stand on a ground line');
+    assert(beltSheet.cell > beltSheet.ch, 'the belt cell is landscape, not a square');
+    assert.strictEqual(art.drawProp({}, 'shell', 0, 0, 0, 30, 1), false, 'shell art refuses when undecoded');
+    assert.strictEqual(art.drawProp({}, 'shell-belt', 0, 0, 0, 30, 1), false, 'belt art refuses when undecoded');
     // The boat the run ends on is a prop too, and its cell is WIDER than it is
     // tall (420 x 176): a square cell would either shrink the plate to a sliver
     // or keep a margin big enough to look like a bug. The height is what the
