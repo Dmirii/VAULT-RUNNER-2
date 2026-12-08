@@ -5383,7 +5383,9 @@
     text(sector.name, cw - pad, top + 28, 10, '#76a686', 'right', 700);
     // The track button and the checkpoint counter share the right column, so
     // the counter has to sit below the button instead of under it.
-    text('ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1), cw - pad, top + 76, 9, '#5f8a70', 'right', 700);
+    text('УЧАСТОК ' + (levelIndex + 1) + '/' + W.LEVELS +
+      ' · ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1),
+      cw - pad, top + 76, 9, '#5f8a70', 'right', 700);
 
     // The boat: a schedule, not a boss bar. It goes red for the last stretch.
     if (boat && boat.left > 0) {
