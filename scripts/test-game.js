@@ -506,9 +506,9 @@ function main() {
     assert(pp.hp === 3, 'checkpoint heals');
   }
 
-  // Finish line. Arriving with the boat clock running and a spare body in hand
-  // opens the finale choice first -- so the plain "finish completes level" case
-  // is the one where no spare body is left. Everything else here is unchanged.
+  // Finish line. Arriving with the boat clock running opens the LOADING first:
+  // the boat takes a runner, a pistol and a med kit, and everything else stays on
+  // the quay. The plain "finish completes level" case is the one with no boat left.
   // The port is at the end of the LAST level: levels 1 and 2 end in a yard.
   {
     game.start();
@@ -534,8 +534,8 @@ function main() {
   game.player().x = game.level().finishX + 10;
   game.matrixOn();
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'fork', 'the port asks first when a body is in hand');
-  game.resolveFork('burn');
+  assert.strictEqual(game.state(), 'loadout', 'the port stops for the loading');
+  game.loadUp();
   assert.strictEqual(game.state(), 'won', 'finish completes level');
   if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);   // hand the run back clean
   assert(game.score() > 0, 'win adds score');
@@ -1233,7 +1233,7 @@ function main() {
     assert.strictEqual(o.sfx, true, 'sound is back on');
     assert.strictEqual(g2.state(), 'menu', 'a refresh lands on the menu, not mid-run');
     assert.strictEqual(g2.boat(), null, 'no boat clock survives the refresh');
-    assert.strictEqual(g2.fork(), null, 'no fork survives the refresh');
+    assert.strictEqual(g2.loadout(), null, 'no loading scene survives the refresh');
     assert.strictEqual(g2.tail(), 0, 'the tail is empty');
 
     // the back/forward cache restores the page without a reload: same rule
@@ -1367,9 +1367,10 @@ function main() {
   for (const ch of 'iddqd') game.typeWord(ch);
   assert.strictEqual(game.god(), false, 'and it is off again');
 
-  // --- the choice ---------------------------------------------------------
-  // At the lift, with a spare body and the boat still there, the game stops and
-  // asks. Both answers end the chapter; they just end it differently.
+  // --- the loading --------------------------------------------------------
+  // At the cabin, with the boat still there, the game stops and shows the
+  // manifest: two rows go aboard, the rest stays. There is no question and no way
+  // to trade a body for a seat -- the seat is his, the pile is the price.
   const reachLift = () => {
     // The lift is the end of the LAST level: every earlier road ends in a yard.
     const p = toFinal(game, sandbox);
@@ -1382,20 +1383,52 @@ function main() {
     return p;
   };
   reachLift();
-  assert.strictEqual(game.state(), 'fork', 'the lift asks the question');
-  assert(game.fork(), 'the fork is recorded');
-  const livesAtFork = game.lives();
-  game.resolveFork('give');
-  assert.strictEqual(game.state(), 'won', 'giving the echo still ends the chapter');
-  assert.strictEqual(game.lives(), livesAtFork - 1, 'giving spends the spare body');
-  assert.strictEqual(game.fork().chosen, 'give', 'the choice is remembered');
-
+  assert.strictEqual(game.state(), 'loadout', 'the loading scene opens at the cabin');
+  const scene = game.loadout();
+  assert(scene && scene.rows.length === 5, 'the manifest lists what fits and what does not');
+  const aboard = scene.rows.filter(r => r.take).map(r => r.name);
+  // the rows come from the sandbox realm, so the comparison is by value
+  assert.strictEqual(aboard.join(','), 'ПИСТОЛЕТ,АПТЕЧКА', 'only the pistol and the med kit go aboard');
+  const left = scene.rows.filter(r => !r.take).map(r => r.id);
+  assert.strictEqual(left.join(','), 'bodies,credits,loot',
+    'the bodies, the money and the loot stay on the quay');
+  // The clock keeps running behind the panel: this is a schedule, not a pause.
+  // God mode freezes the departure on the pier by design, so the clock is read in
+  // a run of its own, without it -- the way a player meets the boat.
+  {
+    const g7 = boot().VRGame;
+    const p7 = toFinal(g7, sandbox);
+    if (g7.god()) for (const ch of 'iddqd') g7.typeWord(ch);
+    p7.invuln = 1e9;
+    p7.x = g7.level().finishX - 30 * 48;
+    p7.y = (g7.level().groundRow - 1) * 48;
+    for (let f = 0; f < 4 && !g7.boat(); f++) g7.tick(1 / 60);
+    assert(g7.boat(), 'the last level has a boat');
+    p7.x = g7.level().finishX + 10;
+    p7.y = (g7.level().groundRow - 1) * 48;
+    g7.tick(1 / 60);
+    assert.strictEqual(g7.state(), 'loadout', 'the loading opens without god mode either');
+    const beforeClock = g7.boat().left;
+    for (let f = 0; f < 30; f++) g7.tick(1 / 60);
+    assert(g7.boat().left < beforeClock, 'the boat clock runs behind the manifest');
+    // and it runs OUT behind it: he misses the boat with his bag half packed
+    g7.boat().left = 0.02;
+    for (let f = 0; f < 6 && g7.state() === 'loadout'; f++) g7.tick(1 / 60);
+    assert.strictEqual(g7.state(), 'lost', 'a manifest read too long misses the boat');
+    assert.strictEqual(g7.missedBoat(), true, 'and the miss is recorded');
+  }
   reachLift();
-  const livesAtFork2 = game.lives();
-  game.resolveFork('burn');
-  assert.strictEqual(game.state(), 'won', 'burning it also ends the chapter');
-  assert.strictEqual(game.lives(), 0, 'burning spends every body');
-  assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
+
+  const livesAtCabin = game.lives();
+  const creditsAtCabin = game.credits();
+  game.loadUp();
+  assert.strictEqual(game.state(), 'won', 'boarding ends the chapter');
+  assert.strictEqual(game.lives(), 0, 'the spare bodies stay on the quay');
+  assert.strictEqual(game.credits(), 0, 'and so does the money');
+  assert.strictEqual(game.player().weapon, 'blaster', 'the road gun does not come along');
+  const done = game.loadout() && game.loadout().done;
+  assert(done && done.bodies === livesAtCabin, 'the win screen remembers how many bodies were left');
+  assert(done && done.credits === creditsAtCabin, 'and how much money');
 
   // --- loot is illustrated ---------------------------------------------------
   // Everything the player can touch is drawn like the hero and the machines.

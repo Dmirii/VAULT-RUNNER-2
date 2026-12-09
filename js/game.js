@@ -117,7 +117,12 @@
   const BOAT_SECONDS = 90;     // countdown once the finale starts
   const CHASE_SECONDS = 25;    // last stretch: the deck gives way behind you
   let boat = null;             // {left, started, collapsed}
-  let fork = null;             // the one choice in the game
+  // The finale is a LOADING, not a question. The boat has room for a runner, a
+  // pistol and a med kit; everything else -- the spare bodies in the cold store,
+  // the credits, the guns he found on the road -- stays on the quay. There is no
+  // button that trades a body for a seat any more: the seat is his, and the pile
+  // on the pier is what he pays for it.
+  let loadout = null;          // the loading scene, while it is open
   let missedBoat = false;
   // --- god mode ------------------------------------------------------------
   // Typed, not pressed: "iddqd" anywhere in the run. It exists so the author
@@ -732,7 +737,7 @@
     agentFight = null;
     pursuit = null;
     boat = null;
-    fork = null;
+    loadout = null;
     missedBoat = false;
     newBest = false;
     levelTime = 0;
@@ -812,7 +817,7 @@
     levelTotal += levelTime;
     levelTime = 0;
     boat = null;
-    fork = null;
+    loadout = null;
     agentFight = null;
     pursuit = null;
     A.setTrack(levelIndex, true);
@@ -836,7 +841,7 @@
   }
 
   function togglePause() {
-    if (state === 'fork') return;   // the choice is not pausable
+    if (state === 'loadout') return;   // the loading is not pausable
     if (state === 'playing') {
       state = 'paused';
       if (player && player.matrix) matrixOff();
@@ -853,9 +858,14 @@
   // --- the boat -------------------------------------------------------------
   // Three ways the finale can end, and only one of them is a fight.
   function boardBoat() {
-    if (state !== 'playing') return;
+    // Reachable from the loading scene as well as from a run where there was
+    // nothing to leave behind, so it accepts both.
+    if (state !== 'playing' && state !== 'loadout') return;
     state = 'won';
     if (player.matrix) matrixOff();
+    // The med kit is one of the two things that fit, so it does what a med kit
+    // does: he arrives patched up, not on his last hit point.
+    player.hp = Math.min(player.maxHp, player.hp + 1);
     // A boat you caught is worth more than a boat that waited: the countdown
     // that is left on the clock is the margin you brought.
     score += 5000 + Math.floor((boat ? boat.left : 0) * 40) + player.hp * 500;
@@ -865,7 +875,9 @@
   }
 
   function missBoat() {
-    if (state !== 'playing') return;
+    // Reachable from the loading scene too: the boat does not wait for a man to
+    // finish packing.
+    if (state !== 'playing' && state !== 'loadout') return;
     missedBoat = true;
     if (player.matrix) matrixOff();
     if (score > best) { best = score; saveBest(best); newBest = !god; }
@@ -874,43 +886,56 @@
     A.gameOver();
   }
 
-  // The choice only exists at the lift door, with a spare body and a boat still
-  // at the pier: it is a decision about a body, not a prompt on the last tiles.
-  function liftReady() {
-    return player.x > level.finishX - 6 * TILE;
+  // What the boat will take, and what it will not. The list is the SCENE, not a
+  // menu: the panel shows the real numbers of this run, and the tap that closes
+  // it is the moment he leaves them behind.
+  function loadoutRows() {
+    const rows = [
+      { id: 'pistol', take: true, name: 'ПИСТОЛЕТ', note: 'в кобуре, на поясе' },
+      { id: 'medkit', take: true, name: 'АПТЕЧКА', note: '+1 HP' + (player.maxHp > 3 ? ' · потолок ' + player.maxHp : '') },
+      { id: 'bodies', take: false, name: 'ЗАПАСНЫЕ ТЕЛА', note: echoes > 0 ? echoes + ' шт · холодный склад порта' : 'ни одного' }
+    ];
+    // The blaster IS the pistol, so it does not get a second row of its own: a
+    // manifest that lists the sidearm twice reads as a mistake. Only a gun he
+    // FOUND on the road is something the boat refuses.
+    if (player.weapon === 'shotgun' || player.weapon === 'rail') {
+      rows.push({
+        id: 'weapon',
+        take: false,
+        name: player.weapon === 'shotgun' ? 'ДРОБОВИК «КУВАЛДА»' : 'РЕЛЬСА «ИГЛА»',
+        note: 'ствол с дороги остаётся'
+      });
+    }
+    rows.push(
+      { id: 'credits', take: false, name: '₵ ' + coins, note: 'кредиты на причале' },
+      { id: 'loot', take: false, name: 'СОБРАНО ' + taken, note: 'всё, что он подобрал' }
+    );
+    return rows;
   }
 
-  // The one choice in the game: a spare body, or the cabin.
-  function openFork() {
-    if (fork || state !== 'playing') return;
-    state = 'fork';
+  function openLoadout() {
+    if (loadout || state !== 'playing') return false;
+    state = 'loadout';
     if (player && player.matrix) matrixOff();
-    fork = { chosen: null };
+    loadout = { t: 0, rows: loadoutRows(), total: echoes };
     A.suspend();
+    A.checkpoint();
+    return true;
   }
 
-  function resolveFork(choice) {
-    if (!fork) return false;
-    fork.chosen = choice;
+  // Board. The seat is his; the pile stays. What the boat takes is written on the
+  // win screen, so the player can read what he gave up for it.
+  function loadUp() {
+    if (!loadout) return false;
+    const paid = { bodies: echoes, credits: coins, weapon: player.weapon, loot: taken };
+    echoes = 0;
+    coins = 0;
+    player.weapon = 'blaster';
+    player.ammo = 0;
+    loadout = { t: 0, rows: loadoutRows(), total: 0, done: paid };
     A.resume();
     A.setGameState(true);
-    if (choice === 'give') {
-      // He takes a body and leaves the port to you. The run ends here, but the
-      // port is yours -- and that is the point.
-      echoes = Math.max(0, echoes - 1);
-      say('agentWin');
-      state = 'won';
-      score += 4000;
-      if (score > best) { best = score; saveBest(best); newBest = !god; }
-      A.win();
-      return true;
-    }
-    // Burn it: the cabin is yours, the body is not.
-    echoes = 0;
-    state = 'won';
-    score += 5000 + player.hp * 500;
-    if (score > best) { best = score; saveBest(best); newBest = !god; }
-    A.win();
+    boardBoat();
     return true;
   }
 
@@ -1888,7 +1913,8 @@
   function update(dt) {
     time += dt;
     // The shop is a mode, not an overlay: the world holds while you count your
-    // money, exactly like the fork does. It cannot be opened mid-air or mid-fight.
+    // money, exactly like the boat loading does. It cannot be opened mid-air or
+    // mid-fight.
     if (shop) { shop.t += dt; return; }
     // The yard at the end of a level holds the world the same way: the level is
     // over, and the only thing left to do is spend or leave.
@@ -1898,8 +1924,21 @@
     // Ambient weather is part of the time-slow read: rain, dust and fog nearly
     // stop while the runner stays responsive.
     ambientTime += dt * (1 - 0.94 * Math.min(1, focusFx));
-    // A choice is not a pause: the boat keeps ticking behind the panel.
-    if (state === 'fork') return;
+    // The loading is not a pause of the SCHEDULE: the boat keeps ticking behind
+    // the panel, exactly as it did when this was a question with two answers.
+    // The clock lives further down this function, so the scene is a state the
+    // boat block still sees -- it is the RUNNER and the world that hold, not the
+    // timetable. If the clock runs out while he is reading the manifest, he has
+    // missed the boat with his bag half packed, and that is the point of it.
+    if (state === 'loadout') {
+      if (loadout) loadout.t += dt;
+      // the timetable, and only the timetable
+      if (boat && boat.left > 0) {
+        if (!god) boat.left = Math.max(0, boat.left - dt);
+        if (boat.left <= 0) missBoat();
+      }
+      return;
+    }
     if (state !== 'playing') return;
     levelTime += dt;
     if (legendTime < LEGEND_SECONDS) legendTime += dt;
@@ -2275,7 +2314,7 @@
     if (boat && boat.left > 0) {
       // A walkthrough needs the ending, and the ending is a clock. God mode
       // freezes the departure on the pier instead of sailing without you: the
-      // chase, the deck and the fork all stay, only the "too late" branch goes.
+      // chase, the deck and the loading all stay, only the "too late" branch goes.
       const boatDt = god ? 0 : dt;
       boat.left = Math.max(0, boat.left - boatDt);
       if (!boat.announced && boat.left < CHASE_SECONDS) {
@@ -2309,9 +2348,9 @@
         openUpgrade();
         return;
       }
-      // The one choice in the game: he is at the cabin, the boat is still there,
-      // and you have a spare body. Give it, or burn it.
-      if (echoes > 0 && boat && boat.left > 0 && liftReady()) { openFork(); return; }
+      // At the cabin, with the boat still there, the run stops for the loading:
+      // the boat has room for the runner and almost nothing else.
+      if (boat && boat.left > 0 && !loadout && openLoadout()) return;
       if (boat && boat.left > 0) boardBoat();
       else completeLevel();
     }
@@ -5683,22 +5722,34 @@
   function drawWon() {
     ctx.fillStyle = 'rgba(2,6,4,0.7)';
     ctx.fillRect(0, 0, cw, ch);
-    const w = Math.min(cw - 32, 460);
-    const h = Math.min(ch - 40, 410);
+    const w = Math.min(cw - 32, 480);
+    const h = Math.min(ch - 40, 430);
     const x = (cw - w) / 2;
     const y = (ch - h) / 2;
     panel(x, y, w, h);
     const cx = cw / 2;
-    const gave = fork && fork.chosen === 'give';
-    text(gave ? 'ПОРТ ТВОЙ' : 'НА БОРТУ', cx, y + h * 0.14, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
-    if (gave) text('тело ушло вместе с ним', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
-    else text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
-    text(String(score), cx, y + h * 0.3, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
-    text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.41, 12, '#9ce6b8', 'center', 700);
-    text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.49, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
+    // What he left on the quay. The seat was his; this is the bill for it, and
+    // it is the last thing the run says.
+    const left = loadout && loadout.done ? loadout.done : { bodies: 0, credits: 0, weapon: 'blaster', loot: taken };
+    text('НА БОРТУ', cx, y + h * 0.13, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
+    text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.195, 10, '#76a686', 'center', 700);
+    text('С НИМ: ПИСТОЛЕТ, АПТЕЧКА', cx, y + h * 0.26, 11, '#d7f5e1', 'center', 800);
+    // Only what he actually had: a list of zeroes is not a bill.
+    const gave = [];
+    if (left.bodies > 0) gave.push('ТЕЛА ' + left.bodies);
+    if (left.credits > 0) gave.push('₵ ' + left.credits);
+    if (left.weapon && left.weapon !== 'blaster') {
+      gave.push(left.weapon === 'shotgun' ? 'ДРОБОВИК' : 'РЕЛЬСА');
+    }
+    if (left.loot > 0) gave.push('ЛУТ ' + left.loot);
+    text('ОСТАЛОСЬ НА ПРИЧАЛЕ:', cx, y + h * 0.325, 9, '#76a686', 'center', 700);
+    text(gave.length ? gave.join(' · ') : 'НИЧЕГО, КРОМЕ ДОРОГИ', cx, y + h * 0.365, 10, '#9ce6b8', 'center', 600);
+    text(String(score), cx, y + h * 0.45, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
+    text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.545, 12, '#9ce6b8', 'center', 700);
+    text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.615, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
     const bw = w * 0.68;
-    drawButton('restart', 'ПРОЙТИ СНОВА', cx - bw / 2, y + h * 0.64, bw, Math.max(44, h * 0.12), true);
-    drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.82, bw, Math.max(36, h * 0.09), false);
+    drawButton('restart', 'ПРОЙТИ СНОВА', cx - bw / 2, y + h * 0.71, bw, Math.max(44, h * 0.12), true);
+    drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.855, bw, Math.max(36, h * 0.09), false);
   }
 
   // The boat left. This is not "you died": the run happened, the score counts,
@@ -5817,26 +5868,49 @@
     text('1–3 — купить · E / ENTER — ехать', cx, y + h - 16, 9, '#76a686', 'center', 700);
   }
 
-  function drawFork() {
-    ctx.fillStyle = 'rgba(2,6,4,0.78)';
+  // The loading. Not a question and not a menu: a manifest of what fits and what
+  // does not. Two rows are in the boat, four stay on the quay, and the one button
+  // is the moment he steps aboard. The live numbers are the run's own, so the
+  // scene says what this particular run is giving up.
+  function drawLoadout() {
+    if (!loadout) return;
+    ctx.fillStyle = 'rgba(2,6,4,0.8)';
     ctx.fillRect(0, 0, cw, ch);
-    const w = Math.min(cw - 32, 520);
-    const h = Math.min(ch - 40, 400);
+    const w = Math.min(cw - 26, 540);
+    const rowH = 40;
+    const rows = loadout.rows || [];
+    // The panel is exactly as tall as the manifest: rows, the button, its one
+    // line of help. It used to leave a third of the panel empty at the bottom.
+    const h = Math.min(ch - 20, 82 + rowH * rows.length + 8 + 40 + 30);
     const x = (cw - w) / 2;
     const y = (ch - h) / 2;
-    panel(x, y, w, h);
     const cx = cw / 2;
-    text('ОН У ЛЮКА', cx, y + h * 0.1, Math.min(22, w * 0.05), '#ffb84d', 'center', 900);
-    text('Катер ещё здесь. У тебя есть запасное тело.', cx, y + h * 0.18, 11, '#d7f5e1', 'center', 700);
-    text('Не жизнь — копия тела из хранилища.', cx, y + h * 0.235, 10, '#9ce6b8', 'center', 700);
-    text('Потратишь её — умрёшь здесь по-настоящему.', cx, y + h * 0.285, 10, '#9ce6b8', 'center', 700);
-    const bw = w * 0.8;
-    const bh = Math.max(50, h * 0.15);
-    drawButton('give', 'ОТДАТЬ ТЕЛО', cx - bw / 2, y + h * 0.4, bw, bh, true);
-    text('он получает тело и уходит · порт твой', cx, y + h * 0.4 + bh + 14, 9, '#76a686', 'center', 700);
-    drawButton('burn', 'СЖЕЧЬ ТЕЛО', cx - bw / 2, y + h * 0.64, bw, bh, false);
-    text('тело сгорит · кабина твоя', cx, y + h * 0.64 + bh + 14, 9, '#76a686', 'center', 700);
-    text('КАТЕР ' + Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + h * 0.92, 10, '#ffb84d', 'center', 800);
+    panel(x, y, w, h);
+    text('НА БОРТУ МЕСТА НА ОДНОГО', cx, y + 26, Math.min(15, w * 0.036), '#ffb84d', 'center', 900);
+    text('«ПРОРЫВ» уходит по расписанию · ' +
+      Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + 46, 9, '#76a686', 'center', 700);
+    text('В ЛОДКУ: ПИСТОЛЕТ, АПТЕЧКА', cx, y + 64, 9, '#39ff88', 'center', 800);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const ry = y + 82 + i * rowH;
+      const col = r.take ? '#39ff88' : '#7a5a3a';
+      ctx.save();
+      ctx.fillStyle = r.take ? 'rgba(10,26,17,0.92)' : 'rgba(14,10,7,0.85)';
+      ctx.strokeStyle = r.take ? 'rgba(57,255,136,0.55)' : 'rgba(120,86,52,0.6)';
+      ctx.lineWidth = 1.3;
+      roundRect(x + 14, ry, w - 28, rowH - 8, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      text(r.take ? '✓' : '✕', x + 30, ry + 16, 12, col, 'left', 900);
+      text(r.name, x + 52, ry + 13, 12, r.take ? '#d7f5e1' : '#c0a184', 'left', 800);
+      text(r.note, x + 52, ry + 26, 8, r.take ? '#76a686' : '#8a6f56', 'left', 600);
+      text(r.take ? 'В ЛОДКУ' : 'НА ПРИЧАЛЕ', x + w - 28, ry + 16, 8, col, 'right', 800);
+    }
+    const bw = w - 48;
+    const by = y + 82 + rowH * rows.length + 8;
+    drawButton('board', 'СТУПИТЬ НА БОРТ', cx - bw / 2, by, bw, Math.max(34, 38), true);
+    text('E / ENTER — отдать лишнее и уйти', cx, by + Math.max(34, 38) + 12, 8, '#76a686', 'center', 700);
   }
 
   function drawPaused() {
@@ -6003,7 +6077,7 @@
     else if (state === 'gameover') drawGameOver();
     else if (state === 'won') drawWon();
     else if (state === 'lost') drawLost();
-    else if (state === 'fork') drawFork();
+    else if (state === 'loadout') drawLoadout();
     if (shop && state === 'playing') drawShop();
     if (upgrade && state === 'playing') drawUpgrade();
     else if (state === 'paused') drawPaused();
@@ -6036,7 +6110,7 @@
     if (id.indexOf('shop:') === 0) { buy(id.slice(5)); return; }
     if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') return;
     A.click();
-    if (id === 'give' || id === 'burn') { resolveFork(id); return; }
+    if (id === 'board') { loadUp(); return; }
     if (id === 'start' || id === 'restart') startGame();
     else if (id === 'resume') togglePause();
     else if (id === 'menu') goMenu();
@@ -6125,6 +6199,12 @@
     // leave, and nothing leaks through to the runner underneath.
     // The yard owns the input the way the dispensary does: numbers buy, E/Enter
     // drive on. Nothing may leak through to a runner standing in a finished level.
+    // The loading owns the input too: it is a scene, not a prompt, and there is
+    // one way out of it.
+    if (state === 'loadout') {
+      if (c === 'KeyE' || c === 'Enter' || c === 'Space') { loadUp(); return; }
+      return;
+    }
     if (upgrade) {
       if (c === 'KeyE' || c === 'Enter') { leaveYard(); return; }
       const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
@@ -6332,8 +6412,13 @@
       credits: function () { return coins; },
       giveCredits: function (n) { coins = Math.max(0, coins + (n | 0)); return coins; },
       startPreamble: startPreamble,
-      fork: function () { return fork; },
-      resolveFork: resolveFork,
+      fork: function () { return loadout; },
+      loadout: function () {
+        return loadout
+          ? { rows: loadout.rows, done: loadout.done || null, t: loadout.t }
+          : null;
+      },
+      loadUp: loadUp,
       missedBoat: function () { return missedBoat; },
       agentStats: function () { return AGENT; },
       // God mode for walkthroughs: the same path the keyboard takes, so a test
