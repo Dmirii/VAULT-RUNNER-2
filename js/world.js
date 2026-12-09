@@ -313,15 +313,28 @@ window.VRWorld = (function () {
         tx += len + 4;
       } else if (r < 0.86) {
         // Low overhang: slide or jump over. It must sit on a clean runway —
-        // never right before a pit, otherwise the jump arc is trapped.
-        let clear = true;
+        // never right before a pit, and never on top of a crate, spike or stair
+        // that would plug the slide lane underneath it. Keep the coin roll
+        // conditioned on groundOk so skipping a blocked overhang does not shift
+        // the rest of the level's random stream.
+        let groundOk = true;
         for (let dx = -3; dx <= 6; dx++) {
-          if (!ground(tx + dx)) { clear = false; break; }
+          if (!ground(tx + dx)) { groundOk = false; break; }
         }
-        if (clear) {
-          set(tx, GROUND_ROW - 2, 5);
-          set(tx + 1, GROUND_ROW - 2, 5);
-          if (rnd() < 0.6) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+        let laneOk = groundOk;
+        for (let dx = -1; laneOk && dx <= 2; dx++) {
+          if (get(tx + dx, GROUND_ROW - 1) !== 0 || get(tx + dx, GROUND_ROW - 2) !== 0) {
+            laneOk = false;
+            break;
+          }
+        }
+        if (groundOk) {
+          const dropCoin = rnd() < 0.6;
+          if (laneOk) {
+            set(tx, GROUND_ROW - 2, 5);
+            set(tx + 1, GROUND_ROW - 2, 5);
+            if (dropCoin) collectibles.push({ type: 'coin', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, taken: false });
+          }
         }
         tx += 5;
       } else {

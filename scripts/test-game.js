@@ -2373,6 +2373,14 @@ try {
               'seed ' + seed + ' tier ' + tier + ': checkpoint x=' + cp.x + ' sits inside boss arena [' + ax0 + ',' + ax1 + ')');
           }
         }
+        for (let tx = 1; tx < lv.width - 1; tx++) {
+          if (tile(tx, lv.groundRow - 2) === 5) {
+            assert(tile(tx, lv.groundRow - 1) === 0 &&
+              tile(tx - 1, lv.groundRow - 1) === 0 &&
+              tile(tx + 1, lv.groundRow - 1) === 0,
+              'seed ' + seed + ' tier ' + tier + ': overhang at x=' + tx + ' has blocked slide lane');
+          }
+        }
       }
     }
   }
