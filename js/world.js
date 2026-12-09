@@ -847,9 +847,33 @@ window.VRWorld = (function () {
     }
 
     // Intro and control signs.
-    signs.push({ x: 3 * TILE, y: (GROUND_ROW - 3) * TILE, text: '← → / A D — БЕГ' });
-    signs.push({ x: 8 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SPACE / ↑ — ПРЫЖОК ×2' });
-    signs.push({ x: 13 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SHIFT — ЦИФРОВОЙ ФОКУС' });
+    //
+    // They hang at head height over the road, on the level's OWN ground row, not
+    // three rows above it: the roads are built from steps and ledges, and at
+    // GROUND_ROW - 3 a sign is regularly buried under a platform -- on the third
+    // level two of the three were drawn behind solid tiles and read as broken
+    // slabs with a caption sticking out. Three rows up is also two jumps up, which
+    // is not where a player reads "press SPACE".
+    // Each panel goes over ITS OWN piece of road, three rows above whatever
+    // surface is under that column, and if a ledge is in the way it steps up
+    // until it has two clear rows to hang in. A sign buried in concrete reads as
+    // a broken slab, and the third road has platforms exactly at sign height.
+    const signPanel = (tx, text) => {
+      let surface = GROUND_ROW;
+      for (let ty = 0; ty < ROWS; ty++) if (get(tx, ty) !== 0) { surface = ty; break; }
+      let ty = surface - 3;
+      for (let k = 0; k < 8; k++) {
+        const top = ty - 1, bottom = ty;
+        if (get(tx, top) === 0 && get(tx, bottom) === 0 &&
+            get(tx - 1, top) === 0 && get(tx - 1, bottom) === 0 &&
+            get(tx + 1, top) === 0 && get(tx + 1, bottom) === 0) break;
+        ty--;
+      }
+      signs.push({ x: tx * TILE + 8, y: Math.max(30, ty * TILE + TILE * 0.5), text });
+    };
+    signPanel(3, '← → / A D — БЕГ');
+    signPanel(8, 'SPACE / ↑ — ПРЫЖОК ×2');
+    signPanel(13, 'SHIFT — ЦИФРОВОЙ ФОКУС');
 
     // A level knows what it is: its index in the run, how hard it is, what stands
     // at the end of it and whether that end is a shop or the boat.

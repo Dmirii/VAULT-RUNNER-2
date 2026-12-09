@@ -2130,6 +2130,27 @@ try {
       game.tick(1 / 60);
       assert(game.state() === 'playing', 'the spare-body rewind still keeps the run alive');
       assert(game.player().invuln > 0, 'the rewind still grants grace');
+      // ...and the man who caught him is not standing over the pod he rebuilt in.
+      // A rewind that lands the runner on the same copy is a rewind into the same
+      // death: the checkpoint IS where the fight was a moment ago.
+      {
+        const cp = game.level().checkpoints[0];
+        game.player().spawnX = cp.x;
+        game.player().spawnY = cp.y;
+        // a copy right where he will stand, the way a pursuit catches him
+        game.agents().push({
+          type: 'agent', kind: 'copy', x: cp.x + 20, y: cp.y, w: 30, h: 48,
+          hp: 12, maxHp: 12, alive: true, state: 'fight', stateTime: 1, dir: -1
+        });
+        game.player().invuln = 0;
+        game.player().hp = 1;
+        game.bullets().push({ x: game.player().x + 14, y: game.player().y, vx: -420, vy: 0, r: 6, friendly: false, life: 2, color: '#ff4d5a' });
+        game.tick(1 / 60);
+        const camped = game.agents().filter((a) => a.alive && a.type === 'agent');
+        assert.strictEqual(camped.length, 0,
+          'a spare body sends John away: he does not camp the pod he was killed at');
+        assert.strictEqual(game.pursuit(), null, 'the skirmish ends with him');
+      }
       lowest('the spare-body grace', 60);
       // After a fall rescue in god mode.
       if (!game.god()) game.toggleGod();
@@ -2159,6 +2180,35 @@ try {
       lowest('the frame after the location card', 40);
       if (game.god()) game.toggleGod();
       art3.draw = realDraw;
+    }
+  }
+
+  // --- the signs over the road --------------------------------------------
+  // The three control panels are the first thing a new player reads, and each one
+  // must hang in open air over its own piece of the road: a panel buried in a
+  // platform reads as a broken slab with a caption sticking out, and the third
+  // road has steps exactly at the height the panels used to be pinned to.
+  {
+    const VRW6 = sandbox.VRWorld;
+    const solidT = (lv, tx, ty) => {
+      if (ty < 0 || ty >= lv.rows) return false;
+      const t = lv.tiles[ty * lv.width + tx];
+      return t === 1 || t === 2 || t === 4 || t === 5;
+    };
+    for (let tier = 0; tier < VRW6.LEVELS; tier++) {
+      const g6 = boot().VRGame;
+      g6.start();
+      if (!g6.god()) g6.toggleGod();
+      for (let k = 0; k < tier; k++) g6.nextLevel();
+      const lv = g6.level();
+      assert(lv.signs.length >= 3, 'every road opens with the control panels');
+      for (const sign of lv.signs) {
+        const tx = Math.floor(sign.x / 48);
+        const ty = Math.floor((sign.y - 12) / 48);      // the panel's own box
+        assert(!solidT(lv, tx, ty) && !solidT(lv, tx, ty + 1),
+          'the panel "' + sign.text + '" hangs in open air on level ' + (tier + 1) +
+          ' (tile ' + tx + ',' + ty + ')');
+      }
     }
   }
 

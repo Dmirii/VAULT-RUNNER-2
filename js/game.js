@@ -993,6 +993,7 @@
         A.matrix(false);
         camera.x = Math.max(0, player.x - viewW * 0.35);
         openSpawnPod();
+        dismissJohn();
         addFloater('ТЕЛО · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
         burst(player.x, player.y, '#b8ffe0', 30, 300);
         return;
@@ -1150,6 +1151,38 @@
   // The pod the body came back out of, so the lid can stand open for a beat
   // instead of the machine pretending nothing happened. Purely a read: the state
   // decays on its own and touches no gameplay number.
+  // He does not camp the pod. A spare body is a rewind to the checkpoint, and the
+  // checkpoint is where the copy that caught him was standing a moment ago: put
+  // the runner back and leave the copy there and the rewind is a death sentence
+  // -- he rebuilds, lands on the same two hounds and the same man, and the whole
+  // run is spent inside one tile of the level. Every rewind sends him away, and
+  // the arena fight he belongs to ends with him (the wall opens, the road is
+  // his again). Read this next to `respawn()`: the same rule, both doors.
+  function dismissJohn() {
+    let left = false;
+    for (const e of enemies) {
+      if (e.type !== 'agent') continue;
+      if (!e.alive) continue;
+      e.alive = false;
+      left = true;
+      if (e.twin) e.twin.alive = false;
+    }
+    if (pursuit) { pursuit = null; left = true; }
+    if (agentFight) {
+      // The appointment was kept and his HP was the price of it: the road past
+      // the arena is open, and the boss is not standing in it again.
+      agentFight.done = true;
+      if (agentFight.agent) agentFight.agent.alive = false;
+      // ...and the walls come down with him. `agentFight` is what holds the two
+      // code columns up and clamps the runner inside them: leaving it set while
+      // the fight is `done` traps him in an arena with nobody in it.
+      agentFight = null;
+      addFloater('ОН УШЁЛ', player.x, player.y - 70, '#76a686');
+    }
+    if (left) { tail = 0; tailCooldown = 25; }
+    return left;
+  }
+
   function openSpawnPod() {
     if (!level || !level.checkpoints) return;
     let best = null;
@@ -1169,6 +1202,7 @@
     player.vy = 0;
     player.invuln = 1.6;
     openSpawnPod();
+    dismissJohn();
     player.focus = Math.max(player.focus, 45);
     player.matrix = false;
     A.matrix(false);

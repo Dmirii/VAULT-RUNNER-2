@@ -29,6 +29,10 @@ const arg = (name, dflt) => {
 };
 const SHOTS = arg('shots', '');
 const REPORT = arg('report', '');
+// --start 2 walks straight to the third road's opening. The roads are independent
+// (each one is its own level), so checking one road is checking one level; it is
+// not a shortcut through the level, and god mode is still not used.
+const START = Math.max(0, Math.min(2, Number(arg('start', '0')) | 0));
 const VERBOSE = argv.includes('--verbose');
 const MAX_FRAMES = 60 * 60 * 30;      // 30 game-minutes; a run that needs more is stuck
 
@@ -192,8 +196,11 @@ function roadState(lv, p) {
     // and the only way past it is on top of it. The same is true of a ledge two
     // tiles up with a gap under it -- the crawlspace is wide enough for the body
     // and too low for a jump, so walking in is a trap, and the way on is over it.
+    // A wall standing ON the road is a step to climb. A ledge one row higher is
+    // NOT: the gap under it is a full tile and the body is 46 px, so the player
+    // walks under it -- and a bot that jumps at it hits the ceiling and wedges,
+    // which is what happened to him at x=4930 on the first road, twice a run.
     if (solid(lv, col + d, here - 1)) return 'block';
-    if (solid(lv, col + d, here - 2)) return 'block';
   }
   return edgeAhead ? 'edge' : 'road';
 }
@@ -355,6 +362,25 @@ const milestone = (key, text) => {
   log('  · ' + text);
 };
 
+// Is there a corridor of air from his chest to the target's? Same grid, same
+// solidity: rounds stop on walls, and a bot that fires into a wall has stopped
+// fighting without knowing it.
+function lineClear(p, target) {
+  const x0 = p.x, y0 = p.y, x1 = target.x, y1 = target.y || p.y;
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 24));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const tx = Math.floor((x0 + (x1 - x0) * t) / TILE);
+    const ty = Math.floor((y0 + (y1 - y0) * t) / TILE);
+    if (solid(g.level(), tx, ty)) return false;
+  }
+  return true;
+}
+
+// Sorted by how much trouble each one is RIGHT NOW: a thing on his floor and in
+// his face first, a drone a storey up last. Nearest-in-x alone kept him shooting
+// a harmless drone while a walker closed in.
+const urgency = (p, e) => Math.abs(e.x - p.x) + Math.abs((e.y || 0) - p.y) * 1.6;
 const nearestEnemy = (p, reach) => {
   let best = null;
   for (const e of g.enemies()) {
@@ -363,7 +389,7 @@ const nearestEnemy = (p, reach) => {
     if (dx < -80 || dx > reach) continue;
     const dy = (e.y || 0) - p.y;
     if (dy < -260 || dy > 140) continue;
-    if (!best || Math.abs(dx) < Math.abs(best.x - p.x)) best = e;
+    if (!best || urgency(p, e) < urgency(p, best)) best = e;
   }
   return best;
 };
@@ -373,6 +399,10 @@ const nearestEnemy = (p, reach) => {
 // it is editing it.
 function shootAt(p, target) {
   p.dir = target.x >= p.x ? 1 : -1;
+  // A round has to be able to reach it. Walking through a living turret and
+  // firing at a drone two storeys up is how the bot lost the arena at x=7533:
+  // the gun is a straight line, so aim only where the line is clear.
+  if (!lineClear(p, target)) return false;
   // The cooldown is the gun's own clock. (`lastShot` is the record of the last
   // trigger pull, not a "busy" flag -- reading it kept the bot from ever firing
   // twice, which is why it stood there being eaten.)
@@ -493,12 +523,19 @@ async function main() {
   tap('Enter', 'Enter');           // menu → run
   frame();
   if (g.preamble()) { tap('Space', ' '); frame(); }
+  // --start N opens on the Nth road's own beginning. No god mode: the tier switch
+  // is the game's own "next road", and from there the bot plays the level.
+  for (let t = 0; t < START; t++) {
+    g.nextLevel();
+    for (let i = 0; i < 30; i++) frame();
+    if (g.preamble()) { tap('Space', ' '); frame(); }
+  }
 
   let pinned = 0, bestX = 0, jumps = 0, lastTier = -1, why = '';
   let agent = null, agentHp = -1, agentLastHit = 0;
 
   let loopFrames = 0;
-  let lastX = 0, sameX = 0, deepX = 0;
+  let lastX = 0, sameX = 0, deepX = 0, lastPursuit = null;
   for (let frames = 0; frames < MAX_FRAMES; frames++, loopFrames++) {
     tickJump();
     // The game is named after its one defensive move and the first version of
@@ -522,6 +559,9 @@ async function main() {
 
     const p = P();
     const lv = g.level();
+    // A pursuit is a copy that catches him in the open: same fight, no arena.
+    if (g.pursuit() && !lastPursuit) log('  · John has caught up in the open: a skirmish');
+    lastPursuit = g.pursuit();
     if (g.tier() !== lastTier) {
       lastTier = g.tier();
       bestX = p.x; pinned = 0;
@@ -532,7 +572,13 @@ async function main() {
 
     // 1. a duel. John's copy is a wall across the road: face it, keep the rate,
     //    and walk in if the rounds are hitting scenery instead of him.
-    const duel = g.agents().find((a) => a.alive);
+    //
+    //    Not while falling into a shaft, though. The duel branch walks and fires
+    //    and never looks at the ground, and a bot that opens the third road by
+    //    dropping into the spike-capped crawlspace next to the spawn and then
+    //    argues with a copy of itself for two minutes is the bot's bug, not the
+    //    game's: the duel is a place, and a place has a floor.
+    const duel = p.onGround ? g.agents().find((a) => a.alive) : null;
     if (duel) {
       if (duel !== agent) { agent = duel; agentHp = duel.hp; agentLastHit = frames; }
       if (duel.hp < agentHp) { agentHp = duel.hp; agentLastHit = frames; }
@@ -541,11 +587,25 @@ async function main() {
       const stalled = frames - agentLastHit;
       const want = stalled > 40 ? 80 : 200;
       const band = stalled > 40 ? 30 : 110;
-      if (adx > want) { hold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); unhold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); }
+      // Half a minute without a hit is not a duel any more: the rounds are going
+      // somewhere else (a wall between them, a copy that mirrors his feet). A
+      // player would close the distance and put the barrel against the chest, so
+      // that is what he does -- and if THAT fails, the run is honestly stuck
+      // rather than five game-minutes of standing still.
+      // A step between them blocks every round: ammo goes out, the wall eats it,
+      // the copy never loses a point, and the bot stands there for two minutes.
+      // A player steps in or up until the barrel has a line, so that is the move.
+      const clear = lineClear(p, duel);
+      const pointBlank = stalled > 900 || !clear;
+      if (pointBlank) { hold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); unhold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); }
+      else if (adx > want) { hold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); unhold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); }
       else if (adx < want - band) { hold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); unhold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); }
       else { unhold('ArrowRight'); unhold('ArrowLeft'); }
       p.dir = dx >= 0 ? 1 : -1;
-      if (p.fireCooldown <= 0) g.fire();
+      // Up and over when the copy is standing on a step above him; otherwise the
+      // barrel only speaks when the line is clear or the muzzle is on its chest.
+      if (!clear && p.onGround && (duel.y || 0) < p.y - 40) { if (pressJump()) jumps++; }
+      if ((clear || adx < 90) && p.fireCooldown <= 0) g.fire();
       if (VERBOSE && frames % 90 === 0) {
         log('    duel his-hp ' + duel.hp + '/' + duel.maxHp + ' state=' + duel.state +
             ' x=' + Math.round(duel.x) + ' mine=' + Math.round(p.x) + ' bullets=' + g.bullets().length);
@@ -558,7 +618,10 @@ async function main() {
       if (near && p.focus > 25 && !p.dodge) { hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); unhold('ArrowDown'); }
       if (VERBOSE && frames % 30 === 0) {
         log('    duel x=' + Math.round(p.x) + ' dx=' + Math.round(dx) + ' hp=' + p.hp +
-            ' his=' + duel.hp + '/' + duel.maxHp + ' ' + duel.state + ' stalled=' + stalled);
+            ' his=' + duel.hp + '/' + duel.maxHp + ' ' + duel.state + ' stalled=' + stalled +
+            ' y=' + Math.round(p.y) + ' hisY=' + Math.round(duel.y || 0) + ' g=' + (p.onGround ? 1 : 0) +
+            ' cd=' + (p.fireCooldown || 0).toFixed(2) + ' dir=' + p.dir + ' weapon=' + p.weapon +
+            ' ammo=' + p.ammo + ' clear=' + lineClear(p, duel) + ' state=' + S());
       }
       milestone('agent' + lastTier + duel.kind, 'duel: ' + (duel.boss || duel.kind) +
         ' (' + duel.hp + ' hp) at x=' + Math.round(duel.x));
@@ -611,9 +674,15 @@ async function main() {
         // On his own surface, not "within 110 px": a walker one storey below is
         // read as far away and the bot used to walk off the roof to shoot it.
         const sameLevel = Math.abs(dy) < 70 && p.onGround;
-        why = 'target ' + target.type + ' dx=' + Math.round(dx) + ' dy=' + Math.round(dy);
+        why = 'target ' + target.type + ' dx=' + Math.round(dx) + ' dy=' + Math.round(dy) +
+          ' clear=' + lineClear(p, target) + ' held=' + [...held].join(',');
         if (sameLevel && Math.abs(dx) < 240) walkDir(0);
         else walkDir(1);
+        // Standing still to shoot something the rounds cannot reach is how a run
+        // stalls at one tile for a game-hour (the hound at x=1795 looks straight
+        // at him through a step). If the line is blocked, walk: the road is the
+        // only way to get an angle. Stop-and-shoot only pays when the line is clear.
+        if (!lineClear(p, target)) walkDir(1);
         shootAt(p, target);
         if (sameLevel && Math.abs(dx) < 80 && p.focus > 25 && !p.dodge) {
           hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); unhold('ArrowDown');
@@ -674,12 +743,13 @@ async function main() {
     }
 
     frame();
-    if (VERBOSE && (frames % 120 === 0 || (p.x > 6380 && p.x < 6560))) {
-      if (p.x > 6440 && p.x < 6560) {
-        log('    probe y=' + Math.round(p.y) + ' vy=' + Math.round(p.vy) + ' jumps=' + p.jumps +
-            ' pit=' + fallingIntoPit(lv, p) + ' road=' + road + ' col=' + tileCol(p) +
-            ' rows=' + lv.rows + ' g=' + (p.onGround ? 1 : 0));
-      }
+    // A heartbeat, always on: a run that ends at the frame cap has to say where it
+    // spent the time, and the last line of the log is the place it stood.
+    if (frames % 600 === 0) {
+      log('  ... t=' + frames + ' x=' + Math.round(p.x) + ' hp=' + p.hp + ' bodies=' + g.lives() +
+          ' level ' + (g.tier() + 1) + ' why=' + why);
+    }
+    if (VERBOSE && frames % 120 === 0) {
       log('    t=' + frames + ' x=' + Math.round(p.x) + ' y=' + Math.round(p.y) +
           ' vx=' + Math.round(p.vx) + ' g=' + (p.onGround ? 1 : 0) + ' pinned=' + pinned +
           ' road=' + road + ' held=' + [...held].join(',') + ' why=' + why);
