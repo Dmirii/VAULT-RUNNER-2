@@ -1,0 +1,43 @@
+VAULT RUNNER — playthrough
+  build 3.8.0 code 43, 3 levels
+  level 1/3 — СТОРОЖ · boss: СТОРОЖ
+    DAMAGE x=3751 y=285: hp 3→2, bodies 1→1 · near walker@14,176 drone@113,-86
+    DAMAGE x=4398 y=296: hp 2→1, bodies 1→1 · near walker@-131,165 walker@-201,165 walker@255,165
+    DAMAGE x=4272 y=412: hp 1→3, bodies 1→0 · near walker@-4,49 walker@364,49
+    wedged at x=4930 y=457 (road=block, held=ArrowRight,Space) — backing off
+    DAMAGE x=4859 y=457: hp 3→2, bodies 0→0 · near walker@-120,4
+    DAMAGE x=5213 y=457: hp 2→3, bodies 0→0 · near walker@-349,4 walker@269,4 walker@396,4
+    DAMAGE x=6518 y=732: hp 3→2, bodies 0→0 · near nothing
+    DAMAGE x=5213 y=249: hp 2→2, bodies 0→1 · near nothing
+  · duel: warden (26 hp) at x=7670
+    DAMAGE x=7595 y=410: hp 2→1, bodies 1→1 · near drone@345,-131 walker@-122,51 walker@261,51 agent@55,38 drone@-134,-168
+    DAMAGE x=7511 y=382: hp 4→3, bodies 0→0 · near walker@388,79 agent@-2,66 drone@121,-122
+    DAMAGE x=7508 y=457: hp 3→3, bodies 0→1 · near walker@373,4 drone@107,-158
+    DAMAGE x=7657 y=457: hp 3→4, bodies 1→1 · near drone@-74,-133
+  · dispensary: credits 14 → 14, bodies 1, hp 4/4
+  · yard 1: credits 16, bodies 1
+  level 2/3 — ЖНЕЦ · boss: ЖНЕЦ
+  · dispensary: credits 18 → 18, bodies 1, hp 4/4
+    DAMAGE x=2736 y=738: hp 4→3, bodies 1→1 · near nothing
+    DAMAGE x=6321 y=437: hp 3→4, bodies 1→1 · near walker@294,24
+  · duel: harvester (53 hp) at x=6662
+  · yard 2: credits 32, bodies 2
+  level 3/3 — ПЕРЕХВАТЧИК · boss: ПЕРЕХВАТЧИК
+    DAMAGE x=1185 y=392: hp 3→4, bodies 2→2 · near hound@138,-143
+    DAMAGE x=1275 y=457: hp 4→5, bodies 2→2 · near hound@-8,-105
+    DAMAGE x=1330 y=420: hp 5→4, bodies 2→2 · near hound@-1,-39
+    DAMAGE x=2595 y=416: hp 4→3, bodies 2→2 · near hound@-13,-35
+    DAMAGE x=2960 y=293: hp 3→3, bodies 2→3 · near nothing
+  · duel: copy (12 hp) at x=2831
+    DAMAGE x=2891 y=457: hp 3→2, bodies 3→3 · near hound@22,-29
+    DAMAGE x=2782 y=377: hp 2→1, bodies 3→3 · near hound@-268,-12 hound@32,-18
+    DAMAGE x=4642 y=457: hp 1→2, bodies 3→3 · near drone@181,-259
+    DAMAGE x=4838 y=255: hp 2→1, bodies 3→3 · near drone@29,-4
+  · duel: interceptor (94 hp) at x=7670
+    DAMAGE x=7362 y=457: hp 1→5, bodies 3→2 · near walker@345,4 agent@38,-9 drone@160,-217
+    DAMAGE x=7548 y=457: hp 4→3, bodies 2→2 · near agent@-34,-9 drone@-209,-175
+    DAMAGE x=7362 y=389: hp 2→1, bodies 2→2 · near agent@10,59 drone@118,-86
+    DAMAGE x=7484 y=457: hp 1→1, bodies 2→4 · near drone@-128,-135
+    DAMAGE x=7707 y=457: hp 1→2, bodies 4→4 · near walker@420,4 drone@-391,-159
+  · loading: +ПИСТОЛЕТ  +АПТЕЧКА  −ЗАПАСНЫЕ ТЕЛА  −₵ 53  −СОБРАНО 65
+  end after 14390 frames: won at x=8738, score 30471, level 3/3, hp 3, bodies 0

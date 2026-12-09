@@ -49,7 +49,10 @@
   const SECTORS = W.SECTORS;
   // Targeted ASCII/pseudographic accents for terminals, signs and HUD only.
   // Characters and world geometry remain regular Canvas artwork.
-  const ASCII_GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノ:#/\\|=+-*<>[]{}';
+  // Latin + kana only: the pseudographic line sits in 6 px type under the sign
+  // text, where a katakana or a box-drawing char turns into a row of tofu boxes in
+  // the Android WebView. These are the glyphs every system font already has.
+  const ASCII_GLYPHS = '01:#/\\|=+-*<>[]{}abcdefhknrstuvxyz';
   function asciiLine(seed, len) {
     let n = (seed | 0) || 1;
     let out = '';
@@ -926,7 +929,7 @@
   // Board. The seat is his; the pile stays. What the boat takes is written on the
   // win screen, so the player can read what he gave up for it.
   function loadUp() {
-    if (!loadout) return false;
+    if (!loadout || state !== 'loadout') return false;
     const paid = { bodies: echoes, credits: coins, weapon: player.weapon, loot: taken };
     echoes = 0;
     coins = 0;
@@ -1932,7 +1935,10 @@
     // missed the boat with his bag half packed, and that is the point of it.
     if (state === 'loadout') {
       if (loadout) loadout.t += dt;
-      // the timetable, and only the timetable
+      // The timetable keeps running here, and ONLY here: this state is the one
+      // place in the game where the world holds while the clock does not. It is
+      // also not pausable (togglePause refuses it): a scene with one way out has
+      // no second door, and ESC over a schedule would be a free stopwatch.
       if (boat && boat.left > 0) {
         if (!god) boat.left = Math.max(0, boat.left - dt);
         if (boat.left <= 0) missBoat();
@@ -6339,6 +6345,19 @@
       best: function () { return best; },
       player: function () { return player; },
       level: function () { return level; },
+      // The level's own name is the sector's name: a road IS a place now. The
+      // card, the HUD and a capture tool all want the same string.
+      levelName: function () {
+        const sec = level && level.sec;
+        return sec ? sec.name : (level ? level.bossName || '' : '');
+      },
+      // Where the runner stands in the level, start to finish. A harness that
+      // drives a whole run reports progress with this instead of guessing.
+      progress: function () {
+        if (!level || !player) return 0;
+        const span = level.finishX - level.spawnX;
+        return span > 0 ? Math.max(0, Math.min(1, (player.x - level.spawnX) / span)) : 0;
+      },
       enemies: function () { return enemies; },
       bullets: function () { return bullets; },
       lastShot: function () { return lastShot; },
