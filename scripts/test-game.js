@@ -2183,6 +2183,62 @@ try {
     }
   }
 
+  // --- nothing spawns, or lives, inside the level --------------------------
+  // The road rolls its walkers while it is still a floor, and the platforms,
+  // staircases and overhangs are built afterwards, on top of where a monster had
+  // already been placed. A mech in the middle of a staircase and a drone inside a
+  // floating block were on the first and the third road of every single run.
+  //
+  // Three separate ways a body ends up in concrete, one check for all of them:
+  //   1. placed there at spawn (the platforms came after it),
+  //   2. flying through it (a flyer had no collision at all),
+  //   3. diving into it (a hunter follows the runner's head into a step).
+  {
+    const VRW7 = sandbox.VRWorld;
+    const inside = (lv, e) => {
+      const x0 = Math.floor((e.x - e.w / 2) / 48), x1 = Math.floor((e.x + e.w / 2) / 48);
+      const y0 = Math.floor((e.y - e.h / 2) / 48), y1 = Math.floor((e.y + e.h / 2) / 48);
+      for (let ty = y0; ty <= y1; ty++) {
+        for (let tx = x0; tx <= x1; tx++) {
+          if (tx < 0 || tx >= lv.width || ty < 0 || ty >= lv.rows) return true;
+          const t = lv.tiles[ty * lv.width + tx];
+          if (t === 1 || t === 2 || t === 4 || t === 5) return true;
+        }
+      }
+      return false;
+    };
+    const report = [];
+    for (let tier = 0; tier < VRW7.LEVELS; tier++) {
+      const g8 = boot().VRGame;
+      g8.start();
+      if (!g8.god()) g8.toggleGod();
+      for (let k = 0; k < tier; k++) g8.nextLevel();
+      const lv = g8.level();
+      const p8 = g8.player();
+      // at spawn
+      for (const e of g8.enemies()) {
+        if (e.alive && inside(lv, e)) report.push('level ' + (tier + 1) + ': ' + e.type +
+          ' spawns inside the map at x=' + Math.round(e.x) + ' y=' + Math.round(e.y));
+      }
+      // and through ten seconds of a fight it cannot lose (god mode keeps the
+      // runner alive; the monsters still move, dive and follow)
+      p8.invuln = 1e9;
+      for (let f = 0; f < 600; f++) {
+        p8.invuln = 1e9;
+        g8.tick(1 / 60);
+        for (const e of g8.enemies()) {
+          if (!e.alive || e.type === 'agent') continue;
+          if (inside(lv, e)) report.push('level ' + (tier + 1) + ': ' + e.type +
+            ' is inside the map at x=' + Math.round(e.x) + ' y=' + Math.round(e.y) +
+            ' after ' + f + ' frames');
+        }
+        if (report.length > 6) break;
+      }
+    }
+    assert.deepStrictEqual(report, [],
+      'a monster is standing in the geometry:\n  ' + report.slice(0, 8).join('\n  '));
+  }
+
   // --- the signs over the road --------------------------------------------
   // The three control panels are the first thing a new player reads, and each one
   // must hang in open air over its own piece of the road: a panel buried in a
@@ -2278,6 +2334,193 @@ try {
     }
     g6.hold('right', false);
     assert(g6.yard(), 'and it opens when he is down');
+  }
+
+  // --- regression: world sanitiser & arena-free checkpoints across seeds ----
+  {
+    const VRW8 = sandbox.VRWorld;
+    const TILE = VRW8.TILE || 48;
+    const GROUND_SOLID = { 1: 1, 2: 1, 4: 1, 5: 1 };
+    const SPAWN_SOLID = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 };
+    for (let s = 0; s < 12; s++) {
+      for (let tier = 0; tier < VRW8.LEVELS; tier++) {
+        const seed = (0xC0FFEE ^ Math.imul(0x9E3779B1, tier + 1 + s * 7)) >>> 0;
+        const lv = VRW8.buildLevelAt(seed, tier);
+        const tile = (tx, ty) => (tx >= 0 && tx < lv.width && ty >= 0 && ty < lv.rows) ? lv.tiles[ty * lv.width + tx] : 0;
+        for (const e of lv.enemies) {
+          const me = VRW8.makeEnemy(e);
+          const w = me.w, h = me.h;
+          const x0 = Math.floor((e.x - w / 2) / TILE), x1 = Math.floor((e.x + w / 2) / TILE);
+          const y0 = Math.floor((e.y - h / 2) / TILE), y1 = Math.floor((e.y + h / 2) / TILE);
+          for (let ty = y0; ty <= y1; ty++) {
+            for (let tx = x0; tx <= x1; tx++) {
+              assert(!SPAWN_SOLID[tile(tx, ty)],
+                'seed ' + seed + ' tier ' + tier + ': ' + e.type + ' spawns inside solid tile (' + tx + ',' + ty + ')');
+            }
+          }
+          if (e.type === 'walker' || e.type === 'shielder') {
+            const floorTy = Math.floor((e.y + h / 2 + 1) / TILE);
+            const txc = Math.floor(e.x / TILE);
+            assert(GROUND_SOLID[tile(txc, floorTy)],
+              'seed ' + seed + ' tier ' + tier + ': ground enemy ' + e.type + ' lacks floor at (' + txc + ',' + floorTy + ')');
+          }
+        }
+        const bossF = (lv.agentFights || []).find(f => f.boss);
+        if (bossF) {
+          const ax0 = bossF.x - 6 * TILE, ax1 = bossF.x + 6 * TILE;
+          for (const cp of lv.checkpoints || []) {
+            assert(cp.x < ax0 || cp.x >= ax1,
+              'seed ' + seed + ' tier ' + tier + ': checkpoint x=' + cp.x + ' sits inside boss arena [' + ax0 + ',' + ax1 + ')');
+          }
+        }
+      }
+    }
+  }
+
+  // --- regression: !lifelineUsed pit respawn without spare echoes ----------
+  {
+    const sbLife = boot();
+    const gLife = sbLife.VRGame;
+    gLife.start();
+    if (gLife.preamble()) gLife.skipPreamble();
+    const pLife = gLife.player();
+    // Spend the starting spare echo so echoes === 0 and lifelineUsed is still false.
+    pLife.hp = 1;
+    pLife.invuln = 0;
+    pLife.y = 4000;
+    gLife.tick(1 / 60);
+    assert.strictEqual(gLife.lives(), 0, 'spare body spent first');
+    assert.strictEqual(gLife.state(), 'playing', 'still playing after spare body');
+    // Now drop into a pit with 0 spare bodies and !lifelineUsed: lifeline saves at 2 HP.
+    pLife.invuln = 0;
+    pLife.y = 4000;
+    gLife.tick(1 / 60);
+    assert.strictEqual(gLife.state(), 'playing', '!lifelineUsed pit fall rescues instead of gameover');
+    assert.strictEqual(pLife.hp, 2, 'lifeline restores 2 HP on pit rescue');
+    assert(pLife.y < 800 && pLife.invuln > 0, 'lifeline returns player cleanly to safe height with grace');
+  }
+
+  // --- regression: boss spread shots & glitch twin updates during telegraph --
+  {
+    for (let tier = 0; tier < 3; tier++) {
+      const sbB = boot();
+      const gB = sbB.VRGame;
+      gB.start();
+      for (let t = 0; t < tier; t++) {
+        gB.nextLevel();
+        if (gB.yard()) gB.leaveYard();
+      }
+      if (gB.preamble()) gB.skipPreamble();
+      if (!gB.god()) gB.toggleGod();
+      const lv = gB.level();
+      const bf = lv.agentFights.find(f => f.boss);
+      assert(bf, 'tier ' + tier + ' has boss fight');
+      const expectedSpread = (gB.bosses()[bf.boss] && gB.bosses()[bf.boss].spread) || 1;
+      gB.player().x = bf.x - 40;
+      gB.player().y = (lv.groundRow - 1) * 48;
+      let maxBossFan = 0;
+      for (let f = 0; f < 600; f++) {
+        gB.tick(1 / 60);
+        const fan = gB.bullets().filter(b => b.fromAgent).length;
+        if (fan > maxBossFan) maxBossFan = fan;
+        if (maxBossFan >= expectedSpread) break;
+      }
+      assert(maxBossFan >= expectedSpread,
+        'tier ' + tier + ' boss (' + bf.boss + ') fired expected spread ' + expectedSpread + ', saw ' + maxBossFan);
+    }
+
+    // Glitch agent (non-boss) keeps moving twin and counting swapTimer during telegraph.
+    const sbT = boot();
+    const gT = sbT.VRGame;
+    gT.start();
+    if (gT.preamble()) gT.skipPreamble();
+    if (!gT.god()) gT.toggleGod();
+    const lvT = gT.level();
+    const gf = lvT.agentFights[0];
+    gf.boss = null;
+    gf.kind = 'glitch';
+    gT.player().x = gf.x - 40;
+    gT.player().y = (lvT.groundRow - 1) * 48;
+    let seenTel = false, twinMoved = false, swapTicked = false;
+    let prevTwinX = null, prevSwap = null;
+    for (let f = 0; f < 720; f++) {
+      gT.tick(1 / 60);
+      const ag = gT.agents().find(a => a.alive && a.kind === 'glitch');
+      if (ag && ag.twin && ag.twin.alive) {
+        if (ag.telegraph > 0) {
+          seenTel = true;
+          if (prevTwinX !== null && Math.abs(ag.twin.x - prevTwinX) > 0.001) twinMoved = true;
+          if (prevSwap !== null && ag.swapTimer < prevSwap) swapTicked = true;
+          assert.strictEqual(ag.twin.dir, -ag.dir, 'glitch twin dir opposes agent during telegraph');
+          assert.strictEqual(ag.twin.y, ag.y, 'glitch twin y tracks agent during telegraph');
+        }
+        prevTwinX = ag.twin.x;
+        prevSwap = ag.swapTimer;
+      }
+      if (seenTel && twinMoved && swapTicked) break;
+    }
+    assert(seenTel && twinMoved && swapTicked, 'glitch twin updates and ticks swap timer during telegraph');
+  }
+
+  // --- regression: mobile layout balance, preamble touch suppression & pointer modal guards ---
+  {
+    for (const [w, h] of [[390, 844], [844, 390]]) {
+      const sbM = boot();
+      const gM = sbM.VRGame;
+      const canvasM = sbM.document.getElementById('game');
+      const paint = (ms) => {
+        if (typeof sbM.__frame === 'function') sbM.__frame(ms);
+        assert.strictEqual(sbM.__canvasBalance.depth, 0, w + 'x' + h + ' save/restore depth balanced');
+        assert.strictEqual(sbM.__canvasBalance.underflows.length, 0, w + 'x' + h + ' no restore underflows');
+      };
+      gM.resize(w, h);
+      gM.touch();
+      let now = 16;
+      paint(now); // menu
+      gM.start();
+      now += 200;
+      paint(now); // legend card
+
+      // Preamble suppresses touch buttons and pointer tap dismisses it without firing.
+      gM.startPreamble(1);
+      for (let i = 0; i < 6; i++) { now += 16; paint(now); }
+      assert(!/\b(left|right|jump|fire|focus|dodge)@/.test(gM.drawnButtons()),
+        w + 'x' + h + ' preamble suppresses touch controls');
+      const bullets0 = gM.bullets().length;
+      canvasM.pointer('pointerdown', w * 0.8, h * 0.5, 1);
+      canvasM.pointer('pointerup', w * 0.8, h * 0.5, 1);
+      assert.strictEqual(gM.preamble(), null, w + 'x' + h + ' tap skips preamble via endPreamble');
+      assert.strictEqual(gM.bullets().length, bullets0, w + 'x' + h + ' preamble tap does not fire');
+
+      // Shop modal blocks non-shop taps from firing.
+      const cp0 = gM.level().checkpoints[0];
+      gM.player().x = cp0.x;
+      gM.player().y = cp0.y + 20;
+      for (let i = 0; i < 4; i++) { now += 16; paint(now); }
+      assert(gM.openShop(), w + 'x' + h + ' openShop');
+      now += 16; paint(now);
+      const bShop = gM.bullets().length;
+      canvasM.pointer('pointerdown', 12, 12, 2);
+      canvasM.pointer('pointerup', 12, 12, 2);
+      assert(gM.shop() !== null, w + 'x' + h + ' outside tap keeps shop open');
+      assert.strictEqual(gM.bullets().length, bShop, w + 'x' + h + ' shop blocks pointer fallthrough');
+      gM.closeShop();
+
+      // Loadout renders cleanly and blocks outside pointer taps.
+      gM.nextLevel(); if (gM.yard()) gM.leaveYard();
+      gM.nextLevel(); if (gM.yard()) gM.leaveYard();
+      if (gM.preamble()) gM.skipPreamble();
+      for (const f of gM.fights()) f.done = true;
+      for (const e of gM.enemies()) if (e.type === 'agent') e.alive = false;
+      gM.player().x = gM.level().finishX + 10;
+      gM.player().y = (gM.level().groundRow - 1) * 48;
+      for (let i = 0; i < 6; i++) { now += 16; paint(now); }
+      assert.strictEqual(gM.state(), 'loadout', w + 'x' + h + ' reached loadout');
+      assert(gM.drawnButtons().includes('board@'), w + 'x' + h + ' loadout draws board button');
+      canvasM.pointer('pointerdown', 10, 10, 3);
+      canvasM.pointer('pointerup', 10, 10, 3);
+      assert.strictEqual(gM.state(), 'loadout', w + 'x' + h + ' outside tap stays in loadout');
+    }
   }
 
   process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');

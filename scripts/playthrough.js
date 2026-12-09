@@ -238,6 +238,17 @@ function gapWidth(lv, p) {
   return { here, w };
 }
 
+// Nothing to land on below his feet, in his own column, all the way down. The
+// plainest rule of the genre, and the one that was missing: a jump begun from a
+// metre back does not clear a three-tile hole, and this is the frame to spend the
+// second jump.
+function overNothing(lv, p) {
+  const tx = Math.floor((p.x + p.w * 0.5) / TILE);
+  const start = Math.floor((p.y + p.h * 0.5) / TILE);
+  for (let ty = start; ty < lv.rows; ty++) if (solid(lv, tx, ty)) return false;
+  return true;
+}
+
 function fallingIntoPit(lv, p) {
   // The game's own physics, copied from moveBody: the hitbox is 28 x 46 about the
   // body's centre, the feet collide with the row they are in, and a landing is
@@ -278,22 +289,64 @@ function fallingIntoPit(lv, p) {
 // the first version of this bot walked into the same 48 px ledge for a minute.
 let jumpFramesLeft = 0;
 const JUMP_FRAMES = 18;    // long enough for the climb a 48 px ledge needs
-function pressJump(force) {
+function hasLowCeilingAhead(lv, p) {
+  if (!lv || !p) return false;
+  const col = tileCol(p);
+  const feet = Math.floor((p.y + p.h * 0.5) / TILE);
+  // Only treat an overhead platform (3..4 tiles above feet) as a low ceiling
+  // when there is NO wall/step in front of us at feet level (i.e. jumping a gap
+  // under a bridge like L3 cols 55-57), never when trying to climb a block.
+  for (let d = 1; d <= 2; d++) {
+    if (solid(lv, col + d, feet - 1) || solid(lv, col + d, feet - 2)) return false;
+  }
+  for (let d = 0; d <= 2; d++) {
+    if (solid(lv, col + d, feet - 4) || solid(lv, col + d, feet - 3)) return true;
+  }
+  return false;
+}
+function ceilingAbove(lv, p, px) {
+  if (!lv || !p) return false;
+  const headTy = Math.floor((p.y - p.h * 0.5 - (px || 44)) / TILE);
+  const col0 = Math.floor((p.x - p.w * 0.5) / TILE);
+  const col1 = Math.floor((p.x + p.w * 0.5 + 40) / TILE);
+  for (let c = col0; c <= col1; c++) {
+    if (solid(lv, c, headTy) || solid(lv, c, headTy + 1)) return true;
+  }
+  return false;
+}
+function pressJump(force, maxFrames) {
   if (jumpFramesLeft > 0 && !force) return false;
   // A force-press in the air is the SECOND jump: let go first for a frame, or
   // the key that is already down cannot register as a new press.
   if (force && jumpFramesLeft > 0) { unhold('Space'); }
-  jumpFramesLeft = JUMP_FRAMES;
+  const lv = g.level();
+  const p = g.player();
+  const lowCeil = p && ((p.onGround && hasLowCeilingAhead(lv, p)) || (!p.onGround && ceilingAbove(lv, p, 84)));
+  const cap = maxFrames || (lowCeil ? (force ? 3 : 4) : (force ? 10 : JUMP_FRAMES));
+  jumpFramesLeft = cap;
   hold('Space', ' ');
   return true;
 }
 function tickJump() {
   if (jumpFramesLeft <= 0) return;
   const p = g.player();
+  const lv = g.level();
   jumpFramesLeft--;
-  // let go once he is clearly off the ground and on his way down, or when the
-  // hold has run out: a key left down cannot be pressed again
-  if (jumpFramesLeft === 0 || (!p.onGround && p.vy > 120)) {
+  let ceilingSoon = false;
+  if (p && lv && p.vy < 0 && unstick <= 0) {
+    const headTy = Math.floor((p.y - p.h * 0.5 - 24) / TILE);
+    const col0 = Math.floor((p.x - p.w * 0.5) / TILE);
+    const col1 = Math.floor((p.x + p.w * 0.5 + 12) / TILE);
+    // Do not cut a block-climbing jump short unless we are actually jumping
+    // forward under an overhanging bridge over a pit.
+    if (solid(lv, col0, headTy) || (!solid(lv, col1, headTy + 3) && solid(lv, col1, headTy))) {
+      ceilingSoon = true;
+    }
+  }
+  // let go once he is clearly off the ground and on his way down, about to
+  // touch a low ceiling, or when the hold has run out: a key left down cannot
+  // be pressed again
+  if (jumpFramesLeft === 0 || ceilingSoon || (!p.onGround && p.vy > 120)) {
     jumpFramesLeft = 0;
     unhold('Space');
   }
@@ -314,7 +367,8 @@ function manageFocus() {
     Math.abs(e.x - p.x) < 150 && Math.abs((e.y || 0) - p.y) < 90);
   // A boss duel is exactly what the focus bar is for: its fan is faster than any
   // walk, and bullet time turns it into something a runner can step out of.
-  const duel = g.agents().some((a) => a.alive && Math.abs(a.x - p.x) < 620);
+  // Do not burn focus while a boss/agent is still in its invulnerable intro.
+  const duel = g.agents().some((a) => a.alive && a.state !== 'intro' && Math.abs(a.x - p.x) < 620);
   const want = (incoming || close || duel) && p.focus > 18;
   if (want && !focusing) { hold('ShiftLeft', 'Shift'); focusing = true; }
   else if (!want && focusing) { unhold('ShiftLeft'); focusing = false; }
@@ -339,7 +393,7 @@ function evade(p) {
   // free (i-frames on the ground and off it) and a jump is not -- it spends the one
   // rescue he has left, and this is exactly how he fell onto the spikes at col 50.
   if (!incomingRound(p, 150)) return false;
-  if (p.focus > 20 && !p.dodge) { hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); unhold('ArrowDown'); return true; }
+  if (p.focus > 20 && !p.dodge) { hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); focusing = false; unhold('ArrowDown'); return true; }
   if (p.onGround) return pressJump();
   return false;
 }
@@ -494,9 +548,9 @@ function tickUnstick() {
   if (unstick <= 0) return false;
   unstick--;
   const p = g.player();
-  // first back off, then j ump straight up and step forward again
+  // first back off, then jump straight up and step forward again
   if (unstick > 40) walkDir(unstickDir);
-  else if (unstick > 30) { walkDir(0); if (p.onGround) pressJump(); }
+  else if (unstick > 30) { walkDir(0); if (p.onGround) pressJump(false, JUMP_FRAMES); }
   else walkDir(1);
   if (unstick === 0) { unhold('ArrowRight'); unhold('ArrowLeft'); }
   return true;
@@ -532,7 +586,7 @@ async function main() {
   }
 
   let pinned = 0, bestX = 0, jumps = 0, lastTier = -1, why = '';
-  let agent = null, agentHp = -1, agentLastHit = 0;
+  let agent = null, agentHp = -1, agentLastHit = 0, duelLastX = 0, duelPinned = 0;
 
   let loopFrames = 0;
   let lastX = 0, sameX = 0, deepX = 0, lastPursuit = null;
@@ -578,7 +632,9 @@ async function main() {
     //    dropping into the spike-capped crawlspace next to the spawn and then
     //    argues with a copy of itself for two minutes is the bot's bug, not the
     //    game's: the duel is a place, and a place has a floor.
-    const duel = p.onGround ? g.agents().find((a) => a.alive) : null;
+    const activeAgent = g.agents().find((a) => a.alive);
+    const duel = activeAgent && (p.onGround || (!overNothing(lv, p) && !spikesInLanding(lv, p)))
+      ? activeAgent : null;
     if (duel) {
       if (duel !== agent) { agent = duel; agentHp = duel.hp; agentLastHit = frames; }
       if (duel.hp < agentHp) { agentHp = duel.hp; agentLastHit = frames; }
@@ -597,15 +653,33 @@ async function main() {
       // A player steps in or up until the barrel has a line, so that is the move.
       const clear = lineClear(p, duel);
       const pointBlank = stalled > 900 || !clear;
+      const walking = pointBlank || adx > want || adx < want - band;
       if (pointBlank) { hold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); unhold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); }
       else if (adx > want) { hold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); unhold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); }
       else if (adx < want - band) { hold(dx > 0 ? 'ArrowLeft' : 'ArrowRight'); unhold(dx > 0 ? 'ArrowRight' : 'ArrowLeft'); }
       else { unhold('ArrowRight'); unhold('ArrowLeft'); }
-      p.dir = dx >= 0 ? 1 : -1;
-      // Up and over when the copy is standing on a step above him; otherwise the
-      // barrel only speaks when the line is clear or the muzzle is on its chest.
-      if (!clear && p.onGround && (duel.y || 0) < p.y - 40) { if (pressJump()) jumps++; }
-      if ((clear || adx < 90) && p.fireCooldown <= 0) g.fire();
+      if (walking && Math.abs(p.x - duelLastX) < 0.8) duelPinned++; else duelPinned = 0;
+      duelLastX = p.x;
+      // If the boss is still in its invulnerable intro, or an escort add is
+      // right on top of the player while the boss is across the arena, clear the
+      // close threat instead of walking into it.
+      const closeAdd = g.enemies().filter((e) => e.alive && e.x > p.x - 420 && e.x < p.x + 420 && lineClear(p, e))
+        .sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x))[0];
+      const aimTarget = (duel.state === 'intro' && closeAdd) || (closeAdd && Math.abs(closeAdd.x - p.x) < 160 && adx > 140) ? closeAdd : duel;
+      p.dir = (aimTarget.x - p.x) >= 0 ? 1 : -1;
+      // Up and over when the copy is standing on a step above him or a wall
+      // blocks the open-road pursuit; otherwise fire when clear or point-blank.
+      const directCeil = lv && (solid(lv, Math.floor((p.x - p.w * 0.5) / TILE), Math.floor((p.y - p.h * 0.5 - 32) / TILE)) ||
+        solid(lv, Math.floor((p.x + p.w * 0.5) / TILE), Math.floor((p.y - p.h * 0.5 - 32) / TILE)));
+      if (!clear && directCeil && stalled > 120 && p.onGround) {
+        startUnstick();
+      } else if (((!clear && (duel.y || 0) < p.y - 40) || duelPinned > 8) && p.onGround) {
+        if (pressJump()) { jumps++; duelPinned = 0; }
+      }
+      if ((aimTarget !== duel || clear || adx < 90) && p.fireCooldown <= 0) {
+        if (aimTarget !== duel) shootAt(p, aimTarget);
+        else g.fire();
+      }
       if (VERBOSE && frames % 90 === 0) {
         log('    duel his-hp ' + duel.hp + '/' + duel.maxHp + ' state=' + duel.state +
             ' x=' + Math.round(duel.x) + ' mine=' + Math.round(p.x) + ' bullets=' + g.bullets().length);
@@ -615,7 +689,7 @@ async function main() {
       // Bullet time is a dodge roll too: SHIFT + DOWN gives i-frames through a
       // round, and a duel is a stream of them.
       const near = g.bullets().some((b) => !b.friendly && Math.abs(b.x - p.x) < 90 && Math.abs(b.y - p.y) < 60);
-      if (near && p.focus > 25 && !p.dodge) { hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); unhold('ArrowDown'); }
+      if (near && p.focus > 25 && !p.dodge) { hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); focusing = false; unhold('ArrowDown'); }
       if (VERBOSE && frames % 30 === 0) {
         log('    duel x=' + Math.round(p.x) + ' dx=' + Math.round(dx) + ' hp=' + p.hp +
             ' his=' + duel.hp + '/' + duel.maxHp + ' ' + duel.state + ' stalled=' + stalled +
@@ -659,10 +733,16 @@ async function main() {
     // second jump it has. So the ground rule (jump at spikes and holes on sight)
     // and the rescue (jump out of a fall that is going nowhere good) are separate,
     // and the rescue fires on the frame the fall is known to be bad.
+    const lowCeilAir = !p.onGround && ceilingAbove(lv, p, 56);
     if (p.onGround && (road === 'spikes' || road === 'hole')) {
-      if (pressJump()) jumps++;
-      handled = true;
-    } else if (!p.onGround && p.jumps < 2 && p.vy > -450 && fallingIntoPit(lv, p)) {
+      // Under a low ceiling before a pit (L3 col 54->55), wait until the edge
+      // of the tile instead of jumping early into the pit's far wall.
+      if (!(road === 'hole' && hasLowCeilingAhead(lv, p) && p.x < (tileCol(p) + 1) * TILE - 18)) {
+        if (pressJump()) jumps++;
+        handled = true;
+      }
+    } else if (!p.onGround && p.jumps < 2 && p.vy > 80 && p.y > (lowCeilAir ? 410 : 360) &&
+               (fallingIntoPit(lv, p) || (p.y > 395 && overNothing(lv, p)))) {
       if (pressJump(true)) jumps++;
       handled = true;
     }
@@ -676,7 +756,7 @@ async function main() {
         const sameLevel = Math.abs(dy) < 70 && p.onGround;
         why = 'target ' + target.type + ' dx=' + Math.round(dx) + ' dy=' + Math.round(dy) +
           ' clear=' + lineClear(p, target) + ' held=' + [...held].join(',');
-        if (sameLevel && Math.abs(dx) < 240) walkDir(0);
+        if (sameLevel && Math.abs(dx) < 240 && road !== 'hole' && road !== 'edge' && road !== 'pit') walkDir(0);
         else walkDir(1);
         // Standing still to shoot something the rounds cannot reach is how a run
         // stalls at one tile for a game-hour (the hound at x=1795 looks straight
@@ -685,13 +765,13 @@ async function main() {
         if (!lineClear(p, target)) walkDir(1);
         shootAt(p, target);
         if (sameLevel && Math.abs(dx) < 80 && p.focus > 25 && !p.dodge) {
-          hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); unhold('ArrowDown');
+          hold('ArrowDown', 'ArrowDown'); tap('ShiftLeft', 'Shift'); focusing = false; unhold('ArrowDown');
         }
       } else {
         walkDir(1);
         if (p.onGround && (road === 'block' || road === 'pit')) {
           if (pressJump()) jumps++;
-        } else if (!p.onGround && p.jumps < 2 && p.vy > -220 && fallingIntoPit(lv, p)) {
+        } else if (!p.onGround && p.jumps < 2 && p.vy > 80 && p.y > (lowCeilAir ? 410 : 360) && fallingIntoPit(lv, p)) {
           if (pressJump(true)) jumps++;
         }
       }
@@ -749,10 +829,10 @@ async function main() {
       log('  ... t=' + frames + ' x=' + Math.round(p.x) + ' hp=' + p.hp + ' bodies=' + g.lives() +
           ' level ' + (g.tier() + 1) + ' why=' + why);
     }
-    if (VERBOSE && frames % 120 === 0) {
+    if (VERBOSE && (frames % 120 === 0 || (p.x > 2450 && p.x < 2800 && g.tier() === 2))) {
       log('    t=' + frames + ' x=' + Math.round(p.x) + ' y=' + Math.round(p.y) +
           ' vx=' + Math.round(p.vx) + ' g=' + (p.onGround ? 1 : 0) + ' pinned=' + pinned +
-          ' road=' + road + ' held=' + [...held].join(',') + ' why=' + why);
+          ' road=' + road + ' held=' + [...held].join(',') + ' jumps=' + p.jumps + ' why=' + why);
     }
   }
 

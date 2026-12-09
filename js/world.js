@@ -462,11 +462,47 @@ window.VRWorld = (function () {
       for (let d = -6; d <= 6; d++) {
         set(best + d, GROUND_ROW, 1);
         for (let ty = GROUND_ROW + 1; ty < ROWS; ty++) set(best + d, ty, 1);
-        // Three rows of clear air: the runner is two tiles tall and he jumps.
-        // A ledge over the arena would make the fight a crawl.
-        set(best + d, GROUND_ROW - 1, 0);
-        set(best + d, GROUND_ROW - 2, 0);
-        set(best + d, GROUND_ROW - 3, 0);
+        // Clear all rows above the stage floor: the runner double-jumps and
+        // the boss escort drone spawns 150 px above the floor, so no leftover
+        // floating blocks or upper ledges can hang inside the arena.
+        for (let ty = 1; ty < GROUND_ROW; ty++) set(best + d, ty, 0);
+      }
+      // Drop any ledge collectibles that were sitting on cleared upper tiles
+      // inside this arena slice so nothing floats without a platform.
+      const ax0 = (best - 6) * TILE;
+      const ax1 = (best + 7) * TILE;
+      for (let i = collectibles.length - 1; i >= 0; i--) {
+        const c = collectibles[i];
+        if (c.x >= ax0 && c.x < ax1 && c.y < (GROUND_ROW - 1) * TILE) {
+          collectibles.splice(i, 1);
+        }
+      }
+      // Keep checkpoints just ahead of the arena entrance rather than inside
+      // the locked duel ring, so the pod never overlaps the boss or its code
+      // wall and can still be activated/shopped before the fight begins.
+      for (let i = 0; i < checkpoints.length; i++) {
+        const cp = checkpoints[i];
+        if (cp.x < ax0 || cp.x >= ax1) continue;
+        let placed = false;
+        for (let k = 7; k <= 18; k++) {
+          const cx = best - k;
+          if (cx < 20) break;
+          if (!ground(cx)) continue;
+          if (get(cx, GROUND_ROW - 1) !== 0 || get(cx, GROUND_ROW - 2) !== 0) continue;
+          cp.x = (cx + 0.5) * TILE;
+          cp.y = (GROUND_ROW - 1) * TILE;
+          placed = true;
+          break;
+        }
+        if (!placed) {
+          const cx = Math.max(20, best - 7);
+          set(cx, GROUND_ROW, 1);
+          for (let ty = GROUND_ROW + 1; ty < ROWS; ty++) set(cx, ty, 1);
+          set(cx, GROUND_ROW - 1, 0);
+          set(cx, GROUND_ROW - 2, 0);
+          cp.x = (cx + 0.5) * TILE;
+          cp.y = (GROUND_ROW - 1) * TILE;
+        }
       }
       agentFights.push({
         kind: fightMarks[f].kind,
@@ -816,6 +852,149 @@ window.VRWorld = (function () {
       if (solid(Math.floor(c.x / TILE), Math.floor(c.y / TILE))) collectibles.splice(i, 1);
     }
 
+    // --- nobody spawns inside concrete --------------------------------------
+    // The road rolls its walkers early -- while the road is still only a floor --
+    // and the platforms, staircases and overhangs are built afterwards, on top of
+    // where a guard had already been placed. The result was a mech standing in
+    // the middle of a staircase and a drone inside a floating block: two of them
+    // on the first road, two on the third, every single run.
+    //
+    // A body is free when every tile its hitbox covers is free. A buried one is
+    // moved to the nearest tile where it is, and one that cannot be moved out is
+    // dropped: a monster inside a wall is worse than one monster fewer.
+    {
+      const GROUND_SOLID = { 1: 1, 2: 1, 4: 1, 5: 1 };
+      const SPAWN_SOLID = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 };
+      const bodyFree = (x, y, w, h) => {
+        const x0 = Math.floor((x - w / 2) / TILE);
+        const x1 = Math.floor((x + w / 2) / TILE);
+        const y0 = Math.floor((y - h / 2) / TILE);
+        const y1 = Math.floor((y + h / 2) / TILE);
+        for (let ty = y0; ty <= y1; ty++) {
+          for (let tcx = x0; tcx <= x1; tcx++) {
+            if (tcx < 0 || tcx >= W || ty < 0 || ty >= ROWS) return false;
+            if (SPAWN_SOLID[get(tcx, ty)]) return false;
+          }
+        }
+        return true;
+      };
+      const dims = { walker: [30, 38], drone: [34, 24], turret: [28, 34], shielder: [34, 42], hound: [40, 20] };
+      // Settle a ground walker onto the solid tile directly beneath its feet
+      // (checking BOTH left and right edges so it never overhangs a pit) and
+      // return the snapped centre Y, or null if no solid floor lies within 1 row.
+      const settleGroundY = (x, y, w, h) => {
+        const tx0 = Math.floor((x - w / 2) / TILE);
+        const tx1 = Math.floor((x + w / 2) / TILE);
+        const tyStart = Math.floor((y + h / 2) / TILE);
+        for (let floorTy = tyStart; floorTy <= Math.min(ROWS - 1, tyStart + 1); floorTy++) {
+          let allSolid = true;
+          for (let tcx = tx0; tcx <= tx1; tcx++) {
+            if (tcx < 0 || tcx >= W || !GROUND_SOLID[get(tcx, floorTy)]) {
+              allSolid = false;
+              break;
+            }
+          }
+          if (!allSolid) continue;
+          const sy = floorTy * TILE - h / 2 - 0.01;
+          if (bodyFree(x, sy, w, h)) return sy;
+        }
+        return null;
+      };
+      const hasWalkRoom = (x, sy, w, h) => {
+        for (const sgn of [-1, 1]) {
+          const nx = x + sgn * TILE;
+          if (nx < TILE || nx > (W - 1) * TILE) continue;
+          if (settleGroundY(nx, sy, w, h) === sy) return true;
+        }
+        return false;
+      };
+      const turretClear = (x, y, w, h) =>
+        bodyFree(x, y, w, h) && bodyFree(x - 64, y, w, h) && bodyFree(x + 64, y, w, h);
+      const needsFloor = (type) => type === 'walker' || type === 'shielder';
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const [w, h] = dims[e.type] || dims.walker;
+        if (needsFloor(e.type)) {
+          let sy = settleGroundY(e.x, e.y, w, h);
+          if (sy != null && hasWalkRoom(e.x, sy, w, h)) {
+            e.y = sy;
+            continue;
+          }
+          let moved = false;
+          const tryYs = e.y === (GROUND_ROW - 1) * TILE ? [e.y] : [e.y, (GROUND_ROW - 1) * TILE];
+          for (const requireRoom of [true, false]) {
+            for (let d = 0; d <= 6 && !moved; d++) {
+              const sgns = d === 0 ? [0] : [-1, 1];
+              for (const sgn of sgns) {
+                const nx = e.x + sgn * d * TILE;
+                if (nx < TILE || nx > (W - 1) * TILE) continue;
+                for (const tyY of tryYs) {
+                  sy = settleGroundY(nx, tyY, w, h);
+                  if (sy == null) continue;
+                  if (requireRoom && !hasWalkRoom(nx, sy, w, h)) continue;
+                  e.x = nx;
+                  e.y = sy;
+                  moved = true;
+                  break;
+                }
+                if (moved) break;
+              }
+            }
+            if (moved) break;
+          }
+          if (!moved) enemies.splice(i, 1);
+          continue;
+        }
+        if (e.type === 'turret') {
+          if (turretClear(e.x, e.y, w, h)) continue;
+          let moved = false;
+          for (const requireClear of [true, false]) {
+            for (let d = 0; d <= 6 && !moved; d++) {
+              const sgns = d === 0 ? [0] : [-1, 1];
+              for (const sgn of sgns) {
+                const nx = e.x + sgn * d * TILE;
+                if (nx < TILE || nx > (W - 1) * TILE) continue;
+                const ok = requireClear ? turretClear(nx, e.y, w, h) : bodyFree(nx, e.y, w, h);
+                if (!ok) continue;
+                e.x = nx;
+                moved = true;
+                break;
+              }
+            }
+            if (moved) break;
+          }
+          if (!moved) enemies.splice(i, 1);
+          continue;
+        }
+        if (bodyFree(e.x, e.y, w, h)) continue;
+        let moved = false;
+        for (let d = 1; d <= 6 && !moved; d++) {
+          for (const sgn of [-1, 1]) {
+            const nx = e.x + sgn * d * TILE;
+            if (nx < TILE || nx > (W - 1) * TILE) continue;
+            if (!bodyFree(nx, e.y, w, h)) continue;
+            e.x = nx;
+            moved = true;
+            break;
+          }
+        }
+        if (moved) continue;
+        // Straight up or down, for a flyer whose block moved under it
+        for (let d = 1; d <= 5 && !moved; d++) {
+          for (const sgn of [-1, 1]) {
+            const ny = e.y + sgn * d * TILE;
+            if (ny < TILE || ny > (ROWS - 1) * TILE) continue;
+            if (!bodyFree(e.x, ny, w, h)) continue;
+            e.y = ny;
+            if (e.baseY != null) e.baseY = ny;
+            moved = true;
+            break;
+          }
+        }
+        if (!moved) enemies.splice(i, 1);
+      }
+    }
+
     // A near-road prop standing on a pickup is not background, it is a decoy.
     //
     // Nothing collides here, so the scatter loop happily put a rad barrel in
@@ -881,6 +1060,7 @@ window.VRWorld = (function () {
     const bossFights = agentFights.filter(f => f.boss);
     return {
       tier: tier || 0,
+      sec: SECTORS[tier || 0] || SECTORS[0],
       diff: diff,
       mode: mode,
       boss: bossFights.length ? bossFights[0].boss : null,

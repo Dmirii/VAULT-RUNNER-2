@@ -1002,6 +1002,7 @@
       if (!lifelineUsed) {
         lifelineUsed = true;
         player.hp = Math.max(1, Math.ceil(player.maxHp / 2));
+        respawn();
         player.invuln = 2.4;
         addFloater('ВТОРОЕ ДЫХАНИЕ', player.x, player.y - 50, '#39ff88');
         burst(player.x, player.y, '#39ff88', 26, 280);
@@ -1365,13 +1366,20 @@
   }
 
   function moveBody(body, dt, isPlayer) {
+    // A body in the air (a flyer, a dive, a jump) is stopped by a wall in front of
+    // it, not by a ledge it is level with: the vertical test used the whole
+    // hitbox, so a hound carrying its belly 4 px above a block was blocked by
+    // that block and hovered against it forever. Only the part of the box ABOVE
+    // its feet is what a wall can be hit with.
+    const feetFloor = Math.floor((body.y + body.h / 2 - 2) / TILE);
+    const wallTop = body.onGround ? feetFloor : feetFloor - 1;
     if (body.vx !== 0) {
       body.x += body.vx * dt;
       let box = body;
       const tx0 = Math.floor((box.x - box.w / 2) / TILE);
       const tx1 = Math.floor((box.x + box.w / 2) / TILE);
       const sy0 = Math.floor((box.y - box.h / 2) / TILE);
-      const sy1 = Math.floor((box.y + box.h / 2) / TILE);
+      const sy1 = Math.max(sy0, wallTop);
       if (body.vx > 0) {
         for (let ty = sy0; ty <= sy1; ty++) {
           if (solidAt(tx1, ty)) {
@@ -1637,9 +1645,10 @@
   // The agent does not "walk to the player": it commits. Dash, or shoot, or
   // keep a distance while the telegraph charges. Every branch has a window.
   function updateAgent(e, dt, p) {
-    const def = AGENT[e.kind] || AGENT.copy;
+    const def = (e.boss && BOSSES[e.boss]) || AGENT[e.kind] || AGENT.copy;
     e.stateTime += dt;
     e.hurtFlash = Math.max(0, e.hurtFlash - dt);
+    const wasTelegraph = e.telegraph > 0;
     e.telegraph = Math.max(0, e.telegraph - dt);
     e.recover = Math.max(0, e.recover - dt);
     e.dashCool = Math.max(0, e.dashCool - dt);
@@ -1731,7 +1740,7 @@
       addFloater('УШЁЛ', e.x, e.y - 40, '#76a686');
     }
 
-    if (e.dashCool <= 0 && dist > 70 && dist < 340) {
+    if (!wasTelegraph && e.dashCool <= 0 && dist > 70 && dist < 340) {
       e.state = 'dash';
       e.stateTime = 0;
       e.dir = dir;
@@ -1739,8 +1748,8 @@
       return;
     }
 
-    if (e.telegraph > 0) {
-      if (e.telegraph <= 0.0001) {
+    if (wasTelegraph) {
+      if (e.telegraph <= 0) {
         // fired: a single amber round, aimed where you stood -- or, for a boss,
         // a fan of them, which is the one shot a player cannot walk out of: it
         // has to be jumped over or taken on the floor he chose.
@@ -1764,12 +1773,12 @@
         A.enemyShoot();
         e.shootTimer = def.shoot;
       }
-      return;
-    }
-    e.shootTimer -= dt;
-    if (e.shootTimer <= 0 && dist < 560) {
-      e.telegraph = def.telegraph;
-      e.shootTimer = def.shoot;
+    } else {
+      e.shootTimer -= dt;
+      if (e.shootTimer <= 0 && dist < 560) {
+        e.telegraph = def.telegraph;
+        e.shootTimer = def.shoot;
+      }
     }
 
     // --- the twin ---------------------------------------------------------
@@ -2265,11 +2274,15 @@
       if (boss && boss.state !== 'intro' && f.adds == null) {
         const tier = f.tier || 0;
         f.adds = true;
-        enemies.push(Object.assign(W.makeEnemy({ type: 'drone', x: f.x - 120, y: f.y - 150, dir: 1 })));
+        const loAdd = f.from + LOCK_EDGE + 24;
+        const hiAdd = f.to - LOCK_EDGE - 24;
+        const add1X = Math.max(loAdd, Math.min(hiAdd, f.x - 120));
+        enemies.push(Object.assign(W.makeEnemy({ type: 'drone', x: add1X, y: f.y - 150, dir: 1 })));
         if (tier >= 1) {
+          const add2X = Math.max(loAdd, Math.min(hiAdd, f.x + 130));
           enemies.push(Object.assign(W.makeEnemy({
             type: tier >= 2 ? 'hound' : 'walker',
-            x: f.x + 130, y: f.y - 40, dir: -1
+            x: add2X, y: f.y - 40, dir: -1
           })));
         }
         addFloater('СВИТА', f.x, f.y - 120, '#ff8e3c');
@@ -2400,6 +2413,11 @@
       const e = enemies[i];
       if (!e.alive) continue;
       if (e.hurtFlash > 0) e.hurtFlash = Math.max(0, e.hurtFlash - dt);
+      // A fall out of the world is not a tactic. The holes in the road are two
+      // tiles wide and a guard that stepped into one used to fall for the rest of
+      // the run: alive, off the bottom of the level, unreachable and still taking
+      // up a slot. Anything below the map is gone.
+      if (e.y > level.rows * TILE + 240) { e.alive = false; continue; }
       if (e.type === 'agent') {
         updateAgent(e, wdt, p);
       } else if (e.type === 'walker') {
@@ -2449,7 +2467,21 @@
         const beatTarget = (e.patrolX == null ? (e.patrolX = e.x) : e.patrolX) + beat;
         if (e.patrolX != null) {
           const dx = beatTarget - e.x;
-          e.x += Math.max(-64 * wdt, Math.min(64 * wdt, dx));
+          const step = Math.max(-64 * wdt, Math.min(64 * wdt, dx));
+          const hw = e.w / 2, hh = e.h / 2;
+          const freeAt = (x, y) => {
+            const tx0 = Math.floor((x - hw) / TILE), tx1 = Math.floor((x + hw) / TILE);
+            const ty0 = Math.floor((y - hh) / TILE), ty1 = Math.floor((y + hh) / TILE);
+            for (let ty = ty0; ty <= ty1; ty++) {
+              for (let tx = tx0; tx <= tx1; tx++) {
+                if (tx < 0 || tx >= level.width || ty < 0 || ty >= level.rows) return false;
+                const t = tileAt(tx, ty);
+                if (t === 1 || t === 2 || t === 4 || t === 5) return false;
+              }
+            }
+            return true;
+          };
+          if (freeAt(e.x + step, e.y)) e.x += step;
           // The hunter leads with its lens: it faces the way it is drifting, and
           // it turns to the player when it stops to aim.
           if (Math.abs(dx) > 6) e.dir = dx > 0 ? 1 : -1;
@@ -2484,9 +2516,11 @@
         // around. Never bounces off a wall forever.
         e.vy += W.GRAVITY * wdt;
         e.vx = e.dir * 34;
+        const oldX = e.x;
         moveBody(e, wdt, false);
-        if (e.vx === 0) e.dir *= -1;
-        if (e.onGround) {
+        if (Math.abs(e.x - oldX) < 0.05 && Math.abs(e.vx) < 1) {
+          e.dir *= -1;
+        } else if (e.onGround) {
           const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 6)) / TILE);
           const footTy = Math.floor((e.y + e.h / 2 + 8) / TILE);
           if (!solidAt(aheadTx, footTy)) e.dir *= -1;
@@ -2497,10 +2531,56 @@
         const chase = Math.sign(p.x - e.x) || 1;
         e.dir = chase;
         e.vx += (chase * 190 - e.vx) * Math.min(1, wdt * 2.2);
-        e.x += e.vx * wdt;
         e.lunge = Math.max(0, (e.lunge || 0) - wdt);
-        const targetY = p.y - 26 - Math.sin(e.phase) * 10;
-        e.y += (targetY - e.y) * Math.min(1, wdt * 2.6);
+        // A hunter hovers level with the runner's head, and the road has steps:
+        // keep horizontal and vertical moves inside free in-bounds air so a
+        // staircase never shoves it out of the bottom of the map.
+        {
+          const hw = e.w / 2, hh = e.h / 2;
+          const free = (x, y) => {
+            const tx0 = Math.floor((x - hw) / TILE), tx1 = Math.floor((x + hw) / TILE);
+            const ty0 = Math.floor((y - hh) / TILE), ty1 = Math.floor((y + hh) / TILE);
+            for (let ty = ty0; ty <= ty1; ty++) {
+              for (let tx = tx0; tx <= tx1; tx++) {
+                if (tx < 0 || tx >= level.width || ty < 0 || ty >= level.rows) return false;
+                const t = tileAt(tx, ty);
+                if (t === 1 || t === 2 || t === 4 || t === 5) return false;
+              }
+            }
+            return true;
+          };
+          const oldX = e.x, oldY = e.y;
+          e.x = Math.max(TILE, Math.min((level.width - 1) * TILE, e.x + e.vx * wdt));
+          if (!free(e.x, oldY)) {
+            let stepped = false;
+            for (const dy of [-TILE * 0.5, -TILE, TILE * 0.5]) {
+              const ny = oldY + dy;
+              if (ny > TILE && ny < (level.groundRow - 0.5) * TILE && free(e.x, ny)) {
+                e.y = ny;
+                stepped = true;
+                break;
+              }
+            }
+            if (!stepped) { e.x = oldX; e.vx = 0; }
+          }
+          const targetY = Math.max(TILE * 1.5, Math.min((level.groundRow - 0.5) * TILE, p.y - 26 - Math.sin(e.phase) * 10));
+          const nextY = e.y + (targetY - e.y) * Math.min(1, wdt * 2.6);
+          if (free(e.x, nextY)) e.y = nextY;
+          if (!free(e.x, e.y)) {
+            let out = false;
+            for (let d = 1; d <= 6 && !out; d++) {
+              for (const sgn of [-1, 1]) {
+                const ny = e.y + sgn * d * TILE * 0.5;
+                if (ny > TILE * 0.5 && ny < (level.rows - 0.5) * TILE && free(e.x, ny)) {
+                  e.y = ny;
+                  out = true;
+                  break;
+                }
+              }
+            }
+            if (!out) { e.x = oldX; e.y = oldY; e.vx = 0; }
+          }
+        }
         if (Math.abs(e.x - p.x) < 170 && e.lunge <= 0 && Math.random() < wdt * 0.9) {
           e.lunge = 0.5;
           e.vx = chase * 420;
@@ -2508,9 +2588,57 @@
       } else {
         e.phase += wdt * 2.1;
         if (e.fired > 0) e.fired = Math.max(0, e.fired - wdt);
+        // A flyer does not walk, so it never collided with anything: it only
+        // turned round at the edge of the camera, and a floating block, a
+        // staircase or a low overhang built over its lane simply had it flying
+        // through the concrete. Ask the map before the move, and turn back the
+        // way it came -- same rule as a wall, a frame early.
         e.x += e.vx * wdt;
+        if (e.x < TILE) { e.x = TILE; e.vx = Math.abs(e.vx); }
+        else if (e.x > (level.width - 1) * TILE) { e.x = (level.width - 1) * TILE; e.vx = -Math.abs(e.vx); }
+        // Its lane is not free: a floating block, a staircase or an overhang was
+        // built over it, and the flyer has no collision at all, so it simply went
+        // through the concrete. The lane is resolved against the map once per
+        // frame instead: a wall in front sends it back, and a lane that is solid
+        // in its own column sends it up and over -- the way a flyer would.
         e.y = e.baseY + Math.sin(e.phase) * 42;
-        if (e.x < camera.x - 200 || e.x > camera.x + viewW + 500) e.vx *= -1;
+        {
+          const hw = e.w / 2, hh = e.h / 2;
+          const free = (x, y) => {
+            const tx0 = Math.floor((x - hw) / TILE), tx1 = Math.floor((x + hw) / TILE);
+            const ty0 = Math.floor((y - hh) / TILE), ty1 = Math.floor((y + hh) / TILE);
+            for (let ty = ty0; ty <= ty1; ty++) {
+              for (let tx = tx0; tx <= tx1; tx++) {
+                if (tx < 0 || tx >= level.width || ty < 0 || ty >= level.rows) return false;
+                const t = tileAt(tx, ty);
+                // Spikes are a floor hazard, not a wall: a flyer is not stopped
+                // by one, it is stopped by geometry.
+                if (t === 1 || t === 2 || t === 4 || t === 5) return false;
+              }
+            }
+            return true;
+          };
+          if (!free(e.x, e.y)) {
+            // Push it up out of the block first (or down, whichever is nearer),
+            // then sideways if there is no room above.
+            let lifted = false;
+            for (let d = 1; d <= 5 && !lifted; d++) {
+              for (const sgn of [-1, 1]) {
+                const ny = e.y + sgn * d * TILE * 0.5;
+                if (ny > TILE * 0.5 && ny < (level.rows - 0.5) * TILE && free(e.x, ny)) {
+                  e.baseY = ny - Math.sin(e.phase) * 42;
+                  e.y = ny;
+                  lifted = true;
+                  break;
+                }
+              }
+            }
+            if (!lifted) e.vx *= -1;
+          } else if (!free(e.x + e.vx * 0.5, e.y)) {
+            e.vx *= -1;
+          }
+        }
+        if (e.x < Math.max(TILE, camera.x - 200) || e.x > Math.min((level.width - 1) * TILE, camera.x + viewW + 500)) e.vx *= -1;
         e.shootTimer -= wdt;
         const dist = Math.abs(e.x - p.x);
         if (e.telegraph > 0) {
@@ -2797,13 +2925,18 @@
     ctx.globalAlpha = 1;
   }
 
+  function sectorAtWorldTile(tx) {
+    if (level && level.mode !== 'run') return currentSector();
+    return SECTORS[W.sectorIndexAtTile(tx)] || SECTORS[0];
+  }
+
   function drawDecorLayer(layer, alpha, parallax) {
     const list = level ? level.decor : [];
     for (let i = 0; i < list.length; i++) {
       const d = list[i];
       if (d.layer !== layer) continue;
       if (d.x < camera.x - 500 || d.x > camera.x + viewW + 500) continue;
-      const sec = SECTORS[W.sectorIndexAtTile(Math.floor(d.x / TILE))];
+      const sec = sectorAtWorldTile(Math.floor(d.x / TILE));
       const proj = depthProject(d.x, d.y, d.z);
       const w = d.w * proj.scale;
       const h = d.h * proj.scale;
@@ -3347,10 +3480,23 @@
   }
 
   function drawLegendCard(alpha, cx, cy) {
-    const w = Math.min(cw * 0.70, 640);
-    const h = 214;
+    const portrait = ch > cw * 1.05;
+    const w = Math.min(portrait ? cw - 28 : cw * 0.78, 640);
+    const pad = 16;
+    const colFrac = 0.34;
+    const txRel = portrait ? 18 : w * colFrac + 18;
+    const bodyW = w - txRel - pad;
+    const body = [];
+    for (let i = 0; i < LEGEND.body.length; i++) {
+      const wrapped = wrapText(LEGEND.body[i], bodyW, 12, 600);
+      for (let j = 0; j < wrapped.length; j++) body.push(wrapped[j]);
+    }
+    const faceH = portrait ? Math.min(w * 0.44, 168) : 172;
+    const h = portrait
+      ? faceH + 128 + body.length * 22
+      : Math.max(214, 118 + body.length * 22);
     const x = cx - w / 2;
-    const y = cy - h / 2;
+    const y = portrait ? Math.max(16, ch * 0.5 - h / 2) : cy - h / 2;
     ctx.save();
     ctx.globalAlpha = alpha;
     // panel
@@ -3373,28 +3519,31 @@
     }
     // The hero himself delivers the hand-off, drawn live: he breathes, blinks
     // and glances away while the card is up.
-    // The bust has to END inside the card: at 1.06 of the card height it was
-    // cropped by both edges, there were no boots to put a floor line under, and
-    // the "boots" line landed across his chest. 0.92 lifted a little leaves a
-    // strip of card under him for the floor to sit in.
-    const faceH = h * 0.8;
-    const faceX = x + w * 0.185;
-    const faceY = y + h * 0.44;
+    // The bust has to END inside the card: clipped to its own slot, with the
+    // phosphor floor line sitting under it.
+    const faceX = portrait ? x + w * 0.5 : x + w * (colFrac * 0.54);
+    const faceY = portrait ? y + 14 + faceH * 0.5 : y + h * 0.44;
     let alive = false;
     if (window.RunnerArt && window.RunnerArt.drawCompanion) {
       const tickMs = (legendTime > 0 ? legendTime : time) * 60;
+      ctx.save();
+      ctx.beginPath();
+      if (portrait) ctx.rect(x + 1, y + 1, w - 2, faceH + 14);
+      else ctx.rect(x + 1, y + 1, w * colFrac - 2, h - 2);
+      ctx.clip();
       alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
         blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
         glance: Math.sin(tickMs / 90) * 0.8
       });
+      ctx.restore();
     }
     if (!alive) {
       // No decoded bust yet: stand the game's own runner in the frame. An
       // empty ring with a scrollbar of text beside it reads as a broken image.
-      const standH = h * 0.92;
+      const standH = (portrait ? faceH : h) * 0.9;
       const standDrawn = window.RunnerArt && window.RunnerArt.draw &&
         window.RunnerArt.draw(ctx, 'idle', (legendTime > 0 ? legendTime : time) * 60,
-          faceX, faceY - h * 0.06, standH, standH, false, 1, null);
+          faceX, faceY - (portrait ? 0 : h * 0.06), standH, standH, false, 1, null);
       if (!standDrawn) {
         ctx.strokeStyle = 'rgba(57,255,136,0.18)';
         ctx.lineWidth = 1;
@@ -3403,18 +3552,13 @@
         ctx.stroke();
       }
     }
-    // A phosphor floor line under his boots ties him to the vault palette -- and
-    // it has to stay UNDER them. It used to sit at 0.93 of the card while the
-    // bust occupies the full height and hangs from its centre, so the line ran
-    // straight across his chest and read as a glitch, which is exactly how it
-    // was reported. The line is anchored to the bottom of the portrait column
-    // instead, and it stops short of the card's edge so it reads as floor.
-    const bootY = y + h - 11;
+    const bootY = portrait ? y + faceH + 18 : y + h - 11;
+    const bootHalf = w * (portrait ? 0.17 : 0.115);
     ctx.strokeStyle = 'rgba(57,255,136,0.32)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(faceX - w * 0.115, bootY);
-    ctx.lineTo(faceX + w * 0.115, bootY);
+    ctx.moveTo(faceX - bootHalf, bootY);
+    ctx.lineTo(faceX + bootHalf, bootY);
     ctx.stroke();
     // and a soft pool of light on that floor, so the line is a place he stands
     // rather than a rule drawn near him
@@ -3428,27 +3572,35 @@
     ctx.ellipse(faceX, bootY, w * 0.16, 12, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    // vertical rule between portrait and text
-    const colX = x + w * 0.36;
-    ctx.strokeStyle = 'rgba(255,184,77,0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(colX, y + 22);
-    ctx.lineTo(colX, y + h - 22);
-    ctx.stroke();
+    if (!portrait) {
+      // vertical rule between portrait and text
+      const colX = x + w * colFrac;
+      ctx.strokeStyle = 'rgba(255,184,77,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(colX, y + 22);
+      ctx.lineTo(colX, y + h - 22);
+      ctx.stroke();
+    }
 
-    const pad = 16;
-    const tx = colX + 18;
-    text(LEGEND.kicker, tx, y + 30, 10, '#ffb84d', 'left', 800);
-    text(LEGEND.title, tx, y + 54, 16, '#39ff88', 'left', 900);
+    const tx = x + txRel;
+    const headY = portrait ? bootY + 24 : y + 30;
+    let kickerSize = portrait ? 9 : 10;
+    ctx.font = '800 ' + kickerSize + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    while (kickerSize > 7 && ctx.measureText(LEGEND.kicker).width > bodyW) {
+      kickerSize -= 0.5;
+      ctx.font = '800 ' + Math.round(kickerSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    }
+    text(LEGEND.kicker, tx, headY, kickerSize, '#ffb84d', 'left', 800);
+    text(LEGEND.title, tx, headY + 24, portrait ? 15 : 16, '#39ff88', 'left', 900);
     ctx.strokeStyle = 'rgba(57,255,136,0.25)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(tx, y + 66);
-    ctx.lineTo(x + w - pad, y + 66);
+    ctx.moveTo(tx, headY + 36);
+    ctx.lineTo(x + w - pad, headY + 36);
     ctx.stroke();
-    for (let i = 0; i < LEGEND.body.length; i++) {
-      text(LEGEND.body[i], tx, y + 88 + i * 24, 12, '#cfe9d8', 'left', 600);
+    for (let i = 0; i < body.length; i++) {
+      text(body[i], tx, headY + 58 + i * 22, 12, '#cfe9d8', 'left', 600);
     }
     text(LEGEND.foot, x + w - pad, y + h - 18, 10, '#76a686', 'right', 800);
     ctx.restore();
@@ -3530,7 +3682,7 @@
       for (let tx = startX; tx <= endX; tx++) {
         const t = tileAt(tx, ty);
         if (!t) continue;
-        const sec = SECTORS[W.sectorIndexAtTile(tx)];
+        const sec = sectorAtWorldTile(tx);
         const p = worldToScreen(tx * TILE, ty * TILE);
         const s = TILE * scale;
         if (t === 1) {
@@ -3607,7 +3759,7 @@
   // looks, chosen by the sector the object stands in -- which is why the draw
   // call reads the tile, not the level.
   function pickupSector(x) {
-    return SECTORS[W.sectorIndexAtTile(Math.floor(x / TILE))] || SECTORS[0];
+    return sectorAtWorldTile(Math.floor(x / TILE));
   }
 
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
@@ -4833,7 +4985,7 @@
           // or the shadow's transform survives into the next frame.
           ctx.fillStyle = 'rgba(0,0,0,0.34)';
           ctx.beginPath();
-          ctx.ellipse(p.x - e.dir * 3 * s, p.y + 15 * s, 9 * s, 2.2 * s, 0, 0, Math.PI * 2);
+          ctx.ellipse(-e.dir * 3 * s, 15 * s, 9 * s, 2.2 * s, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
           continue;
@@ -5380,9 +5532,12 @@
       ctx.fillRect(bx + 8, by + (compact ? 17 : 20), (bw - 16) * frac, compact ? 5 : 6);
       ctx.restore();
     }
-    // Tiny scrolling ASCII uplink line under the track name.
-    const uplink = '[' + asciiLine(Math.floor(time * 2) + (track.index + 1) * 31, 8) + '] NODE-' + String(currentSector().id).toUpperCase() + ' :: LINK OK';
-    text(uplink, cw - pad, top + 90, 8, 'rgba(57,255,136,0.6)', 'right', 400);
+    // Tiny scrolling ASCII uplink line under the track name (suppressed while
+    // the boat countdown box uses the same slot).
+    if (!(boat && boat.left > 0)) {
+      const uplink = '[' + asciiLine(Math.floor(time * 2) + (track.index + 1) * 31, 8) + '] NODE-' + String(currentSector().id).toUpperCase() + ' :: LINK OK';
+      text(uplink, cw - pad, top + 90, 8, 'rgba(57,255,136,0.6)', 'right', 400);
+    }
 
     bar(pad, top + 16, 150, 13, player.hp / player.maxHp, '#ff4d5a', 'HP');
     bar(pad, top + 48, 150, 10, player.focus / player.maxFocus, '#38e8ff', 'ФОКУС');
@@ -5415,7 +5570,7 @@
         text('РЕЖИМ БОГА', pad + 6, gy, 8, '#39ff88', 'left', 800);
       }
       drawHudRight(compact);
-      if (touch.enabled) drawTouchControls();
+      if (touch.enabled && state === 'playing' && !shop && !upgrade && !preamble) drawTouchControls();
       return;
     }
     text('СЧЁТ ' + score, pad, top + 108, 13, '#d7f5e1', 'left', 800);
@@ -5447,7 +5602,7 @@
 
     drawHudRight(compact);
 
-    if (touch.enabled) drawTouchControls();
+    if (touch.enabled && state === 'playing' && !shop && !upgrade && !preamble) drawTouchControls();
   }
 
   // The right-hand column of the HUD. Split out so the compact (landscape
@@ -5701,10 +5856,13 @@
     if (window.RunnerArt && window.RunnerArt.drawIcon) {
       window.RunnerArt.drawIcon(ctx, gearX, gearY, gearR, time * 60);
     }
-    const titleX = Math.min(cx + w * 0.12, x + w - 120);
-    text('VAULT RUNNER II', titleX, y + h * 0.13, Math.min(38, w * 0.082), '#39ff88', 'center', 900);
+    const leftEdge = gearX + gearR * 1.12 + 10;
+    const availW = Math.max(120, x + w - 14 - leftEdge);
+    const titleX = leftEdge + availW / 2;
+    const titleSize = Math.min(38, availW / 9.2);
+    text('VAULT RUNNER II', titleX, y + h * 0.13, titleSize, '#39ff88', 'center', 900);
     // Gas naming for the chapters: VAULT RUNNER II · NEON
-    text('NEON PROTOCOL', titleX, y + h * 0.13 + Math.min(32, w * 0.07), Math.min(19, w * 0.043), '#ffb84d', 'center', 800);
+    text('NEON PROTOCOL', titleX, y + h * 0.13 + Math.min(32, titleSize * 0.85), Math.min(19, titleSize * 0.55), '#ffb84d', 'center', 800);
     text('2.5D ПЛАТФОРМЕР · ЦИФРОВОЙ ФОКУС', cx, y + h * 0.29, Math.min(11, w * 0.027), '#76a686', 'center', 700);
 
 
@@ -5917,8 +6075,8 @@
     ctx.fillStyle = 'rgba(2,6,4,0.8)';
     ctx.fillRect(0, 0, cw, ch);
     const w = Math.min(cw - 26, 540);
-    const rowH = 40;
     const rows = loadout.rows || [];
+    const rowH = Math.min(40, Math.max(28, Math.floor((ch - 156) / Math.max(1, rows.length))));
     // The panel is exactly as tall as the manifest: rows, the button, its one
     // line of help. It used to leave a third of the panel empty at the bottom.
     const h = Math.min(ch - 20, 82 + rowH * rows.length + 8 + 40 + 30);
@@ -6096,14 +6254,14 @@
     }
     ctx.restore();
 
-    if (state === 'playing' && legendTime < LEGEND_SECONDS) {
+    if (state === 'playing' && !preamble && legendTime < LEGEND_SECONDS) {
       const a = legendAlpha();
       if (a > 0.01) drawLegendCard(a, cw / 2, ch * 0.42);
     }
 
     if (state !== 'menu') {
       drawHUD();
-      if (state === 'playing' && legendTime >= LEGEND_SECONDS) drawHeroChip();
+      if (state === 'playing' && !preamble && legendTime >= LEGEND_SECONDS) drawHeroChip();
     }
     // The location card goes over everything, HUD and hero chip included: it is
     // a moment, and a moment that the score line cuts in half is not one.
@@ -6160,7 +6318,17 @@
     e.preventDefault();
     A.unlock();
     const p = point(e);
+    if (state === 'playing' && preamble) {
+      endPreamble(player);
+      return;
+    }
     const id = hitButton(p);
+    if (state === 'playing' && (shop || upgrade)) {
+      if (id && (id.indexOf('shop:') === 0 || id.indexOf('yard:') === 0)) {
+        activate(id);
+      }
+      return;
+    }
     if (id) {
       if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' ||
           id === 'focus' || id === 'dodge' || id === 'down') {
