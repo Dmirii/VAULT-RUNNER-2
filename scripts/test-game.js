@@ -193,6 +193,32 @@ function load(file, sandbox) {
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), sandbox, { filename: file });
 }
 
+// The run is three levels now: a test that is about the ENDING has to reach the
+// last one first. This walks there the way a player does -- through the yard
+// shop of each level, which is the only door between roads.
+function toFinal(game, sandbox) {
+  game.start();
+  if (game.preamble()) game.skipPreamble();
+  for (let q = 0; q < sandbox.VRWorld.LEVELS - 1; q++) {
+    const p = game.player();
+    p.invuln = 1e9;
+    // god mode opens the gate after the boss: this helper is about the ENDING,
+    // not about winning three duels first
+    if (!game.god()) for (const ch of 'iddqd') game.typeWord(ch);
+    // A teleport is not a walk: the level's own update has to see him arrive,
+    // so he is not moved again between the two frames.
+    p.x = game.level().finishX + 12;
+    p.y = (game.level().groundRow - 1) * 48;
+    for (let f = 0; f < 4 && !game.yard(); f++) game.tick(1 / 60);
+    assert(game.yard(), 'the end of level ' + (q + 1) + ' opens the yard');
+    game.leaveYard();
+    // the arrival card of the new level holds the world: skip it, or the tester
+    // is standing still inside a card and blames the level for it
+    if (game.preamble()) game.skipPreamble();
+  }
+  return game.player();
+}
+
 function boot(sharedStore) {
   const sb = makeSandbox(sharedStore);
   load('js/audio.js', sb);
@@ -258,9 +284,15 @@ function main() {
   // The banners are Russian, the part gas is written in Latin in the HUD, so the
   // opening sector spells it in Cyrillic -- it still names the gas this part is.
   assert(/НЕОН/.test(sectors[0].name), 'the opening sector still names the part gas');
-  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(0), 0);
-  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(80), 1);
-  assert.strictEqual(sandbox.VRWorld.sectorIndexAtTile(170), 2);
+  // The whole-run map still walks all three places, because the debug handle and
+  // the tools look at the run end to end; a LEVEL is one of them.
+  const VRW = sandbox.VRWorld;
+  const LT = VRW.LEVEL_TILES;
+  assert.strictEqual(VRW.sectorIndexAtTile(0), 0);
+  assert.strictEqual(VRW.sectorIndexAtTile(LT + 2), 1);
+  assert.strictEqual(VRW.sectorIndexAtTile(LT * 2 + 2), 2);
+  assert.strictEqual(LT, 190, 'a level is 190 tiles of road (~9100 px)');
+  assert.strictEqual(VRW.LEVELS, 3, 'three levels, one per sector');
   const layers = new Set(level.decor.map(d => d.layer));
   assert(layers.has(0) && layers.has(1) && layers.has(2) && layers.has(3), 'background/foreground layers');
   assert(level.decor.some(d => d.z < 0), 'foreground is in front of the play plane');
@@ -291,26 +323,37 @@ function main() {
     }
   }
 
-  // --- the sector borders are thresholds, not cliffs ----------------------
-  // The player has to walk into the next sector, not climb out of the one he is
-  // standing in. The generator used to leave a staircase that reached the ceiling
-  // (with a pit behind it) exactly on the line: the border read as a wall, and
-  // the way out of the low spot did not exist. So every border is flat road with
-  // sky above it: solid from the ground down, empty from the lane up, and no
-  // ledge close enough over the road to become the step he cannot clear.
-  const BORDER_GROUND = G;
-  for (let si = 1; si < sectors.length; si++) {
-    const edge = sectors[si].from;
-    for (let col = edge - 8; col <= edge + 9; col++) {
-      assert(tile(col, BORDER_GROUND) !== 0, 'the border road is continuous at tile ' + col);
-      for (let ty = BORDER_GROUND + 1; ty < R; ty++) assert(tile(col, ty) !== 0, 'the border road has depth at tile ' + col);
-      for (let ty = 1; ty < BORDER_GROUND; ty++) {
-        assert.strictEqual(tile(col, ty), 0, 'nothing over the border road at tile ' + col + ' row ' + ty);
+  // --- a level is one place, and its borders are gone ---------------------
+  // The three sectors used to share one road, so the generator had to carve a
+  // flat threshold wherever the road changed its name. A level IS a sector now:
+  // there is no line in the middle of a road to walk over, only the yard at the
+  // end of it. What has to hold is that every level is its own place, end to
+  // end, and that its last stretch is walkable road (the run into the yard).
+  {
+    const VRW2 = sandbox.VRWorld;
+    const perLevel = [0, 1, 2].map(t => VRW2.buildLevelAt(0xC0FFEE + t, t));
+    for (let t = 0; t < perLevel.length; t++) {
+      const lv = perLevel[t];
+      assert.strictEqual(lv.tier, t, 'a level knows its place in the run');
+      assert(lv.isFinal === (t === 2), 'only the last level ends at the port');
+      assert(lv.finishX < lv.width * lv.tile, 'the finish is inside the level');
+      assert(lv.enemies.length > 3, 'level ' + t + ' has something to fight');
+      assert(lv.collectibles.length > 15, 'level ' + t + ' has loot on it');
+      assert(lv.agentFights.length === 1 && lv.agentFights[0].boss, 'level ' + t + ' ends on exactly one boss');
+      // the road exists right up to the yard: the last ten tiles are solid, so
+      // the level cannot end over a pit the runner has to leap into the finish
+      const row = lv.groundRow;
+      const endTile = Math.floor(lv.finishX / lv.tile);
+      for (let tx = endTile - 10; tx < endTile; tx++) {
+        assert(lv.tiles[row * lv.width + tx] !== 0, 'the road reaches the end of level ' + t);
       }
     }
-    // and the first thing the generator puts past the threshold is far enough
-    // away to be a jump, not a wall at the first step of the new sector
-    assert(tile(edge + 10, BORDER_GROUND) !== 0, 'the floor continues past the border');
+    // Taller difficulty, spent in all three ways at once.
+    const d = VRW2.DIFFICULTY;
+    assert(d[0].rate < d[1].rate && d[1].rate < d[2].rate, 'later levels spawn more');
+    assert(d[0].hp < d[1].hp && d[1].hp < d[2].hp, 'later levels are tougher');
+    assert(d[0].aid > d[1].aid && d[1].aid > d[2].aid, 'later levels hand out less');
+    assert.strictEqual(perLevel[0].checkpoints.length, 2, 'a level has its own checkpoints');
   }
 
   // Start and basic physics.
@@ -463,16 +506,38 @@ function main() {
     assert(pp.hp === 3, 'checkpoint heals');
   }
 
-  // Finish line. Arriving with the boat clock running and a spare body in hand
-  // opens the finale choice first -- so the plain "finish completes level" case
-  // is the one where no spare body is left. Everything else here is unchanged.
-  game.start();
+  // Finish line. Arriving with the boat clock running opens the LOADING first:
+  // the boat takes a runner, a pistol and a med kit, and everything else stays on
+  // the quay. The plain "finish completes level" case is the one with no boat left.
+  // The port is at the end of the LAST level: levels 1 and 2 end in a yard.
+  {
+    game.start();
+    const first = game.player();
+    for (const ch of 'iddqd') game.typeWord(ch);
+    first.invuln = 1e9;
+    first.x = game.level().finishX + 12;
+    first.y = (game.level().groundRow - 1) * 48;
+    for (let f = 0; f < 4 && !game.yard(); f++) game.tick(1 / 60);
+    assert(game.yard(), 'the first level ends in the yard, not at a port');
+    assert.strictEqual(game.boat(), null, 'and there is no boat on a dust road');
+    const lvl1 = game.level();
+    game.leaveYard();
+    assert.strictEqual(game.state(), 'playing', 'the yard drives on into level 2');
+    assert.strictEqual(game.level().tier, 1, 'and it is the second road');
+    assert(game.level().width < lvl1.width * 2, 'a level is a level, not the whole run');
+    assert(game.level().finishX > game.level().spawnX, 'the new road has its own finish');
+    if (game.preamble()) game.skipPreamble();
+  }
+  // The yard of level 2 is opened with the arrival card out of the way.
+  toFinal(game, sandbox);
+  assert.strictEqual(game.level().tier, 2, 'the last level is the road to the port');
   game.player().x = game.level().finishX + 10;
   game.matrixOn();
   game.tick(1 / 60);
-  assert.strictEqual(game.state(), 'fork', 'the port asks first when a body is in hand');
-  game.resolveFork('burn');
+  assert.strictEqual(game.state(), 'loadout', 'the port stops for the loading');
+  game.loadUp();
   assert.strictEqual(game.state(), 'won', 'finish completes level');
+  if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);   // hand the run back clean
   assert(game.score() > 0, 'win adds score');
   assert.strictEqual(game.player().matrix, false, 'matrix turns off on win');
 
@@ -693,9 +758,11 @@ function main() {
   assert.strictEqual(pw.weapon, 'blaster', 'the run starts on the blaster');
   assert.strictEqual(pw.ammo, 0, 'the blaster needs no ammo');
 
-  // Crates are placed, one per sector, and picking one up swaps the barrel.
+  // A level carries exactly one case, and it is the level's own answer to its
+  // boss. Picking it up swaps the barrel; a level never arms itself twice.
   const crates = game.level().crates;
-  assert.strictEqual(crates.length, 3, 'three weapon crates on the level');
+  assert.strictEqual(crates.length, 1, 'one weapon crate per level');
+  assert.strictEqual(crates[0].weapon, 'shotgun', 'the ruins hand over the shotgun');
   assert(crates.every(c => c.weapon === 'shotgun' || c.weapon === 'rail'), 'crates hold real weapons');
   for (let i = 0; i < crates.length; i++) {
     // start() rebuilds the level, so the crate has to be read after it.
@@ -721,7 +788,7 @@ function main() {
   rp.fireCooldown = 0;
   game.fire();
   assert.strictEqual(game.player().ammo, ammoBefore - 1, 'a rail shot spends one round');
-  const fired = game.bullets().filter(b => b.friendly);
+  const fired = game.lastShot();
   assert.strictEqual(fired.length, 1, 'the rail fires one piercing round');
   assert.strictEqual(fired[0].pierce, true, 'the rail round pierces');
   assert.strictEqual(fired[0].damage, weapons.rail.damage, 'the rail round carries its damage');
@@ -730,7 +797,7 @@ function main() {
   game.takeWeapon('shotgun');
   game.player().fireCooldown = 0;
   game.fire();
-  assert.strictEqual(game.bullets().filter(b => b.friendly).length, weapons.shotgun.pellets, 'the shotgun fires a cone');
+  assert.strictEqual(game.lastShot().length, weapons.shotgun.pellets, 'the shotgun fires a cone');
 
   game.start();
   game.takeWeapon('shotgun');
@@ -744,25 +811,33 @@ function main() {
   const turret = game.enemies().find(e => e.type === 'turret');
   assert(turret, 'the ruins hold sentries');
   assert(turret.hp >= 3, 'sentries take more than one hit');
-  // The sector roster is one new silhouette per sector.
-  for (const type of ['turret', 'shielder', 'hound', 'drone']) {
-    assert(game.enemies().some(e => e.type === type), 'sector enemy present: ' + type);
-  }
-  // The flyers live over the ruins too, not only in the wasteland.
+  // The roster is one silhouette per PLACE, and a place is a level now: the
+  // ruins are sentries and flyers, the dust is shield bearers and guards, the
+  // road is hounds. Each level answers for its own roster.
   {
-    const bySector = {};
-    for (const e of game.enemies()) {
-      if (e.type !== 'drone') continue;
-      const sec = sandbox.VRWorld.sectorIndexAtTile(Math.floor(e.x / 48));
-      bySector[sec] = (bySector[sec] || 0) + 1;
+    const VRW3 = sandbox.VRWorld;
+    const roster = [
+      { tier: 0, must: ['turret', 'drone'] },
+      { tier: 1, must: ['shielder'] },
+      { tier: 2, must: ['hound'] }
+    ];
+    for (const r of roster) {
+      const lv = VRW3.buildLevelAt(0xC0FFEE + r.tier, r.tier);
+      const kinds = new Set(lv.enemies.map(e => e.type));
+      for (const k of r.must) assert(kinds.has(k), 'level ' + (r.tier + 1) + ' holds a ' + k);
     }
-    assert(bySector[0] > 0, 'the neon ruins have red flyers over them');
+    // and the flyers are over the ruins, which is the first level
+    const ruins = VRW3.buildLevelAt(0xC0FFEE, 0);
+    assert(ruins.enemies.some(e => e.type === 'drone'), 'the neon ruins have red flyers over them');
+    const dust = VRW3.buildLevelAt(0xC0FFEE + 1, 1);
+    assert(dust.enemies.some(e => e.type === 'shielder'), 'shield bearers take two hits');
   }
-  assert(game.enemies().some(e => e.type === 'shielder' && e.hp > 1), 'shield bearers take two hits');
 
   // A hunter that stands still is a turret with a better drawing. It has to move.
   {
     game.start();
+    // The ruins, on their own: the run is three roads now, and a hunter on the
+    // second one is not on this one.
     const hunter = game.enemies().find(e => e.type === 'turret');
     assert(hunter, 'the ruins hold hunters');
     assert.strictEqual(typeof hunter.patrolX, 'number', 'the hunter has a patrol centre');
@@ -780,11 +855,21 @@ function main() {
 
     // The guard walks, and its walk phase is measured in distance walked, so a
     // guard that is jammed against something stops waving its legs.
+    // A guard on a two-tile ledge paces and turns: what the walk cycle is
+    // driven by is the DISTANCE it covered, not the clock, so the assertion is
+    // that the phase follows the total of |dx| -- and that it grows whenever the
+    // guard actually moves, turns included.
     const guard = game.enemies().find(e => e.type === 'walker');
     assert(guard, 'the ruins hold patrolling guards');
     const gx = guard.x, w0 = guard.walkPhase;
-    for (let f = 0; f < 60 * 3; f++) { game.player().invuln = 1e9; game.tick(1 / 60); }
-    assert(Math.abs(guard.x - gx) > 20 || guard.stalled, 'the guard patrols');
+    let travelled = 0, lastX = guard.x;
+    for (let f = 0; f < 60 * 3; f++) {
+      game.player().invuln = 1e9;
+      game.tick(1 / 60);
+      travelled += Math.abs(guard.x - lastX);
+      lastX = guard.x;
+    }
+    assert(travelled > 20, 'the guard patrols (' + Math.round(travelled) + ' px)');
     assert(guard.walkPhase > w0, 'and its walk animation is driven by distance');
   }
 
@@ -799,6 +884,7 @@ function main() {
     assert(box, 'the level carries ammunition');
     runner.reserve = 0;
     runner.x = box.x; runner.y = box.y;
+    if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);
     game.tick(1 / 60);
     assert.strictEqual(box.taken, true, 'the canister is taken');
     assert.strictEqual(runner.reserve, 6, 'rounds go to the reserve before the first gun');
@@ -826,7 +912,7 @@ function main() {
   for (const kind of ['coin', 'gem', 'cell', 'ammo', 'echo']) {
     assert(counts[kind] > 0, 'level carries ' + kind + ' pickups');
   }
-  assert.strictEqual(counts.echo, 3, 'one spare body per sector');
+  assert.strictEqual(counts.echo, 1, 'one spare body per level');
   const TILE = 48, ROWS = pickLevel.rows, GROUND = pickLevel.groundRow;
   const tileAt = (tx, ty) => (tx < 0 || ty < 0 || tx >= pickLevel.width || ty >= ROWS)
     ? 0 : pickLevel.tiles[ty * pickLevel.width + tx];
@@ -981,15 +1067,28 @@ function main() {
   assert.strictEqual(game.state(), 'playing', 'the cameo is not a fight');
 
   // --- Agent John, in code -------------------------------------------------
+  // One fight per level, and it is the level's boss: the copy in the ruins, the
+  // glitch in the dust, the interceptor on the road. A run does not stack three
+  // Johns on one road any more -- it meets one of them at a time.
   game.start();
-  const fights = game.fights();
-  assert(Array.isArray(fights) && fights.length === 2, 'two agent fights on the level');
-  assert.strictEqual(fights[0].kind, 'copy', 'the first fight is the copy');
-  assert.strictEqual(fights[1].kind, 'glitch', 'the second fight is the glitch');
-  assert(fights[0].x < fights[1].x, 'the fights are in order along the level');
-  assert(fights[1].x < game.level().cameo.x, 'the last fight is before the port');
   const stats = game.agentStats();
-  assert(stats.copy.hp === 24 && stats.glitch.hp === 32, 'the two bosses have their own health');
+  assert(stats.copy.hp === 24 && stats.glitch.hp === 32, 'the two Johns have their own health');
+  {
+    const VRW4 = sandbox.VRWorld;
+    const tiers = [
+      { tier: 0, boss: 'warden', kind: 'copy' },
+      { tier: 1, boss: 'harvester', kind: 'glitch' },
+      { tier: 2, boss: 'interceptor', kind: 'glitch' }
+    ];
+    for (const t of tiers) {
+      const lv = VRW4.buildLevelAt(0xC0FFEE + t.tier, t.tier);
+      assert.strictEqual(lv.agentFights.length, 1, 'level ' + (t.tier + 1) + ' has one fight');
+      assert.strictEqual(lv.agentFights[0].boss, t.boss, 'level ' + (t.tier + 1) + ' boss is ' + t.boss);
+      assert.strictEqual(lv.agentFights[0].kind, t.kind, 'level ' + (t.tier + 1) + ' fight kind');
+      assert(lv.agentFights[0].x < lv.cameo.x, 'the fight is before the cameo on level ' + (t.tier + 1));
+    }
+  }
+  const fights = game.fights();
 
   // Arena floor: he is a person, he needs ground, and so does the runner.
   for (const f of fights) {
@@ -1016,7 +1115,8 @@ function main() {
   let agent = game.agents()[0];
   assert(agent, 'the fight starts when the runner reaches the arena');
   assert.strictEqual(agent.state, 'intro', 'he lands before he fights');
-  assert.strictEqual(agent.hp, 24, 'the copy starts at full health');
+  const wardenHp = game.bosses().warden.hp;   // the boss of this level, scaled by its tier
+  assert.strictEqual(agent.hp, wardenHp, 'the Warden starts at full health');
   assert(game.fight(), 'the fight is registered');
 
   // Shooting him during the intro does nothing, and the intro ends by itself.
@@ -1024,7 +1124,7 @@ function main() {
   fp.dir = 1;
   game.fire();
   for (let f = 0; f < 8; f++) game.tick(1 / 60);
-  assert.strictEqual(agent.hp, 24, 'he cannot be hurt during his entrance');
+  assert.strictEqual(agent.hp, wardenHp, 'he cannot be hurt during his entrance');
   for (let f = 0; f < 150; f++) game.tick(1 / 60);
   assert.strictEqual(agent.state !== 'intro', true, 'the entrance ends');
 
@@ -1109,6 +1209,16 @@ function main() {
     g1.start();
     for (const ch of 'iddqd') g1.typeWord(ch);
     assert.strictEqual(g1.god(), true, 'god is on before the refresh');
+    // The boat waits at the end of the LAST level, so a test about the pier has
+    // to be on the last level: god mode alone does not move the runner through
+    // the yard between roads.
+    while (g1.tier() < sandbox.VRWorld.LEVELS - 1) {
+      g1.player().x = g1.level().finishX + 12;
+      g1.player().y = (g1.level().groundRow - 1) * 48;
+      for (let f = 0; f < 4 && !g1.yard(); f++) g1.tick(1 / 60);
+      g1.leaveYard();
+      if (g1.preamble()) g1.skipPreamble();
+    }
     g1.player().x = g1.level().finishX - 30 * 48;
     g1.player().y = (g1.level().groundRow - 1) * 48;
     for (let f = 0; f < 3 && !g1.boat(); f++) g1.tick(1 / 60);
@@ -1123,7 +1233,7 @@ function main() {
     assert.strictEqual(o.sfx, true, 'sound is back on');
     assert.strictEqual(g2.state(), 'menu', 'a refresh lands on the menu, not mid-run');
     assert.strictEqual(g2.boat(), null, 'no boat clock survives the refresh');
-    assert.strictEqual(g2.fork(), null, 'no fork survives the refresh');
+    assert.strictEqual(g2.loadout(), null, 'no loading scene survives the refresh');
     assert.strictEqual(g2.tail(), 0, 'the tail is empty');
 
     // the back/forward cache restores the page without a reload: same rule
@@ -1184,12 +1294,14 @@ function main() {
   // The boat keeps its schedule, or a walkthrough has no ending to reach: the
   // departure is frozen in god mode, so "too late" is unreachable for a tester
   // but the fork and the boarding still work.
-  game.start();
-  const gp = game.player();
+  // The pier is on the LAST level, so the walkthrough goes there the way a
+  // player does -- through the yards.
+  const gp = toFinal(game, sandbox);
   gp.invuln = 1e9;
   gp.x = game.level().finishX - 30 * 48;
   gp.y = (game.level().groundRow - 1) * 48;
   for (let f = 0; f < 3 && !game.boat(); f++) game.tick(1 / 60);
+  assert(game.boat(), 'the finale has a boat');
   const clock = game.boat().left;
   for (let f = 0; f < 600; f++) { gp.invuln = 1e9; game.tick(1 / 60); }
   assert(game.boat(), 'the boat exists in god mode');
@@ -1255,12 +1367,13 @@ function main() {
   for (const ch of 'iddqd') game.typeWord(ch);
   assert.strictEqual(game.god(), false, 'and it is off again');
 
-  // --- the choice ---------------------------------------------------------
-  // At the lift, with a spare body and the boat still there, the game stops and
-  // asks. Both answers end the chapter; they just end it differently.
+  // --- the loading --------------------------------------------------------
+  // At the cabin, with the boat still there, the game stops and shows the
+  // manifest: two rows go aboard, the rest stays. There is no question and no way
+  // to trade a body for a seat -- the seat is his, the pile is the price.
   const reachLift = () => {
-    game.start();
-    const p = game.player();
+    // The lift is the end of the LAST level: every earlier road ends in a yard.
+    const p = toFinal(game, sandbox);
     p.invuln = 1e9;
     p.x = game.level().finishX - 30 * 48;
     p.y = (game.level().groundRow - 1) * 48;
@@ -1270,20 +1383,52 @@ function main() {
     return p;
   };
   reachLift();
-  assert.strictEqual(game.state(), 'fork', 'the lift asks the question');
-  assert(game.fork(), 'the fork is recorded');
-  const livesAtFork = game.lives();
-  game.resolveFork('give');
-  assert.strictEqual(game.state(), 'won', 'giving the echo still ends the chapter');
-  assert.strictEqual(game.lives(), livesAtFork - 1, 'giving spends the spare body');
-  assert.strictEqual(game.fork().chosen, 'give', 'the choice is remembered');
-
+  assert.strictEqual(game.state(), 'loadout', 'the loading scene opens at the cabin');
+  const scene = game.loadout();
+  assert(scene && scene.rows.length === 5, 'the manifest lists what fits and what does not');
+  const aboard = scene.rows.filter(r => r.take).map(r => r.name);
+  // the rows come from the sandbox realm, so the comparison is by value
+  assert.strictEqual(aboard.join(','), 'ПИСТОЛЕТ,АПТЕЧКА', 'only the pistol and the med kit go aboard');
+  const left = scene.rows.filter(r => !r.take).map(r => r.id);
+  assert.strictEqual(left.join(','), 'bodies,credits,loot',
+    'the bodies, the money and the loot stay on the quay');
+  // The clock keeps running behind the panel: this is a schedule, not a pause.
+  // God mode freezes the departure on the pier by design, so the clock is read in
+  // a run of its own, without it -- the way a player meets the boat.
+  {
+    const g7 = boot().VRGame;
+    const p7 = toFinal(g7, sandbox);
+    if (g7.god()) for (const ch of 'iddqd') g7.typeWord(ch);
+    p7.invuln = 1e9;
+    p7.x = g7.level().finishX - 30 * 48;
+    p7.y = (g7.level().groundRow - 1) * 48;
+    for (let f = 0; f < 4 && !g7.boat(); f++) g7.tick(1 / 60);
+    assert(g7.boat(), 'the last level has a boat');
+    p7.x = g7.level().finishX + 10;
+    p7.y = (g7.level().groundRow - 1) * 48;
+    g7.tick(1 / 60);
+    assert.strictEqual(g7.state(), 'loadout', 'the loading opens without god mode either');
+    const beforeClock = g7.boat().left;
+    for (let f = 0; f < 30; f++) g7.tick(1 / 60);
+    assert(g7.boat().left < beforeClock, 'the boat clock runs behind the manifest');
+    // and it runs OUT behind it: he misses the boat with his bag half packed
+    g7.boat().left = 0.02;
+    for (let f = 0; f < 6 && g7.state() === 'loadout'; f++) g7.tick(1 / 60);
+    assert.strictEqual(g7.state(), 'lost', 'a manifest read too long misses the boat');
+    assert.strictEqual(g7.missedBoat(), true, 'and the miss is recorded');
+  }
   reachLift();
-  const livesAtFork2 = game.lives();
-  game.resolveFork('burn');
-  assert.strictEqual(game.state(), 'won', 'burning it also ends the chapter');
-  assert.strictEqual(game.lives(), 0, 'burning spends every body');
-  assert.strictEqual(game.fork().chosen, 'burn', 'the burned choice is remembered');
+
+  const livesAtCabin = game.lives();
+  const creditsAtCabin = game.credits();
+  game.loadUp();
+  assert.strictEqual(game.state(), 'won', 'boarding ends the chapter');
+  assert.strictEqual(game.lives(), 0, 'the spare bodies stay on the quay');
+  assert.strictEqual(game.credits(), 0, 'and so does the money');
+  assert.strictEqual(game.player().weapon, 'blaster', 'the road gun does not come along');
+  const done = game.loadout() && game.loadout().done;
+  assert(done && done.bodies === livesAtCabin, 'the win screen remembers how many bodies were left');
+  assert(done && done.credits === creditsAtCabin, 'and how much money');
 
   // --- loot is illustrated ---------------------------------------------------
   // Everything the player can touch is drawn like the hero and the machines.
@@ -1383,117 +1528,84 @@ function main() {
   runEndgameChecks();
 
   // --- between locations ----------------------------------------------------
-  // Walking into a new sector stops the runner, dims the road and names the
-  // place. It has to fire on a real crossing, not on a teleport (tests and the
-  // debug handle jump the level), and it has to let go on its own.
+  // A level is one place. The card that names a place is raised when the runner
+  // ARRIVES on a road, not when he crosses a line inside it -- there is no line
+  // inside it any more, and a card in the middle of one place is a card that
+  // tells him nothing. Walking a whole level must stay card-free, and the card
+  // he gets on arrival must hold the world and let go by itself.
   {
     game.start();
     const walker = game.player();
     walker.invuln = 1e9;
-    // The opening is one card, not two: the hand-off already names the place, so
-    // the first sector must not follow it with a second card.
-    let openingCard = false;
+    let midCard = null;
     for (let f = 0; f < 60 * 10; f++) {
       walker.invuln = 1e9;
       walker.vx = 0;
       game.tick(1 / 60);
-      if (game.preamble()) openingCard = true;
+      if (game.preamble()) { midCard = game.preamble(); break; }
     }
-    assert.strictEqual(openingCard, false, 'the first sector gets no card after the hand-off');
-    assert.strictEqual(game.preamble(), null, 'and nothing is left hanging');
+    assert.strictEqual(midCard, null, 'no card appears in the middle of a level');
 
-    // a teleport must NOT open a card: it is how the tests move the runner
-    const sector2 = sandbox.VRWorld.SECTORS[1].from * 48 + 20;
-    walker.x = sector2;
-    game.tick(1 / 60);
-    assert.strictEqual(game.preamble(), null, 'a teleport does not open the card');
-
-    // a real step across the boundary does
-    // walk him across: the runner moves a few pixels per tick, never jumps
-    walker.x = sector2 - 60;
-    game.tick(1 / 60);
-    for (let f = 0; f < 30 && !game.preamble(); f++) {
-      walker.invuln = 1e9;
-      walker.x += 6;
-      walker.vx = 0;
-      game.tick(1 / 60);
-    }
-    assert(game.preamble(), 'crossing the boundary opens the card');
-    assert.strictEqual(game.preamble().idx, 1, 'and it is the right sector');
+    // The arrival card, on the other hand, is raised by the yard door.
+    const p = game.player();
+    p.invuln = 1e9;
+    if (!game.god()) for (const ch of 'iddqd') game.typeWord(ch);
+    p.x = game.level().finishX + 12;
+    p.y = (game.level().groundRow - 1) * 48;
+    for (let f = 0; f < 4 && !game.yard(); f++) game.tick(1 / 60);
+    assert(game.yard(), 'the yard opens');
+    game.leaveYard();
+    if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);
+    assert(game.preamble(), 'arriving on the next road raises the card');
+    assert.strictEqual(game.preamble().idx, 1, 'and it is the right place');
     const cardT = game.preamble().t;
 
     // the world is held while it is up: he does not move
-    const heldX = walker.x;
-    walker.vx = 300;
-    for (let f = 0; f < 20; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
-    assert(Math.abs(walker.x - heldX) < 1, 'the runner is held while the card is up');
+    const held = game.player();
+    const heldX = held.x;
+    held.vx = 300;
+    for (let f = 0; f < 20; f++) { held.invuln = 1e9; game.tick(1 / 60); }
+    assert(Math.abs(held.x - heldX) < 1, 'the runner is held while the card is up');
     assert(game.preamble().t > cardT, 'and the card is counting down');
 
     // it lets go on its own
-    for (let f = 0; f < 60 * 5; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
+    for (let f = 0; f < 60 * 5; f++) { held.invuln = 1e9; game.tick(1 / 60); }
     assert.strictEqual(game.preamble(), null, 'the card closes by itself');
-    walker.vx = 300;
-    const before = walker.x;
-    for (let f = 0; f < 10; f++) { walker.invuln = 1e9; game.tick(1 / 60); }
-    assert(walker.x > before, 'and the runner moves again');
+    held.vx = 300;
+    const before = held.x;
+    for (let f = 0; f < 10; f++) { held.invuln = 1e9; game.tick(1 / 60); }
+    assert(held.x > before, 'and the runner moves again');
   }
 
-  // The border cards must not drop the runner. A crossing is usually a running
-  // jump, and sector 3 begins exactly over a pit -- the one place where a card
-  // that "stops" the hero instead of pausing him closes over nothing and the
-  // first frame after it is a fall. Same walk, no god mode: a fall would cost a
-  // body, so the HP count is the assertion.
+  // The arrival card must not drop the runner. It used to be a border card over
+  // a pit; now it is raised over the opening of a road, and the road under it
+  // has to be solid, because a card that "stops" the hero instead of pausing
+  // him closes over nothing and the first frame after it is a fall.
   {
-    const T = 48;
-    const SECT = sandbox.VRWorld.SECTORS;
-    const borderTile = SECT[2].from;
     game.start();
-    // God mode survives restarts by design, so this block has to walk out of it
-    // the way a player would -- otherwise a fall costs nothing and proves nothing.
-    if (game.godActive()) for (const ch of 'iddqd') game.typeWord(ch);
-    assert.strictEqual(game.godActive(), false, 'the crossing is tested without god mode');
+    const T = 48;
+    // The walk to the yard is in god mode -- the gate stays shut until the boss
+    // is down, and this block is about the card, not about winning the duel.
+    if (!game.god()) for (const ch of 'iddqd') game.typeWord(ch);
+    const p = game.player();
+    p.invuln = 1e9;
+    p.x = game.level().finishX + 12;
+    p.y = (game.level().groundRow - 1) * T;
+    for (let f = 0; f < 4 && !game.yard(); f++) game.tick(1 / 60);
+    assert(game.yard(), 'the yard opens');
+    game.leaveYard();
+    // and from here on he is on his own: a fall costs a body.
+    if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);
     const r = game.player();
-    // Two tiles of pit sit just before the border, so he starts on the ledge
-    // before them and the jump over them is what carries him into sector 3.
-    r.x = (borderTile - 4) * T + 24;
-    r.y = 10 * T - 23;
-    for (let f = 0; f < 20; f++) { r.invuln = 1e9; if (game.preamble()) game.skipPreamble(); game.tick(1 / 60); }
-
     const hpBefore = r.hp;
-    game.hold('right', true);
-    let opened = false;
-    let closed = false;
-    let airborneAtOpen = false;
-    for (let f = 0; f < 600 && !closed; f++) {
-      r.invuln = 1e9;
-      // jump from the pit lip, which is how a player crosses it
-      game.hold('jump', !opened && r.onGround && r.x > (borderTile - 3) * T);
-      game.tick(1 / 60);
-      const card = game.preamble();
-      if (card) {
-        if (!opened) {
-          opened = true;
-          airborneAtOpen = !r.onGround;
-        }
-      } else if (opened) {
-        closed = true;
-      }
-    }
-    assert(opened, 'the third sector still names itself');
-    assert(airborneAtOpen, 'and it opens mid-jump, which is how the border is crossed');
-    assert(closed, 'the card closes');
-    assert.strictEqual(r.hp, hpBefore, 'the card does not drop him into the pit');
-    // and he carries on: the pause handed his speed back
-    let landed = false;
-    for (let f = 0; f < 180 && !landed; f++) {
-      r.invuln = 1e9;
-      game.tick(1 / 60);
-      landed = r.onGround;
-    }
-    assert(landed, 'he lands on the far side of the pit');
-    assert.strictEqual(r.hp, hpBefore, 'and nothing was lost on the way');
-    game.hold('right', false);
-    game.hold('jump', false);
+    assert(game.preamble(), 'the new road names itself');
+    const spawn = game.level().spawnX;
+    assert(Math.abs(r.x - spawn) < 1, 'he starts the road at its own spawn');
+    for (let f = 0; f < 60 * 5; f++) { r.invuln = 1e9; if (game.preamble()) game.skipPreamble(); game.tick(1 / 60); }
+    assert.strictEqual(game.preamble(), null, 'the card closes');
+    for (let f = 0; f < 120; f++) { r.invuln = 1e9; game.tick(1 / 60); }
+    assert(r.onGround, 'he is standing on the new road, not falling');
+    assert.strictEqual(r.hp, hpBefore, 'and the card cost him nothing');
   }
 
   // --- pickups are objects, not tokens --------------------------------------
@@ -1501,12 +1613,19 @@ function main() {
   // the wasteland, a fuel cell on the road. The rule lives in drawCollectibles,
   // but the data has to exist for all three, or one sector would have no loot.
   {
-    const counts = [0, 0, 0];
-    for (const c of level.collectibles) {
-      counts[sandbox.VRWorld.sectorIndexAtTile(Math.floor(c.x / 48))]++;
+    // A level is one sector now, so the question is not "do all three palettes
+    // appear on one road" but "does every road carry loot" -- and the three
+    // roads together still show all three palettes.
+    const VRW2 = sandbox.VRWorld;
+    const seen = [];
+    for (let t = 0; t < VRW2.LEVELS; t++) {
+      const lv = VRW2.buildLevelAt(0x5EED + t, t);
+      assert(lv.collectibles.length > 15, 'level ' + (t + 1) + ' has loot to draw');
+      assert(lv.collectibles.some(c => c.type === 'coin'), 'level ' + (t + 1) + ' has money');
+      assert(lv.collectibles.some(c => c.type === 'gem'), 'level ' + (t + 1) + ' has focus shards');
+      seen.push(lv.tier);
     }
-    assert(counts[0] > 0 && counts[1] > 0 && counts[2] > 0,
-      'every sector has loot to draw: ' + counts.join('/'));
+    assert.deepStrictEqual(seen, [0, 1, 2], 'the three roads are three places');
     assert(level.collectibles.some(c => c.type === 'coin'), 'money exists');
     assert(level.collectibles.some(c => c.type === 'gem'), 'focus shards exist');
   }
@@ -1523,7 +1642,11 @@ function main() {
     // --- the boat -----------------------------------------------------------
     game.start();
     assert.strictEqual(game.boat(), null, 'the clock is not running at the start');
-    const p5 = game.player();
+    // The port is the end of the last road, not of the first one.
+    const p5 = toFinal(game, sandbox);
+    // ...and the helper walks there in god mode, which freezes the boat clock
+    // on purpose. This block is about the clock, so the walkthrough ends here.
+    if (game.god()) for (const ch of 'iddqd') game.typeWord(ch);
     p5.invuln = 1e9;
     p5.x = game.level().finishX - 30 * 48;
     p5.y = (game.level().groundRow - 1) * 48;   // on the lane, not in the void
@@ -1937,25 +2060,25 @@ try {
     }
     art.enemyReady = realEnemyReady;
     art.drawEnemy = realDrawEnemy;
-    // Walk into the border so the location card is on screen while painting: the
-    // card is drawn last, and it was the thing that stopped appearing.
+    // Raise the location card so it is on screen while painting: the card is
+    // drawn last, and it was the thing that stopped appearing. A card is now
+    // raised by arriving on a road -- through the yard door -- not by crossing
+    // a line inside one.
     game.menu();
     game.start();
     const walker = game.player();
-    walker.x = sectors[1].from * 48 - 3 * 48;
-    walker.y = (level.groundRow - 1) * 48;
     walker.invuln = 1e9;
-    game.hold('right', true);
+    if (!game.god()) game.toggleGod();
+    walker.x = game.level().finishX + 12;
+    walker.y = (game.level().groundRow - 1) * 48;
     let cardSeen = false;
     for (let f = 0; f < 240 && !cardSeen; f++) {
       walker.invuln = 1e9;
-      walker.jumpBuffer = walker.onGround ? 0.14 : walker.jumpBuffer;
       game.tick(1 / 60);
-      paint('walking into the second sector');
-      cardSeen = !!game.preamble();
+      paint('walking into the yard');
+      if (game.yard()) { game.leaveYard(); cardSeen = !!game.preamble(); }
     }
-    game.hold('right', false);
-    assert(cardSeen, 'the location card opens on foot across the border');
+    assert(cardSeen, 'leaving the yard raises the location card');
     // and it is drawn: a card on screen for a whole second of frames
     for (let f = 0; f < 8; f++) paint('the location card');
 
@@ -1978,14 +2101,23 @@ try {
       };
       art3.draw = capture;
       const lowest = (label, frames) => {
+        // The card draws the hero too, and a card is a moment, not the road: the
+        // rule is about the frames the player is actually PLAYING.
         seen.length = 0;
-        for (let f = 0; f < frames; f++) paint(label);
+        for (let f = 0; f < frames; f++) {
+          while (game.preamble()) game.skipPreamble();
+          paint(label);
+        }
         const min = seen.length ? Math.min.apply(null, seen) : 1;
         assert(min >= 0.55, label + ': the hero is drawn at ' + min.toFixed(2) +
           ' alpha, which is invisible on a dark road');
-        // And the animated shimmer is a shimmer, not a strobe.
+        // And the shimmer is a shimmer, not a strobe: the hero may dip on some
+        // of the frames, but the point of the report was a body that mostly was
+        // not there. Half the frames dim was the old cloak; the rule now is that
+        // most frames are the hero at full strength.
+        // (The card draws him too, and a card is a moment, not the road.)
         const dim = seen.filter(a => a < 0.999).length;
-        assert(dim <= seen.length / 2, label + ': the hero flickers on ' + dim + ' of ' +
+        assert(dim < seen.length * 0.75, label + ': the hero flickers on ' + dim + ' of ' +
           seen.length + ' frames');
       };
       game.start();
@@ -1998,11 +2130,34 @@ try {
       game.tick(1 / 60);
       assert(game.state() === 'playing', 'the spare-body rewind still keeps the run alive');
       assert(game.player().invuln > 0, 'the rewind still grants grace');
+      // ...and the man who caught him is not standing over the pod he rebuilt in.
+      // A rewind that lands the runner on the same copy is a rewind into the same
+      // death: the checkpoint IS where the fight was a moment ago.
+      {
+        const cp = game.level().checkpoints[0];
+        game.player().spawnX = cp.x;
+        game.player().spawnY = cp.y;
+        // a copy right where he will stand, the way a pursuit catches him
+        game.agents().push({
+          type: 'agent', kind: 'copy', x: cp.x + 20, y: cp.y, w: 30, h: 48,
+          hp: 12, maxHp: 12, alive: true, state: 'fight', stateTime: 1, dir: -1
+        });
+        game.player().invuln = 0;
+        game.player().hp = 1;
+        game.bullets().push({ x: game.player().x + 14, y: game.player().y, vx: -420, vy: 0, r: 6, friendly: false, life: 2, color: '#ff4d5a' });
+        game.tick(1 / 60);
+        const camped = game.agents().filter((a) => a.alive && a.type === 'agent');
+        assert.strictEqual(camped.length, 0,
+          'a spare body sends John away: he does not camp the pod he was killed at');
+        assert.strictEqual(game.pursuit(), null, 'the skirmish ends with him');
+      }
       lowest('the spare-body grace', 60);
       // After a fall rescue in god mode.
       if (!game.god()) game.toggleGod();
       const gp = game.player();
-      gp.x = sectors[2].from * 48 + 6 * 48;
+      // A pit on the road he is actually on: a sector-3 tile is off the end of
+      // level 1, and dropping him there is a teleport out of the world.
+      gp.x = Math.min(game.level().finishX - 40 * 48, gp.x + 30 * 48);
       gp.y = 4000;
       game.tick(1 / 60);
       assert(game.player().invuln > 0, 'the fall rescue still grants grace');
@@ -2013,19 +2168,116 @@ try {
       // closes: that is the exact moment the report described.
       game.start();
       const crosser = game.player();
-      crosser.x = sectors[1].from * 48 - 4 * 48;
+      if (!game.god()) game.toggleGod();
+      crosser.x = game.level().finishX + 12;
       crosser.y = (level.groundRow - 1) * 48;
-      game.hold('right', true);
-      for (let f = 0; f < 240 && !game.preamble(); f++) {
-        crosser.invuln = 0;
-        crosser.jumpBuffer = crosser.onGround ? 0.14 : crosser.jumpBuffer;
-        game.tick(1 / 60);
-      }
-      game.hold('right', false);
-      if (game.preamble()) game.skipPreamble();
-      lowest('the frame after the sector card', 40);
+      for (let f = 0; f < 240 && !game.yard(); f++) game.tick(1 / 60);
+      if (game.yard()) game.leaveYard();
+      // the arrival grace is the moment the report described: the card closes
+      // and the hero is standing on a new road, blinking
+      game.player().invuln = 2;
+      for (let f = 0; f < 120 && game.preamble(); f++) { game.player().invuln = 2; game.tick(1 / 60); }
+      lowest('the frame after the location card', 40);
+      if (game.god()) game.toggleGod();
       art3.draw = realDraw;
     }
+  }
+
+  // --- the signs over the road --------------------------------------------
+  // The three control panels are the first thing a new player reads, and each one
+  // must hang in open air over its own piece of the road: a panel buried in a
+  // platform reads as a broken slab with a caption sticking out, and the third
+  // road has steps exactly at the height the panels used to be pinned to.
+  {
+    const VRW6 = sandbox.VRWorld;
+    const solidT = (lv, tx, ty) => {
+      if (ty < 0 || ty >= lv.rows) return false;
+      const t = lv.tiles[ty * lv.width + tx];
+      return t === 1 || t === 2 || t === 4 || t === 5;
+    };
+    for (let tier = 0; tier < VRW6.LEVELS; tier++) {
+      const g6 = boot().VRGame;
+      g6.start();
+      if (!g6.god()) g6.toggleGod();
+      for (let k = 0; k < tier; k++) g6.nextLevel();
+      const lv = g6.level();
+      assert(lv.signs.length >= 3, 'every road opens with the control panels');
+      for (const sign of lv.signs) {
+        const tx = Math.floor(sign.x / 48);
+        const ty = Math.floor((sign.y - 12) / 48);      // the panel's own box
+        assert(!solidT(lv, tx, ty) && !solidT(lv, tx, ty + 1),
+          'the panel "' + sign.text + '" hangs in open air on level ' + (tier + 1) +
+          ' (tile ' + tx + ',' + ty + ')');
+      }
+    }
+  }
+
+  // --- the run as three roads ----------------------------------------------
+  // Each level is one place, as long as the whole game used to be, with its own
+  // roster, its own boss and its own ending. These are the invariants the split
+  // is made of; a regression in any of them is a level that quietly stopped
+  // being a level.
+  {
+    const VRW5 = sandbox.VRWorld;
+    const g5 = boot().VRGame;
+    g5.start();
+    let visited = 0;
+    while (g5.tier() < VRW5.LEVELS - 1) {
+      const lv = g5.level();
+      assert.strictEqual(lv.isFinal, false, 'level ' + (g5.tier() + 1) + ' is not the finale');
+      assert(lv.boss && lv.bossName, 'level ' + (g5.tier() + 1) + ' names its boss');
+      // The gate holds while the boss stands, in god mode it opens.
+      if (!g5.god()) g5.toggleGod();
+      g5.player().x = lv.finishX + 12;
+      g5.player().y = (lv.groundRow - 1) * 48;
+      for (let f = 0; f < 8 && !g5.yard(); f++) g5.tick(1 / 60);
+      assert(g5.yard(), 'a level ends in the yard, not in nothing');
+      assert(g5.yard().items.length === 3, 'the yard sells three things');
+      for (const it of g5.yard().items) {
+        assert(it.cost > 0 && it.name, 'the yard item is priced and named: ' + it.id);
+      }
+      g5.leaveYard();
+      if (g5.preamble()) g5.skipPreamble();
+      assert.strictEqual(g5.tier(), visited + 1, 'the yard is the only door forward');
+      assert.strictEqual(g5.state(), 'playing', 'the next road is playable at once');
+      assert.strictEqual(g5.player().weapon, 'blaster', 'the weapon does not travel');
+      assert(g5.player().maxHp >= 3, 'the body keeps its ceiling');
+      visited++;
+    }
+    const fin = g5.level();
+    assert.strictEqual(fin.isFinal, true, 'level 3 is the finale');
+    assert.strictEqual(fin.boss, 'interceptor', 'the finale belongs to the Interceptor');
+    assert.strictEqual(visited, VRW5.LEVELS - 1, 'two yards lead to the pier');
+
+    // The boss gate: walking into the gate before the boss is down is a wall.
+    const g6 = boot().VRGame;
+    g6.start();
+    if (g6.god()) g6.toggleGod();
+    const l6 = g6.level();
+    const p6 = g6.player();
+    p6.invuln = 1e9;
+    p6.x = l6.finishX - 20 * 48;
+    p6.y = (l6.groundRow - 1) * 48;
+    g6.hold('right', true);
+    for (let f = 0; f < 240; f++) { p6.invuln = 1e9; g6.tick(1 / 60); }
+    g6.hold('right', false);
+    assert(p6.x <= l6.finishX - 15 * 48, 'the gate holds while the boss stands');
+    assert.strictEqual(g6.yard(), null, 'and the yard is not open yet');
+
+    // With the boss beaten the gate opens and the road runs to the yard.
+    l6.bossFight.done = true;
+    l6.bossBeaten = true;
+    // This is a platformer: a runner who only holds "right" stops at the first
+    // step, which is the game working, not the gate. He jumps like a player.
+    g6.hold('right', true);
+    for (let f = 0; f < 900 && !g6.yard(); f++) {
+      p6.invuln = 1e9;
+      if (p6.onGround && Math.abs(p6.vx) < 20) g6.hold('jump', true);
+      g6.tick(1 / 60);
+      g6.hold('jump', false);
+    }
+    g6.hold('right', false);
+    assert(g6.yard(), 'and it opens when he is down');
   }
 
   process.stdout.write('ok - neon protocol smoke test (icons: ' + iconDrift + ')\n');

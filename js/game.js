@@ -49,7 +49,10 @@
   const SECTORS = W.SECTORS;
   // Targeted ASCII/pseudographic accents for terminals, signs and HUD only.
   // Characters and world geometry remain regular Canvas artwork.
-  const ASCII_GLYPHS = '01アイウエオカキクケコサシスセソタチツテトナニヌネノ:#/\\|=+-*<>[]{}';
+  // Latin + kana only: the pseudographic line sits in 6 px type under the sign
+  // text, where a katakana or a box-drawing char turns into a row of tofu boxes in
+  // the Android WebView. These are the glyphs every system font already has.
+  const ASCII_GLYPHS = '01:#/\\|=+-*<>[]{}abcdefhknrstuvxyz';
   function asciiLine(seed, len) {
     let n = (seed | 0) || 1;
     let out = '';
@@ -61,9 +64,8 @@
   }
 
   function currentSector() {
-    if (!level || !player) return SECTORS[0];
-    const tx = Math.floor(player.x / TILE);
-    return SECTORS[W.sectorIndexAtTile(tx)];
+    if (!level) return SECTORS[0];
+    return SECTORS[level.tier || 0] || SECTORS[0];
   }
 
   let state = 'menu';
@@ -101,6 +103,8 @@
     { id: 'focus', name: '+40 ФОКУС', desc: 'замедление', cost: 30, color: '#38e8ff' },
     { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас', cost: 120, color: '#b8ffe0' }
   ];
+  let lastShot = [];      // the rounds the last trigger pull actually put in the air
+  let extraLabel = null;   // the one line a pickup raises about its own effect
   let gems = 0;
   let echoes = 1;          // spare bodies: the only real "life"
   let lifelineUsed = false; // the second chance has already been spent
@@ -116,7 +120,12 @@
   const BOAT_SECONDS = 90;     // countdown once the finale starts
   const CHASE_SECONDS = 25;    // last stretch: the deck gives way behind you
   let boat = null;             // {left, started, collapsed}
-  let fork = null;             // the one choice in the game
+  // The finale is a LOADING, not a question. The boat has room for a runner, a
+  // pistol and a med kit; everything else -- the spare bodies in the cold store,
+  // the credits, the guns he found on the road -- stays on the quay. There is no
+  // button that trades a body for a seat any more: the seat is his, and the pile
+  // on the pier is what he pays for it.
+  let loadout = null;          // the loading scene, while it is open
   let missedBoat = false;
   // --- god mode ------------------------------------------------------------
   // Typed, not pressed: "iddqd" anywhere in the run. It exists so the author
@@ -149,6 +158,7 @@
   // Legend card, shown over the opening seconds: it explains what happened at
   // the end of part 1 and what the player is looking at.
   let legendTime = 0;
+  let legendDone = false;   // the hand-off card is an opening, not a loop
   // The legend can be re-read from the pause screen; a small button toggles it.
   let showLegendPaused = false;
   // Portrait blinking: a slow, irregular rhythm reads as alive; a fixed timer
@@ -313,6 +323,28 @@
   // has a telegraph, every attack has an opening, and the numbers below are
   // tuned so a full clip of the blaster is not enough but a rail shot into the
   // window nearly is.
+  // --- bosses ---------------------------------------------------------------
+  // Every level ends on one machine, and the machine is the answer to what the
+  // level taught: the Warden shoots a spread you have to move for, the Harvester
+  // walks you down and slams, the Interceptor charges the lane. They are built on
+  // the agent's own body (type 'agent', an arena, a lock, a health read) because
+  // that is the only shape in the game that is already a duel -- what changes is
+  // the number in AGENT and which sheet draws it.
+  const BOSSES = {
+    warden: {
+      art: 'boss_warden', hp: 26, speed: 150, shoot: 1.35, telegraph: 0.5, windup: 0.55,
+      dash: 380, recover: 1.1, lag: 0.55, reward: 2500, bodies: 1, spread: 3, halo: '57,255,136'
+    },
+    harvester: {
+      art: 'boss_harvester', hp: 38, speed: 120, shoot: 1.9, telegraph: 0.6, windup: 0.7,
+      dash: 340, recover: 1.2, lag: 0.6, reward: 4000, bodies: 1, spread: 2, slam: true, halo: '255,160,60'
+    },
+    interceptor: {
+      art: 'boss_interceptor', hp: 52, speed: 230, shoot: 1.6, telegraph: 0.45, windup: 0.5,
+      dash: 620, recover: 0.85, lag: 0.45, reward: 6000, bodies: 2, spread: 3, halo: '255,90,60'
+    }
+  };
+
   const AGENT = {
     copy: {
       hp: 24, speed: 190, shoot: 1.15, telegraph: 0.42, windup: 0.5,
@@ -546,6 +578,74 @@
     };
   }
 
+  // Which level of the run we are on: 0 ruins, 1 dust, 2 the road to the port.
+  // Everything that used to be "the sector the runner is standing in" now reads
+  // this instead, because a level is one sector and the runner never leaves it
+  // by walking -- he leaves it through the yard at the end.
+  let levelIndex = 0;
+  let runScore = 0;        // the score carried across levels, before the local one
+  let levelTotal = 0;      // the run clock: every level, not the one he is on
+  let equip = null;        // what the truck carries between levels
+  let upgrade = null;      // the shop at the end of a level, while it is open
+
+  function levelSeed(tier, seed) {
+    // Each level is its own road: a different seed, so the three are not the
+    // same level three times in a different colour.
+    const base = (seed == null ? 0xC0FFEE : seed) >>> 0;
+    return (base ^ Math.imul(0x9E3779B1, (tier | 0) + 1)) >>> 0;
+  }
+
+  // Everything a level brings with it: the tile map, the roster, the crates, the
+  // pickups, the boss, the weather seed. Loading a level used to fill in only
+  // the level object; the player was left where he stood with the gun he had in
+  // his hands, so a run that started after another one opened on the old road's
+  // crate, at the old road's coordinate, with a shotgun he never picked up. The
+  // body, the bullets and the world's own state are reset here, in one place,
+  // for every caller -- a new run, the next level, and the tools.
+  function loadLevelAt(tier, seed) {
+    levelIndex = Math.max(0, Math.min(W.LEVELS - 1, tier | 0));
+    // Tests and tools hold on to `level()` across a restart, so the object is
+    // refilled in place instead of replaced: a stale handle then still points at
+    // the level the game is actually playing.
+    const fresh = W.buildLevelAt(seed == null ? levelSeed(levelIndex) : seed, levelIndex);
+    if (level && level !== fresh) {
+      for (const k in level) delete level[k];
+      Object.assign(level, fresh);
+    } else {
+      level = fresh;
+    }
+    // How much is out there at all: the HUD needs the denominator.
+    takenTotal = 0;
+    for (let i = 0; i < level.collectibles.length; i++) {
+      if (!level.collectibles[i].taken) takenTotal++;
+    }
+    enemies = level.enemies.map(W.makeEnemy);
+    bullets = [];
+    lastShot = [];
+    particles = [];
+    pickupFx = [];
+    scorePop = 0;
+    floaters = [];
+    afterimages = [];
+    resetPlayer();
+    camera.x = Math.max(0, player.x - viewW * 0.35);
+    camera.y = 0;
+    lastSectorIdx = 0;
+    sectorBanner = 0;
+    // One run, one hand-off: the legend opens the FIRST road. Carrying its clock
+    // into the yard raised it again after the shop, over the arrival card of the
+    // second place -- and two cards on one screen is none.
+    legendTime = legendDone ? LEGEND_SECONDS + 1 : 0;
+    // The arrival card is raised by whoever moved him here -- startPreamble from
+    // nextLevel -- and only after the body exists and stands where the new road
+    // puts him. Here it is cleared, never set.
+    preamble = null;
+    preambleSeen = [true, false, false];
+    lastPlayerX = player ? player.x : null;
+    showLegendPaused = false;
+    return fresh;
+  }
+
   function loadLevel(seed) {
     // Tests and tools hold on to `level()` across a restart, so the object is
     // refilled in place instead of replaced: a stale handle then still points at
@@ -614,11 +714,18 @@
     showLegendPaused = false;
   }
 
-  function startGame() {
+  // --- the run is three levels ----------------------------------------------
+  // What carries from one level to the next is what the runner IS: bodies, HP
+  // ceiling, focus, credits, the spare bodies in the bank. What does not carry
+  // is what belongs to a place: the weapon case is the level's own, the
+  // collectibles are the level's own, the checkpoints are the level's own. The
+  // truck takes him and the money; it does not take the shotgun.
+  function startRun() {
     A.unlock();
     A.setGameState(true);
     A.sfx('start');
     score = 0;
+    runScore = 0;
     coins = 0;
     gems = 0;
     taken = 0;
@@ -633,14 +740,97 @@
     agentFight = null;
     pursuit = null;
     boat = null;
-    fork = null;
+    loadout = null;
     missedBoat = false;
     newBest = false;
     levelTime = 0;
+    levelTotal = 0;
+    equip = null;        // the weapon, the HP he has left and the credits stay HERE
+    levelIndex = 0;
+    legendDone = false;  // a new run gets its hand-off again
+    // A run starts from the ground up: fresh body, empty hands, this level's own
+    // road. Nothing from a previous run survives except the record on the wall.
+    loadLevelAt(0);
     say('start');
-    loadLevel(0xC0FFEE);
     state = 'playing';
     A.startMusic();
+    A.setTrack(0, true);
+  }
+
+  function startGame() { startRun(); }
+
+  // --- what the truck carries ------------------------------------------------
+  function takeEquip() {
+    return {
+      weapon: player.weapon,
+      ammo: player.ammo,
+      reserve: player.reserve || 0,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      focus: player.focus,
+      maxFocus: player.maxFocus,
+      echoes: echoes,
+      coins: coins,
+      gems: gems,
+      score: score
+    };
+  }
+
+  function applyEquip(eq) {
+    if (!eq) return;
+    player.weapon = eq.weapon;
+    player.ammo = eq.ammo;
+    player.reserve = eq.reserve;
+    player.hp = eq.hp;
+    player.maxHp = eq.maxHp;
+    player.focus = eq.focus;
+    player.maxFocus = eq.maxFocus;
+    echoes = eq.echoes;
+    coins = eq.coins;
+    gems = eq.gems;
+    score = eq.score;
+  }
+
+  // The shop at the end of a level, then the next road. This is the whole of
+  // "a sector is a level": the runner does not walk into sector 2, he drives
+  // there, and the drive is where the spending happens.
+  function nextLevel() {
+    if (levelIndex >= W.LEVELS - 1) return false;
+    const eq = takeEquip();
+    levelIndex++;
+    // The hand-off is spent the moment the first road is left, even if he ran
+    // through it faster than the card could fade: it is an opening, not a jingle.
+    legendDone = true;
+    shop = null;
+    shopCp = null;
+    upgrade = null;
+    loadLevelAt(levelIndex);
+    applyEquip(eq);
+    // A weapon does not travel: the case of the new level is the new level's
+    // answer, and the first crate is the first thing to run for.
+    player.weapon = 'blaster';
+    player.ammo = 0;
+    // He starts the new road with the health he ended the last one, but never
+    // below half: a level that opens on one hit point is a level you lose to
+    // the first drone, which is not a difficulty curve.
+    player.hp = Math.max(Math.ceil(player.maxHp / 2), Math.min(player.maxHp, player.hp));
+    player.spawnX = player.x;
+    player.spawnY = player.y;
+    player.checkpoint = 0;
+    levelTotal += levelTime;
+    levelTime = 0;
+    boat = null;
+    loadout = null;
+    agentFight = null;
+    pursuit = null;
+    A.setTrack(levelIndex, true);
+    A.checkpoint();
+    state = 'playing';
+    // The card the player gets on arrival names the place, the boss and what
+    // the level is short of. It is the same card as a sector border used to
+    // raise, only now it is the only way in.
+    startPreamble(levelIndex, true);
+    return true;
   }
 
   function goMenu() {
@@ -654,7 +844,7 @@
   }
 
   function togglePause() {
-    if (state === 'fork') return;   // the choice is not pausable
+    if (state === 'loadout') return;   // the loading is not pausable
     if (state === 'playing') {
       state = 'paused';
       if (player && player.matrix) matrixOff();
@@ -671,9 +861,14 @@
   // --- the boat -------------------------------------------------------------
   // Three ways the finale can end, and only one of them is a fight.
   function boardBoat() {
-    if (state !== 'playing') return;
+    // Reachable from the loading scene as well as from a run where there was
+    // nothing to leave behind, so it accepts both.
+    if (state !== 'playing' && state !== 'loadout') return;
     state = 'won';
     if (player.matrix) matrixOff();
+    // The med kit is one of the two things that fit, so it does what a med kit
+    // does: he arrives patched up, not on his last hit point.
+    player.hp = Math.min(player.maxHp, player.hp + 1);
     // A boat you caught is worth more than a boat that waited: the countdown
     // that is left on the clock is the margin you brought.
     score += 5000 + Math.floor((boat ? boat.left : 0) * 40) + player.hp * 500;
@@ -683,7 +878,9 @@
   }
 
   function missBoat() {
-    if (state !== 'playing') return;
+    // Reachable from the loading scene too: the boat does not wait for a man to
+    // finish packing.
+    if (state !== 'playing' && state !== 'loadout') return;
     missedBoat = true;
     if (player.matrix) matrixOff();
     if (score > best) { best = score; saveBest(best); newBest = !god; }
@@ -692,43 +889,56 @@
     A.gameOver();
   }
 
-  // The choice only exists at the lift door, with a spare body and a boat still
-  // at the pier: it is a decision about a body, not a prompt on the last tiles.
-  function liftReady() {
-    return player.x > level.finishX - 6 * TILE;
+  // What the boat will take, and what it will not. The list is the SCENE, not a
+  // menu: the panel shows the real numbers of this run, and the tap that closes
+  // it is the moment he leaves them behind.
+  function loadoutRows() {
+    const rows = [
+      { id: 'pistol', take: true, name: 'ПИСТОЛЕТ', note: 'в кобуре, на поясе' },
+      { id: 'medkit', take: true, name: 'АПТЕЧКА', note: '+1 HP' + (player.maxHp > 3 ? ' · потолок ' + player.maxHp : '') },
+      { id: 'bodies', take: false, name: 'ЗАПАСНЫЕ ТЕЛА', note: echoes > 0 ? echoes + ' шт · холодный склад порта' : 'ни одного' }
+    ];
+    // The blaster IS the pistol, so it does not get a second row of its own: a
+    // manifest that lists the sidearm twice reads as a mistake. Only a gun he
+    // FOUND on the road is something the boat refuses.
+    if (player.weapon === 'shotgun' || player.weapon === 'rail') {
+      rows.push({
+        id: 'weapon',
+        take: false,
+        name: player.weapon === 'shotgun' ? 'ДРОБОВИК «КУВАЛДА»' : 'РЕЛЬСА «ИГЛА»',
+        note: 'ствол с дороги остаётся'
+      });
+    }
+    rows.push(
+      { id: 'credits', take: false, name: '₵ ' + coins, note: 'кредиты на причале' },
+      { id: 'loot', take: false, name: 'СОБРАНО ' + taken, note: 'всё, что он подобрал' }
+    );
+    return rows;
   }
 
-  // The one choice in the game: a spare body, or the cabin.
-  function openFork() {
-    if (fork || state !== 'playing') return;
-    state = 'fork';
+  function openLoadout() {
+    if (loadout || state !== 'playing') return false;
+    state = 'loadout';
     if (player && player.matrix) matrixOff();
-    fork = { chosen: null };
+    loadout = { t: 0, rows: loadoutRows(), total: echoes };
     A.suspend();
+    A.checkpoint();
+    return true;
   }
 
-  function resolveFork(choice) {
-    if (!fork) return false;
-    fork.chosen = choice;
+  // Board. The seat is his; the pile stays. What the boat takes is written on the
+  // win screen, so the player can read what he gave up for it.
+  function loadUp() {
+    if (!loadout || state !== 'loadout') return false;
+    const paid = { bodies: echoes, credits: coins, weapon: player.weapon, loot: taken };
+    echoes = 0;
+    coins = 0;
+    player.weapon = 'blaster';
+    player.ammo = 0;
+    loadout = { t: 0, rows: loadoutRows(), total: 0, done: paid };
     A.resume();
     A.setGameState(true);
-    if (choice === 'give') {
-      // He takes a body and leaves the port to you. The run ends here, but the
-      // port is yours -- and that is the point.
-      echoes = Math.max(0, echoes - 1);
-      say('agentWin');
-      state = 'won';
-      score += 4000;
-      if (score > best) { best = score; saveBest(best); newBest = !god; }
-      A.win();
-      return true;
-    }
-    // Burn it: the cabin is yours, the body is not.
-    echoes = 0;
-    state = 'won';
-    score += 5000 + player.hp * 500;
-    if (score > best) { best = score; saveBest(best); newBest = !god; }
-    A.win();
+    boardBoat();
     return true;
   }
 
@@ -783,6 +993,7 @@
         A.matrix(false);
         camera.x = Math.max(0, player.x - viewW * 0.35);
         openSpawnPod();
+        dismissJohn();
         addFloater('ТЕЛО · ЕЩЁ РАЗ', player.x, player.y - 50, '#b8ffe0');
         burst(player.x, player.y, '#b8ffe0', 30, 300);
         return;
@@ -838,6 +1049,64 @@
     return true;
   }
 
+  // --- the end of a level: the shop, then the road ---------------------------
+  // The dispensary at a checkpoint sells what a run is short of in the middle of
+  // a road; this one sells what the NEXT level is going to be short of, which is
+  // a different question. Two things are on offer there and nothing else: a body
+  // for the bank, and a bigger health ceiling. A level that ends with a full
+  // shelf of consumables is a level you never have to be careful in.
+  const UPGRADE_ITEMS = [
+    { id: 'life', name: 'ЗАПАСНОЕ ТЕЛО', desc: 'жизнь про запас · уходит с тобой', base: 120, step: 110, color: '#b8ffe0', max: 3 },
+    { id: 'hp', name: '+1 HP НАВСЕГДА', desc: 'потолок здоровья на весь забег', base: 90, step: 80, color: '#ff4d5a', max: 5 },
+    { id: 'focus', name: '+50 ФОКУС', desc: 'замедление на старте', base: 40, step: 30, color: '#38e8ff', max: 150 }
+  ];
+
+  function openUpgrade() {
+    if (upgrade) return false;
+    level.reachedYard = true;
+    upgrade = { bought: 0, t: 0, sel: 0 };
+    if (player && player.matrix) matrixOff();
+    A.checkpoint();
+    return true;
+  }
+
+  function upgradePrice(it) {
+    return Math.round(it.base + it.step * (upgrade ? upgrade.bought : 0));
+  }
+
+  function upgradeFull(it) {
+    if (it.id === 'life') return echoes >= it.max;
+    if (it.id === 'hp') return player.maxHp >= it.max;
+    return player.maxFocus >= 150;
+  }
+
+  function buyUpgrade(id) {
+    if (!upgrade || level.isFinal) return false;
+    const it = UPGRADE_ITEMS.find(function (x) { return x.id === id; });
+    if (!it) return false;
+    if (upgradeFull(it)) { A.sfx('deny'); return false; }
+    const price = upgradePrice(it);
+    if (coins < price) { A.sfx('deny'); return false; }
+    coins -= price;
+    upgrade.bought++;
+    if (id === 'life') echoes = Math.min(it.max, echoes + 1);
+    else if (id === 'hp') { player.maxHp = Math.min(5, player.maxHp + 1); player.hp = player.maxHp; }
+    else { player.maxFocus = 150; player.focus = Math.min(player.maxFocus, player.focus + 50); }
+    score += 80;
+    A.gem();
+    burst(player.x, player.y - 10, it.color, 18, 160);
+    return true;
+  }
+
+  // Leave the yard. This is the only door between levels, so everything that
+  // belongs to a level and not to the runner is decided here, once.
+  function leaveYard() {
+    if (!upgrade || level.isFinal) return false;
+    upgrade = null;
+    nextLevel();
+    return true;
+  }
+
   function shopPrice(item) {
     // Everything gets about a third more expensive with each purchase from the
     // same machine, so a checkpoint is a decision about what to buy first, not
@@ -882,6 +1151,38 @@
   // The pod the body came back out of, so the lid can stand open for a beat
   // instead of the machine pretending nothing happened. Purely a read: the state
   // decays on its own and touches no gameplay number.
+  // He does not camp the pod. A spare body is a rewind to the checkpoint, and the
+  // checkpoint is where the copy that caught him was standing a moment ago: put
+  // the runner back and leave the copy there and the rewind is a death sentence
+  // -- he rebuilds, lands on the same two hounds and the same man, and the whole
+  // run is spent inside one tile of the level. Every rewind sends him away, and
+  // the arena fight he belongs to ends with him (the wall opens, the road is
+  // his again). Read this next to `respawn()`: the same rule, both doors.
+  function dismissJohn() {
+    let left = false;
+    for (const e of enemies) {
+      if (e.type !== 'agent') continue;
+      if (!e.alive) continue;
+      e.alive = false;
+      left = true;
+      if (e.twin) e.twin.alive = false;
+    }
+    if (pursuit) { pursuit = null; left = true; }
+    if (agentFight) {
+      // The appointment was kept and his HP was the price of it: the road past
+      // the arena is open, and the boss is not standing in it again.
+      agentFight.done = true;
+      if (agentFight.agent) agentFight.agent.alive = false;
+      // ...and the walls come down with him. `agentFight` is what holds the two
+      // code columns up and clamps the runner inside them: leaving it set while
+      // the fight is `done` traps him in an arena with nobody in it.
+      agentFight = null;
+      addFloater('ОН УШЁЛ', player.x, player.y - 70, '#76a686');
+    }
+    if (left) { tail = 0; tailCooldown = 25; }
+    return left;
+  }
+
   function openSpawnPod() {
     if (!level || !level.checkpoints) return;
     let best = null;
@@ -901,6 +1202,7 @@
     player.vy = 0;
     player.invuln = 1.6;
     openSpawnPod();
+    dismissJohn();
     player.focus = Math.max(player.focus, 45);
     player.matrix = false;
     A.matrix(false);
@@ -912,6 +1214,7 @@
   function applyPickup(type, def, p) {
     const d = def || PICKUPS[type];
     if (!d) return false;
+    extraLabel = null;
     score += d.score || 0;
     switch (d.kind) {
       case 'credits':
@@ -936,7 +1239,13 @@
           // No gun yet: the rounds go into the first crate's clip instead of
           // being wasted, so early ammo is not a dead pickup.
           p.reserve = Math.min(40, (p.reserve || 0) + d.value);
-          addFloater('+ПАТРОНЫ В ЗАПАС', p.x, p.y - 44, d.color);
+          // The label is raised ONCE, by takePickup below, from what actually
+          // happened to the number. This used to raise an unconditional
+          // "+ПАТРОНЫ В ЗАПАС" here and then "+6 В ЗАПАС · ДО ПЕРВОГО ЯЩИКА"
+          // on top of it, at the same x and y: two strings in the same pixels
+          // render as a doubled, half-reversed smear that reads like mirrored
+          // text over the spot where the box was taken.
+          extraLabel = p.reserve >= 40 ? 'ЗАПАС ПОЛОН' : null;
         } else {
           p.ammo = Math.min(w.ammoPerCrate * 2, p.ammo + d.value);
         }
@@ -961,7 +1270,7 @@
     // one.
     let line = d.label;
     if (d.kind === 'ammo' && weaponStats().id === 'blaster') {
-      line = '+' + (d.value || 6) + ' В ЗАПАС · ДО ПЕРВОГО ЯЩИКА';
+      line = extraLabel || ('+' + (d.value || 6) + ' В ЗАПАС · ДО ПЕРВОГО ЯЩИКА');
     }
     addFloater(line, p.x, p.y - 44, d.color);
     scorePop = Math.min(1, scorePop + (d.kind === 'credits' ? 0.35 : 0.8));
@@ -1056,29 +1365,36 @@
   }
 
   function moveBody(body, dt, isPlayer) {
-    body.x += body.vx * dt;
+    if (body.vx !== 0) {
+      body.x += body.vx * dt;
+      let box = body;
+      const tx0 = Math.floor((box.x - box.w / 2) / TILE);
+      const tx1 = Math.floor((box.x + box.w / 2) / TILE);
+      const sy0 = Math.floor((box.y - box.h / 2) / TILE);
+      const sy1 = Math.floor((box.y + box.h / 2) / TILE);
+      if (body.vx > 0) {
+        for (let ty = sy0; ty <= sy1; ty++) {
+          if (solidAt(tx1, ty)) {
+            body.x = tx1 * TILE - box.w / 2 - 0.01;
+            body.vx = 0;
+            break;
+          }
+        }
+      } else {
+        for (let ty = sy0; ty <= sy1; ty++) {
+          if (solidAt(tx0, ty)) {
+            body.x = (tx0 + 1) * TILE + box.w / 2 + 0.01;
+            body.vx = 0;
+            break;
+          }
+        }
+      }
+    }
     let box = body;
     let tx0 = Math.floor((box.x - box.w / 2) / TILE);
     let tx1 = Math.floor((box.x + box.w / 2) / TILE);
     let ty0 = Math.floor((box.y - box.h / 2) / TILE);
     let ty1 = Math.floor((box.y + box.h / 2) / TILE);
-    if (body.vx > 0) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        if (solidAt(tx1, ty)) {
-          body.x = tx1 * TILE - box.w / 2 - 0.01;
-          body.vx = 0;
-          break;
-        }
-      }
-    } else if (body.vx < 0) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        if (solidAt(tx0, ty)) {
-          body.x = (tx0 + 1) * TILE + box.w / 2 + 0.01;
-          body.vx = 0;
-          break;
-        }
-      }
-    }
 
     body.y += body.vy * dt;
     tx0 = Math.floor((box.x - box.w / 2) / TILE);
@@ -1236,16 +1552,32 @@
     return true;
   }
 
+  // The name on the bar. A boss is the PLACE's monster and is called by the
+  // place's name (СТОРОЖ, ЖНЕЦ, ПЕРЕХВАТЧИК); John is John only when it is
+  // actually John. The bar used to print "ДЖОН-01 · КОПИЯ" over the Warden,
+  // because the label was written back when every fight was John.
+  function fightLabel(ag) {
+    if (!ag) return 'ДЖОН-01 · КОПИЯ';
+    if (ag.boss) return W.BOSS_NAMES[ag.tier || 0] || 'БОСС';
+    return ag.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
+  }
+
   // ---- the agent -----------------------------------------------------------
   // One body per fight. `mode` is the only thing the rest of the game cares
   // about: 'copy' repeats the runner's input after a lag, 'glitch' is two
   // bodies that trade places and lie to you about which is which.
   function spawnAgent(fight, kind) {
-    const def = AGENT[kind] || AGENT.copy;
+    const boss = fight && fight.boss ? BOSSES[fight.boss] : null;
+    const def = boss || AGENT[kind] || AGENT.copy;
     const fromLeft = player.x < fight.x;
     const agent = {
       type: 'agent',
       kind: kind,
+      // A boss is the level's, and it carries its own art, health and size. The
+      // body is the agent's, because that is the fight the game already had.
+      boss: boss ? fight.boss : null,
+      art: boss ? boss.art : null,
+      spread: boss ? (boss.spread || 1) : 1,
       // He arrives from the far edge of the arena, whichever side the runner
       // came in from -- but never behind a wall: the arena's own edge, not a
       // spot 150 px away that can land on the wrong side of the lock.
@@ -1275,10 +1607,25 @@
       // the glitch twin: a second body that lies
       twin: null,
       swapTimer: def.swap || 0,
+      // ...and the tier it arrived in, which is the difficulty of its numbers
+      tier: (fight && fight.tier) || 0,
       // he does not shoot on the frame he appears
-      intro: 1.5
+      intro: boss ? 2.2 : 1.5
     };
-    if (kind === 'glitch') {
+    if (boss) {
+      // Wider and taller than a man: the body is what the bullets and the
+      // bullets' hitboxes agree on, so a machine drawn at 104 px gets a 104 px
+      // body instead of a 48 px one hidden inside its own art.
+      agent.w = 46;
+      agent.h = boss.slam ? 78 : 64;
+      // The level's difficulty, spent on the boss it ends with: +40% health per
+      // level on top of what the machine already is.
+      agent.hp = Math.round(def.hp * (1 + 0.4 * (fight.tier || 0)));
+      agent.maxHp = agent.hp;
+      // A boss does not lie with a twin, it just hits harder.
+      agent.twin = null;
+    }
+    if (kind === 'glitch' && !boss) {
       agent.twin = {
         x: agent.x + (fromLeft ? -110 : 110), y: agent.y, vx: 0, vy: 0,
         dir: -agent.dir, hp: 1, alive: true, ghost: true, hurtFlash: 0
@@ -1340,7 +1687,18 @@
 
     // --- fight: keep the range, shoot on the clock, dash when it is time ---
     e.dir = dir;
-    if (e.kind === 'copy') {
+    if (e.boss) {
+      // A boss does not mirror the runner, it owns the arena: it walks him down
+      // at its own pace, backs off a step when he is inside its barrel, and
+      // shoots on a clock. The three differ by the numbers in BOSSES (reach,
+      // cadence, dash) and by what their art is telling the player.
+      const want = e.boss === 'interceptor' ? 240 : 170;
+      const targetVx = dist > want + 50 ? def.speed : (dist < want - 60 ? -def.speed * 0.6 : 0);
+      e.vx += (targetVx - e.vx) * Math.min(1, dt * 3.5);
+      if (e.vx > 0 && dir < 0) e.vx = -Math.abs(e.vx);
+      if (e.vx < 0 && dir > 0) e.vx = Math.abs(e.vx);
+      e.phase += dt * 2;
+    } else if (e.kind === 'copy') {
       // He mirrors the runner: hold the same distance he last saw you keep,
       // and jump when you jump. That is why the fight reads as a duel.
       const want = 190;
@@ -1383,14 +1741,26 @@
 
     if (e.telegraph > 0) {
       if (e.telegraph <= 0.0001) {
-        // fired: a single amber round, aimed where you stood
+        // fired: a single amber round, aimed where you stood -- or, for a boss,
+        // a fan of them, which is the one shot a player cannot walk out of: it
+        // has to be jumped over or taken on the floor he chose.
         const dy = p.y - e.y - 6;
         const len = Math.hypot(dx, dy) || 1;
-        bullets.push({
-          x: e.x + dir * 16, y: e.y - 6,
-          vx: (dx / len) * 420, vy: (dy / len) * 420,
-          r: 5, friendly: false, life: 3, color: '#ffb84d', fromAgent: true
-        });
+        const shots = e.boss ? (e.spread || 1) : 1;
+        for (let k = 0; k < shots; k++) {
+          const spread = (k - (shots - 1) / 2) * 0.17;
+          const cos = Math.cos(spread);
+          const sin = Math.sin(spread);
+          const vx = ((dx / len) * cos - (dy / len) * sin) * 420;
+          const vy = ((dx / len) * sin + (dy / len) * cos) * 420;
+          bullets.push({
+            x: e.x + dir * 20, y: e.y - 6,
+            vx: vx, vy: vy,
+            r: e.boss ? 6 : 5, friendly: false, life: 3,
+            color: (BOSSES[e.boss] && e.boss !== 'warden') ? '#ff8e3c' : '#ffb84d',
+            fromAgent: true
+          });
+        }
         A.enemyShoot();
         e.shootTimer = def.shoot;
       }
@@ -1433,8 +1803,17 @@
     fight.agent = agent;
     A.checkpoint();
     say('agentIn');
-    camera.shake = 6;
-    addFloater(kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ', agent.x, agent.y - 70, '#ffb84d');
+    camera.shake = fight.boss ? 12 : 6;
+    if (fight.boss) {
+      // A boss announces itself with the level's own name for it, not with a
+      // copy of John: the player has met John three times already.
+      const nm = W.BOSS_NAMES[fight.tier || 0] || 'БОСС';
+      level.bossIntro = { name: nm, t: 2.6 };
+      addFloater(nm, agent.x, agent.y - 82, '#ff6b4a');
+      A.enemyShoot();
+    } else {
+      addFloater(kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ', agent.x, agent.y - 70, '#ffb84d');
+    }
   }
 
   function endAgentFight(agent) {
@@ -1461,10 +1840,21 @@
     if (agent.twin) agent.twin.alive = false;
     // He does not die. He leaves, and he says so.
     say('agentWin');
-    if (agentFight.kind === 'copy') {
+    // A boss pays once. The copy's old "leaves a spare body" rule was written
+    // when he was a mid-run encounter; now he IS the level's boss, and paying
+    // him twice for one fight is just a bigger number on the same moment.
+    if (agentFight.kind === 'copy' && !agent.boss) {
       // a spare body: he leaves one behind
       echoes = Math.min(3, echoes + 1);
       addFloater('ТЕЛО +1', agent.x, agent.y - 54, '#b8ffe0');
+    }
+    // A level's boss pays in the one currency the story is made of: a body. The
+    // last one pays two, because after it there is a boat and a choice to make.
+    if (agent.boss) {
+      const pay = (BOSSES[agent.boss] && BOSSES[agent.boss].bodies) || 1;
+      echoes = Math.min(5, echoes + pay);
+      addFloater('ТЕЛО +' + pay, agent.x, agent.y - 54, '#b8ffe0');
+      if (level) level.bossBeaten = true;
     }
     const done = agentFight;
     agentFight = null;
@@ -1497,6 +1887,10 @@
     const w = weaponStats();
     player.fireCooldown = w.cooldown;
     player.muzzleTimer = w.id === 'rail' ? 0.2 : 0.12;
+    // A shot is a shot, not the bullets already in the air: the test that counts
+    // what left the barrel has to read it from here, because a boss's fan and
+    // the previous trigger pull are in the same array.
+    lastShot = [];
     // Only the loud barrels count: the blaster is the quiet option, which is
     // what makes "play loud" a decision instead of a button.
     if (w.id !== 'blaster') addTail(1, w.id);
@@ -1518,6 +1912,7 @@
           damage: w.damage, pierce: false, hit: [],
           color: w.color
         });
+        lastShot.push(bullets[bullets.length - 1]);
       }
     } else if (w.id === 'rail') {
       // One long, thin, piercing round with a visible trail.
@@ -1528,6 +1923,7 @@
         damage: w.damage, pierce: true, hit: [], length: 42,
         color: w.color
       });
+      lastShot.push(bullets[bullets.length - 1]);
     } else {
       bullets.push({
         x: bx, y: by,
@@ -1536,6 +1932,7 @@
         damage: w.damage, pierce: false, hit: [],
         color: w.color
       });
+      lastShot.push(bullets[bullets.length - 1]);
     }
     spendAmmo();
     camera.shake = Math.max(camera.shake, w.kick);
@@ -1553,18 +1950,39 @@
   function update(dt) {
     time += dt;
     // The shop is a mode, not an overlay: the world holds while you count your
-    // money, exactly like the fork does. It cannot be opened mid-air or mid-fight.
+    // money, exactly like the boat loading does. It cannot be opened mid-air or
+    // mid-fight.
     if (shop) { shop.t += dt; return; }
+    // The yard at the end of a level holds the world the same way: the level is
+    // over, and the only thing left to do is spend or leave.
+    if (upgrade) { upgrade.t += dt; return; }
     const slowTarget = state === 'playing' && player && (player.matrix || player.dodge > 0) ? 1 : 0;
     focusFx += (slowTarget - focusFx) * Math.min(1, dt * (slowTarget ? 5.5 : 3.2));
     // Ambient weather is part of the time-slow read: rain, dust and fog nearly
     // stop while the runner stays responsive.
     ambientTime += dt * (1 - 0.94 * Math.min(1, focusFx));
-    // A choice is not a pause: the boat keeps ticking behind the panel.
-    if (state === 'fork') return;
+    // The loading is not a pause of the SCHEDULE: the boat keeps ticking behind
+    // the panel, exactly as it did when this was a question with two answers.
+    // The clock lives further down this function, so the scene is a state the
+    // boat block still sees -- it is the RUNNER and the world that hold, not the
+    // timetable. If the clock runs out while he is reading the manifest, he has
+    // missed the boat with his bag half packed, and that is the point of it.
+    if (state === 'loadout') {
+      if (loadout) loadout.t += dt;
+      // The timetable keeps running here, and ONLY here: this state is the one
+      // place in the game where the world holds while the clock does not. It is
+      // also not pausable (togglePause refuses it): a scene with one way out has
+      // no second door, and ESC over a schedule would be a free stopwatch.
+      if (boat && boat.left > 0) {
+        if (!god) boat.left = Math.max(0, boat.left - dt);
+        if (boat.left <= 0) missBoat();
+      }
+      return;
+    }
     if (state !== 'playing') return;
     levelTime += dt;
     if (legendTime < LEGEND_SECONDS) legendTime += dt;
+    else legendDone = true;
     if (heroLineTime > 0) heroLineTime = Math.max(0, heroLineTime - dt);
     heroNextBlink -= dt;
     if (heroNextBlink <= 0) {
@@ -1574,30 +1992,12 @@
     if (heroBlink > 0) heroBlink = Math.max(0, heroBlink - dt * 6.5);
 
     const p = player;
-    const sectorIdx = W.sectorIndexAtTile(Math.floor(p.x / TILE));
-    // A teleport is not a walk: tests and the debug handle jump the runner
-    // across the level, and a card that froze the world mid-jump would hang
-    // them. Measured against the sector boundary as well as against the last
-    // frame: two jumps in a row would make the second one look like a stroll.
-    const boundary = SECTORS[sectorIdx] ? (SECTORS[sectorIdx].from * TILE) : 0;
-    const stepped = Math.abs(p.x - (lastPlayerX == null ? p.x : lastPlayerX));
-    const crossedOnFoot = Math.abs(p.x - boundary) < TILE * 3 && stepped < TILE * 3;
+    // A level is one sector, so the runner cannot walk from one place to
+    // another any more: the card that introduces a place is raised on arrival
+    // (see nextLevel), not by crossing a line that was never a door. What used
+    // to be a border is now the end of the road, and the end of the road is
+    // where the level stops.
     lastPlayerX = p.x;
-    if (sectorIdx !== lastSectorIdx) {
-      lastSectorIdx = sectorIdx;
-      // The card already names the place, so the little banner would only
-      // repeat it on top of the card. If this sector was already introduced
-      // (walking back), the banner is all he gets -- no card twice.
-      if (crossedOnFoot && startPreamble(sectorIdx)) sectorBanner = 0;
-      else sectorBanner = 3.2;
-      // Each sector has its own procedural track; switch silently so the
-      // checkpoint sting stays clean.
-      A.setTrack(sectorIdx, true);
-      A.checkpoint();
-      const sec = SECTORS[sectorIdx];
-      const repeat = preambleSeen[sectorIdx] && !(preamble && preamble.idx === sectorIdx);
-      addFloater(repeat ? sec.preLine : sec.name, p.x, p.y - 90, sec.accent);
-    }
     if (sectorBanner > 0) sectorBanner = Math.max(0, sectorBanner - dt);
 
     // A card opened while the runner was in the air used to freeze him there, and
@@ -1827,6 +2227,24 @@
         if (Math.abs(p.x - f.x) < 120) startAgentFight(f);
       }
     }
+    /**
+     * The gate after the boss. A level's boss stands between the runner and the
+     * yard, so the yard cannot be walked round: if the machine is still standing,
+     * the last stretch is shut and says why. In god mode the gate opens, because
+     * a walkthrough has to be able to reach the ending it is checking.
+     */
+    const gateBoss = !level.isFinal && level.bossFight && !level.bossFight.done;
+    if (gateBoss && !god && player.x > level.finishX - 16 * TILE) {
+      const edge = level.finishX - 16 * TILE;
+      player.x = edge;
+      if (player.vx > 0) player.vx = 0;
+      if (!level.gateSaid) {
+        level.gateSaid = true;
+        const nm = level.bossName || 'БОСС';
+        addFloater('ШАГ ЗАКРЫТ · ' + nm + ' ЕЩЁ СТОИТ', player.x, player.y - 66, '#ff6b4a');
+        A.sfx('deny');
+      }
+    }
     // While he is alive the arena is SHUT, on both sides: he raises a wall of
     // code at each edge, and you finish the conversation before you leave the
     // room. Only the far wall existed before, which made the fight read as a
@@ -1836,6 +2254,27 @@
     //
     // God mode is a walkthrough and walks through both walls -- but see below:
     // walking through is now an explicit step, not an accident of the camera.
+    // --- the boss fight: the escort, the lock, the leash --------------------
+    // A boss is not fought alone in an empty room: the level's own flyers and
+    // walkers come with it. Two adds, spawned once when the duel opens -- the
+    // same machines the road has been teaching the player to kill, so the boss
+    // fight is not a new vocabulary, it is the old one under pressure.
+    if (agentFight && player && agentFight.boss) {
+      const f = agentFight;
+      const boss = enemies.find(function (en) { return en.type === 'agent' && en.boss; });
+      if (boss && boss.state !== 'intro' && f.adds == null) {
+        const tier = f.tier || 0;
+        f.adds = true;
+        enemies.push(Object.assign(W.makeEnemy({ type: 'drone', x: f.x - 120, y: f.y - 150, dir: 1 })));
+        if (tier >= 1) {
+          enemies.push(Object.assign(W.makeEnemy({
+            type: tier >= 2 ? 'hound' : 'walker',
+            x: f.x + 130, y: f.y - 40, dir: -1
+          })));
+        }
+        addFloater('СВИТА', f.x, f.y - 120, '#ff8e3c');
+      }
+    }
     if (agentFight && player) {
       const f = agentFight;
       const leftStop = f.from + LOCK_EDGE;
@@ -1893,14 +2332,29 @@
     // The finale is a schedule, not a duel. The port sends the boat on its own
     // timer so nothing can be waiting for it; the only question is whether the
     // runner is aboard.
-    if (!boat && level.finishX && p.x > level.finishX - 34 * TILE) {
+    // The end wall belongs to the PORT: a level that ends in a yard has to be
+    // walkable into the yard, so the gate is opened as soon as the level's boss
+    // is down (the wall's other job -- keeping the runner out before the fight --
+    // is done by the lock above).
+    if (!level.isFinal && !level.gateOpen && (!level.bossFight || level.bossFight.done)) {
+      level.gateOpen = true;
+      const gateCol = level.width - 9;
+      for (let ty = level.groundRow - 5; ty < level.groundRow; ty++) {
+        level.tiles[ty * level.width + gateCol] = 0;
+      }
+    }
+
+    // The port only exists at the end of the LAST road. Levels 1 and 2 end at a
+    // yard with a truck, and a boat clock started there would sail on a road
+    // that has neither water nor a pier.
+    if (!boat && level.isFinal && level.finishX && p.x > level.finishX - 34 * TILE) {
       boat = { left: BOAT_SECONDS, started: true, collapsed: false, announced: false };
       say('boat');
     }
     if (boat && boat.left > 0) {
       // A walkthrough needs the ending, and the ending is a clock. God mode
       // freezes the departure on the pier instead of sailing without you: the
-      // chase, the deck and the fork all stay, only the "too late" branch goes.
+      // chase, the deck and the loading all stay, only the "too late" branch goes.
       const boatDt = god ? 0 : dt;
       boat.left = Math.max(0, boat.left - boatDt);
       if (!boat.announced && boat.left < CHASE_SECONDS) {
@@ -1926,10 +2380,17 @@
       }
     }
 
-    if (p.x > level.finishX) {
-      // The one choice in the game: he is at the cabin, the boat is still there,
-      // and you have a spare body. Give it, or burn it.
-      if (echoes > 0 && boat && boat.left > 0 && liftReady()) { openFork(); return; }
+    if (p.x > level.finishX && state === 'playing') {
+      if (!level.isFinal) {
+        // Not the port: the yard where the truck waits, the end of a level.
+        // The shop opens here, because the money the road gave him is only
+        // worth what the next level costs, and he has not seen the next level.
+        openUpgrade();
+        return;
+      }
+      // At the cabin, with the boat still there, the run stops for the loading:
+      // the boat has room for the runner and almost nothing else.
+      if (boat && boat.left > 0 && !loadout && openLoadout()) return;
       if (boat && boat.left > 0) boardBoat();
       else completeLevel();
     }
@@ -1945,25 +2406,30 @@
         // A patrol, not a drone: it walks, it turns at the edge of the ground it
         // is standing on, and it turns at a wall. `walkPhase` counts the tiles it
         // has actually covered, which is what the two walk frames are chosen by.
+        //
+        // One turn per frame, decided once. The three separate "did I hit
+        // something" tests this used to run (a zeroed velocity, an empty tile
+        // ahead, no movement at all) fired in the same frame and flipped the
+        // direction back again -- a guard that bumped into a crate or a single
+        // step of stair stood there with its legs frozen for the whole level,
+        // which is exactly what the first guard of the run did.
         e.vy += W.GRAVITY * wdt;
-        e.vx = e.dir * 42;
-        const oldX = e.x;
-        moveBody(e, wdt, false);
-        e.stalled = false;
-        if (e.vx === 0) {
-          // walked into a wall (or a crate): turn around on the spot
-          e.dir *= -1;
-          e.stalled = true;
-        }
+        // A cliff is seen BEFORE the step, so the body never overhangs it.
         if (e.onGround) {
-          const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 6)) / TILE);
+          const aheadTx = Math.floor((e.x + e.dir * (e.w / 2 + 8)) / TILE);
           const footTy = Math.floor((e.y + e.h / 2 + 8) / TILE);
           if (!solidAt(aheadTx, footTy)) {
             e.dir *= -1;
             e.stalled = true;
           }
         }
-        if (e.x === oldX && Math.abs(e.vx) < 1) {
+        e.vx = e.dir * 42;
+        const oldX = e.x;
+        moveBody(e, wdt, false);
+        // A wall is read off the result: the body was pushed back and did not
+        // travel. `vx === 0` alone is not enough -- moveBody sets it for the next
+        // frame anyway -- so the test is on the DISTANCE.
+        if (Math.abs(e.x - oldX) < 0.05 && Math.abs(e.vx) < 1) {
           e.dir *= -1;
           e.stalled = true;
         }
@@ -2705,13 +3171,57 @@
     if (!p.onGround && !floorUnder(p)) setDownOnFloor(p);
   }
 
+  // Wrap one line of card copy to the card's own text column.
+  //
+  // The card is a fixed layout -- portrait column, rule, text -- and on a
+  // portrait phone the text column is 250 px wide while a sentence is 420. The
+  // copy used to be drawn as one line per authored entry, so everything past
+  // "Пустошь. Пепел вместо снега, и ветер" ran off the right edge of the panel
+  // and out of the screen. Wrapping is the fix; the authored strings stay as
+  // they are, one sentence each.
+  function wrapText(str, maxW, size, weight) {
+    ctx.font = (weight || 600) + ' ' + Math.round(size) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    const words = String(str).split(' ');
+    const out = [];
+    let line = '';
+    for (let i = 0; i < words.length; i++) {
+      const next = line ? line + ' ' + words[i] : words[i];
+      if (line && ctx.measureText(next).width > maxW) {
+        out.push(line);
+        line = words[i];
+      } else {
+        line = next;
+      }
+    }
+    if (line) out.push(line);
+    return out;
+  }
+
   function drawPreambleCard(alpha) {
     if (!preamble) return;
     const sec = preamble.sec;
     const appear = Math.min(1, preamble.t / 0.35);
-    const w = Math.min(cw * 0.78, 700);
+    // Portrait screens are tall and narrow. The landscape card -- a bust in a
+    // column on the left, copy beside it -- cannot be squeezed into 520 px of
+    // width: the copy column ends up 250 px wide and every sentence runs off the
+    // right edge. Above a square the portrait moves to its own row on top and
+    // the copy gets the full width of the card, and the copy is wrapped to it.
+    const portrait = ch > cw * 1.05;
+    const w = Math.min(portrait ? cw - 28 : cw * 0.78, 700);
     const lines = sec.preamble || [];
-    const h = 176 + lines.length * 22;
+    const txCol = portrait ? 18 : w * 0.31 + 20;
+    const bodyW = w - txCol - 18;
+    const body = [];
+    for (let i = 0; i < lines.length; i++) {
+      const wrapped = wrapText(lines[i], bodyW, 12, 600);
+      for (let j = 0; j < wrapped.length; j++) body.push(wrapped[j]);
+    }
+    const faceH = portrait ? Math.min(w * 0.44, 190) : Math.min(w * 0.30, 176);
+    const topPad = portrait ? 18 : 28;
+    const headH = portrait ? faceH + 44 : 62;   // portrait block, or the title row
+    // The portrait layout spends its extra room on the bust and on the title
+    // row under it; the copy and the countdown must still fit INSIDE the panel.
+    const h = (portrait ? faceH + 140 : 176) + body.length * 22;
     const x = cw / 2 - w / 2;
     const y = ch * 0.5 - h / 2;
     ctx.save();
@@ -2738,16 +3248,16 @@
     }
     // The hero, alive, delivering it: he breathes and blinks the whole time.
     // Same rule as the intro card: the bust ends inside the frame, it is clipped
-    // to its own column, and the phosphor floor line goes UNDER him.
-    const faceH = h * 0.84;
-    const faceX = x + w * 0.17;
-    const faceY = y + h * 0.45;
+    // to its own slot, and the phosphor floor line goes UNDER him.
+    const faceX = portrait ? x + w * 0.5 : x + w * 0.17;
+    const faceY = portrait ? y + 14 + faceH * 0.5 : y + h * 0.45;
     let alive = false;
     if (window.RunnerArt && window.RunnerArt.drawCompanion) {
       const tickMs = preamble.t * 60;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x + 1, y + 1, w * 0.31 - 2, h - 2);
+      if (portrait) ctx.rect(x + 1, y + 1, w - 2, faceH + 16);
+      else ctx.rect(x + 1, y + 1, w * 0.31 - 2, h - 2);
       ctx.clip();
       alive = window.RunnerArt.drawCompanion(ctx, faceX, faceY, faceH, tickMs, {
         blink: heroBlink > 0.5 ? 1 : (heroBlink > 0 ? heroBlink * 2 : 0),
@@ -2762,10 +3272,10 @@
       // reads as a bug, not as a style.
       // The rig hangs from its hips, not from its feet: the body spans roughly
       // -0.42h..+0.58h around the anchor, so the anchor sits a touch high.
-      const standH = h * 0.9;
+      const standH = (portrait ? faceH : h) * 0.9;
       const standDrawn = window.RunnerArt && window.RunnerArt.draw &&
-        window.RunnerArt.draw(ctx, 'idle', preamble.t * 60, faceX, faceY - h * 0.06,
-          standH, standH, false, 1, null);
+        window.RunnerArt.draw(ctx, 'idle', preamble.t * 60, faceX,
+          faceY - (portrait ? 0 : h * 0.06), standH, standH, false, 1, null);
       if (!standDrawn) {
         ctx.strokeStyle = 'rgba(57,255,136,0.18)';
         ctx.lineWidth = 1;
@@ -2775,44 +3285,60 @@
       }
     }
     // the phosphor floor he stands on, under his boots and inside the frame
-    const bootY2 = y + h - 8;
+    const bootY = portrait ? y + faceH + 20 : y + h - 8;
+    const bootHalf = w * (portrait ? 0.17 : 0.105);
     ctx.strokeStyle = 'rgba(57,255,136,0.32)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(faceX - w * 0.105, bootY2);
-    ctx.lineTo(faceX + w * 0.105, bootY2);
+    ctx.moveTo(faceX - bootHalf, bootY);
+    ctx.lineTo(faceX + bootHalf, bootY);
     ctx.stroke();
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const pool2 = ctx.createRadialGradient(faceX, bootY2, 1, faceX, bootY2, w * 0.14);
-    pool2.addColorStop(0, 'rgba(57,255,136,0.15)');
-    pool2.addColorStop(1, 'rgba(57,255,136,0)');
-    ctx.fillStyle = pool2;
+    const pool = ctx.createRadialGradient(faceX, bootY, 1, faceX, bootY, w * 0.14);
+    pool.addColorStop(0, 'rgba(57,255,136,0.15)');
+    pool.addColorStop(1, 'rgba(57,255,136,0)');
+    ctx.fillStyle = pool;
     ctx.beginPath();
-    ctx.ellipse(faceX, bootY2, w * 0.14, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(faceX, bootY, w * 0.14, 10, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    const colX = x + w * 0.31;
-    ctx.strokeStyle = 'rgba(255,184,77,0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(colX, y + 20);
-    ctx.lineTo(colX, y + h - 20);
-    ctx.stroke();
 
-    const tx = colX + 20;
+    if (!portrait) {
+      // a rule between the bust and the copy, on the wide card only
+      ctx.strokeStyle = 'rgba(255,184,77,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.31, y + 20);
+      ctx.lineTo(x + w * 0.31, y + h - 20);
+      ctx.stroke();
+    }
+
+    const tx = x + txCol;
+    const headY = portrait ? bootY + 26 : y + topPad;
+    // A title the card cannot fit is a title the player cannot read: on a narrow
+    // card the sector name is set smaller until it fits the copy column.
+    let titleSize = portrait ? 15 : 17;
+    ctx.font = '900 ' + Math.round(titleSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    while (titleSize > 10 && ctx.measureText(sec.name).width > bodyW) {
+      titleSize -= 1;
+      ctx.font = '900 ' + Math.round(titleSize) + 'px ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace';
+    }
     // Which leg of the road this is, without a row of pips cluttering the card.
-    text('СМЕНА ЛОКАЦИИ · ' + (preamble.idx + 1) + '/' + SECTORS.length, tx, y + 28, 9, '#ffb84d', 'left', 800);
-    text(sec.name, tx, y + 52, 17, sec.accent, 'left', 900);
-    text(sec.air || '', tx, y + 68, 9, '#76a686', 'left', 700);
+    // A level is a place, so the card does not say "changing location": the
+    // shop is the location change. It says which road this is and out of how
+    // many.
+    text('УЧАСТОК ' + (preamble.idx + 1) + '/' + W.LEVELS, tx, headY, 9, '#ffb84d', 'left', 800);
+    text(sec.name, tx, headY + 23, titleSize, sec.accent, 'left', 900);
+    text(sec.air || '', tx, headY + 39, 9, '#76a686', 'left', 700);
     ctx.strokeStyle = 'rgba(57,255,136,0.25)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(tx, y + 78);
-    ctx.lineTo(x + w - 18, y + 78);
+    ctx.moveTo(tx, headY + 50);
+    ctx.lineTo(x + w - 18, headY + 50);
     ctx.stroke();
-    for (let i = 0; i < lines.length; i++) {
-      text(lines[i], tx, y + 100 + i * 22, 12, '#cfe9d8', 'left', 600);
+    for (let i = 0; i < body.length; i++) {
+      text(body[i], tx, headY + 72 + i * 22, 12, '#cfe9d8', 'left', 600);
     }
     // It leaves on its own, so say when instead of hiding the control.
     const left = Math.max(0, PRE_SECONDS - preamble.t);
@@ -3086,7 +3612,7 @@
 
   // Pickups are drawn from the same PICKUPS table the logic uses, so a new type
   // can never exist in the world without a look. The look is illustrated
-  // (assets/loot.png?v=b88c08c6), not procedural: everything the player can touch has to
+  // (assets/loot.png?v=f2a99af3), not procedural: everything the player can touch has to
   // be drawn like the hero and the machines, never in the level's own shapes
   // and never in the level's own palette.
   function lootArtKind(def, c) {
@@ -3246,7 +3772,10 @@
       const p = worldToScreen(c.x, c.y);
       const s = scale;
       const wdef = WEAPONS[c.weapon];
-      const kind = c.weapon === 'rail' ? 'crate_rail' : 'crate_shotgun';
+      // An opened case is drawn as an opened case, not as the closed one dimmed.
+      const kind = c.weapon === 'rail'
+        ? (c.open ? 'case_open_rail' : 'crate_rail')
+        : (c.open ? 'case_open_shotgun' : 'crate_shotgun');
       // A case, not a pickup: sized by its length (a shotgun fits inside), so it
       // reads as luggage you open rather than as another cartridge box.
       const w = 62 * s;
@@ -3256,7 +3785,7 @@
         // like a missed one.
         const art = window.RunnerArt;
         const drawn = art && art.drawCase &&
-          art.drawCase(ctx, kind, time * 60, p.x, p.y, w, 0.38);
+          art.drawCase(ctx, kind, time * 60, p.x, p.y, w, 1);
         if (!drawn) {
           ctx.globalAlpha = 0.42;
           ctx.fillStyle = '#1a2418';
@@ -3413,6 +3942,9 @@
   // water anywhere on the map, so the "goal" contradicted the story the intro
   // tells. What stands at the end now is what the hero is actually running for.
   function drawPort() {
+    // Only the last level ends at water. A quay, a lighthouse and a boat at the
+    // end of a dust road would be a port in the middle of nowhere.
+    if (!level.isFinal) return;
     if (typeof level.finishX !== 'number') return;
     const p = worldToScreen(level.finishX, W.GROUND_ROW * TILE);
     const s = TILE * scale;
@@ -3623,7 +4155,9 @@
   function drawBeacons() {
     // The goal is the port, not an arbitrary flag: the harbour lighthouse, its
     // lamp sweeping the road, visible from the start of the level so the player
-    // always knows which way the water is.
+    // always knows which way the water is. Levels 1 and 2 have no water, so they
+    // get a flare over the yard instead (see drawYard).
+    if (!level.isFinal) return;
     const fx = level.finishX;
     if (typeof fx !== 'number') return;
     // `|| 9` used to put the lighthouse a whole row above the road whenever the
@@ -3664,6 +4198,145 @@
     ctx.lineTo(p.x - s * 3.4, p.y + s * 0.2);
     ctx.lineTo(p.x + s * 3.4, p.y + s * 0.2);
     ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // --- the end of a level: the yard, the truck, the stand ------------------
+  // The pier is the port's ending; the other two levels have to end somewhere a
+  // shotgun can be traded for a rail. So the last stretch of every level but the
+  // last is a floodlit yard with a truck parked across the road: drive on and
+  // the shop opens. It is drawn, not a menu button -- the player has to see
+  // where the level stops.
+  function drawYard() {
+    if (level.isFinal || typeof level.finishX !== 'number') return;
+    const p = worldToScreen(level.finishX, (level.groundRow || W.GROUND_ROW) * TILE);
+    const s = TILE * scale;
+    if (p.x > cw + 700 * scale || p.x < -700 * scale) return;
+    const t = time;
+    const accent = (SECTORS[level.tier] || SECTORS[0]).accent;
+    ctx.save();
+    // chain-link fence behind the road, so the yard reads as enclosed
+    ctx.strokeStyle = 'rgba(150,170,160,0.18)';
+    ctx.lineWidth = Math.max(1, s * 0.05);
+    for (let i = 0; i < 10; i++) {
+      const fx = p.x - s * 7 + i * s * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(fx, p.y - s * 3.1);
+      ctx.lineTo(fx + s * 1.5, p.y);
+      ctx.moveTo(fx + s * 1.5, p.y - s * 3.1);
+      ctx.lineTo(fx, p.y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1b2620';
+    ctx.fillRect(p.x - s * 7, p.y - s * 3.2, s * 14, s * 0.12);
+    // two lamps on masts, the only light in the yard
+    for (const lx of [p.x - s * 4.2, p.x + s * 4.2]) {
+      ctx.fillStyle = '#26302a';
+      ctx.fillRect(lx, p.y - s * 4.6, s * 0.18, s * 4.6);
+      ctx.fillStyle = '#2e3a32';
+      ctx.fillRect(lx - s * 0.35, p.y - s * 4.8, s * 0.88, s * 0.24);
+      const glow = 0.6 + 0.4 * Math.sin(t * 3 + lx * 0.01);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(lx + s * 0.09, p.y - s * 4.66, 1, lx + s * 0.09, p.y - s * 4.66, s * 2.6);
+      g.addColorStop(0, 'rgba(255,226,170,' + (0.5 * glow).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,226,170,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx + s * 0.09, p.y - s * 4.66, s * 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,240,210,' + (0.7 + 0.3 * glow).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(lx + s * 0.09, p.y - s * 4.66, s * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // the truck: a long box hauler across the road, nose to the right
+    const tx = p.x - s * 1.4;
+    const ty = p.y;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(tx + s * 3.2, ty + s * 0.05, s * 4.4, s * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // wheels
+    for (const wx of [tx + s * 0.9, tx + s * 1.9, tx + s * 4.5, tx + s * 5.5]) {
+      ctx.fillStyle = '#0a0d0b';
+      ctx.beginPath();
+      ctx.arc(wx, ty - s * 0.28, s * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(160,180,168,0.35)';
+      ctx.lineWidth = Math.max(1, s * 0.05);
+      ctx.stroke();
+    }
+    // trailer
+    ctx.fillStyle = '#232c26';
+    ctx.fillRect(tx, ty - s * 2.5, s * 3.4, s * 2.1);
+    ctx.fillStyle = '#2c3730';
+    ctx.fillRect(tx, ty - s * 2.5, s * 3.4, s * 0.18);
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = Math.max(1, s * 0.06);
+    ctx.strokeRect(tx + s * 0.1, ty - s * 2.4, s * 3.2, s * 1.9);
+    ctx.globalAlpha = 1;
+    // cab
+    ctx.fillStyle = '#2a3a30';
+    ctx.fillRect(tx + s * 3.5, ty - s * 2.2, s * 2.1, s * 1.8);
+    ctx.fillStyle = '#3a4f42';
+    ctx.fillRect(tx + s * 3.5, ty - s * 2.2, s * 2.1, s * 0.16);
+    // windscreen, lit from inside: someone is waiting to drive
+    ctx.fillStyle = 'rgba(160,220,190,0.28)';
+    ctx.fillRect(tx + s * 4.5, ty - s * 1.9, s * 0.85, s * 0.8);
+    context_glow_window(tx + s * 4.9, ty - s * 1.5, s);
+    // headlights on, pointed down the road
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const hy of [ty - s * 0.9, ty - s * 0.4]) {
+      const g = ctx.createLinearGradient(tx + s * 5.6, hy, tx + s * 9.5, hy);
+      g.addColorStop(0, 'rgba(255,240,190,0.20)');
+      g.addColorStop(1, 'rgba(255,240,190,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(tx + s * 5.6, hy);
+      ctx.lineTo(tx + s * 9.5, hy - s * 0.8);
+      ctx.lineTo(tx + s * 9.5, hy + s * 0.8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    // the shop stand: a counter with three crates on it, under the near lamp
+    const bx = p.x + s * 2.2;
+    ctx.fillStyle = '#241d15';
+    ctx.fillRect(bx - s * 1.5, ty - s * 0.9, s * 3.0, s * 0.9);
+    ctx.fillStyle = '#3b2f21';
+    ctx.fillRect(bx - s * 1.6, ty - s * 1.02, s * 3.2, s * 0.14);
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = i === 0 ? '#3f2a1c' : (i === 1 ? '#243a30' : '#3a2020');
+      ctx.fillRect(bx - s * 1.2 + i * s * 0.85, ty - s * 1.5, s * 0.7, s * 0.48);
+      ctx.strokeStyle = 'rgba(255,200,140,0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - s * 1.2 + i * s * 0.85, ty - s * 1.5, s * 0.7, s * 0.48);
+    }
+    // a hanging sign over the counter, blinking on its own clock
+    const lit = 0.72 + 0.28 * Math.sin(t * 4.2);
+    ctx.save();
+    ctx.globalAlpha = lit;
+    text('МАСТЕРСКАЯ · ДАЛЬШЕ', bx, ty - s * 2.4, Math.max(8, 9 * scale), accent, 'center', 800);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // A tiny helper so the truck's cabin can be lit without repeating the
+  // gradient maths inline: a warm rectangle of light inside the glass.
+  function context_glow_window(x, y, s) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(x, y, 1, x, y, s * 1.1);
+    g.addColorStop(0, 'rgba(190,255,215,0.35)');
+    g.addColorStop(1, 'rgba(190,255,215,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, s * 1.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -3867,6 +4540,46 @@
   // He is drawn from the same sheets as the runner, so the silhouette does the
   // work: the only things added are the tells the fight depends on -- the
   // telegraph glow before a dash, and the amber charge before a shot.
+  // A boss is drawn from its own sheet on the agent's body: same arena, same
+  // lock, same health read, a machine instead of a man.
+  function drawBossBody(e, p, s) {
+    const def = BOSSES[e.boss] || BOSSES.warden;
+    const art = window.RunnerArt;
+    const sheet = art && art.ENEMY_SHEETS && art.ENEMY_SHEETS[def.art];
+    if (!sheet || !art.drawEnemy) return false;
+    const size = (sheet.size || 96) * s;
+    const halo = def.halo || '255,184,77';
+    const groundY = p.y + e.h * 0.5 * s;
+    ctx.save();
+    // Its own light, like the agent's: a boss the player cannot find is not a
+    // boss, it is a rumour.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, size * 0.85);
+    glow.addColorStop(0, 'rgba(' + halo + ',0.20)');
+    glow.addColorStop(0.55, 'rgba(' + halo + ',0.08)');
+    glow.addColorStop(1, 'rgba(' + halo + ',0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, size * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // shadow on the road, so the machine has weight
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, groundY + 2 * s, e.w * 0.75 * s, 5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Frame: idle, the attack it is known for while it winds up, and the damaged
+    // frame once it is nearly out of health -- the art is the health bar.
+    let frame = 0;
+    if (e.hurtFlash > 0 || (e.hp / e.maxHp) < 0.33) frame = 2;
+    else if (e.telegraph > 0 || e.state === 'dash') frame = 1;
+    const y = sheet.ground ? groundY - size * 0.5 : p.y;
+    const ok = art.drawEnemy(ctx, def.art, time * 60, p.x, y, size, e.dir < 0, 1, frame);
+    ctx.restore();
+    return ok;
+  }
+
   function drawAgentBody(e, p, s) {
     const size = 58 * s;
     const feetY = p.y + 23 * s;
@@ -3962,8 +4675,8 @@
 
     // Name plate, only while he is actually fighting.
     if (agentFight && (e.state !== 'intro')) {
-      const label = e.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
-      text(label, p.x, drawY - 34 * s, 9 * s, '#ffb84d', 'center', 800);
+      const label = fightLabel(e);
+      text(label, p.x, drawY - 34 * s, 9 * s, e.boss ? '#ff8e3c' : '#ffb84d', 'center', 800);
       // his health, as a thin bar: a boss bar in the corner would be a different
       // game, and this one is a duel.
       const bw = 46 * s;
@@ -3984,6 +4697,7 @@
       const p = worldToScreen(e.x, e.y);
       const s = scale;
       if (e.type === 'agent') {
+        if (e.boss && drawBossBody(e, p, s)) continue;
         drawAgentBody(e, p, s);
         continue;
       }
@@ -4653,8 +5367,8 @@
       roundRect(bx, by, bw, compact ? 26 : 32, 4);
       ctx.fill();
       ctx.stroke();
-      const label = ag.kind === 'glitch' ? 'ДЖОН-02 · СБОЙ' : 'ДЖОН-01 · КОПИЯ';
-      text(label, bx + 8, by + (compact ? 9 : 11), compact ? 8 : 9, '#ffb84d', 'left', 800);
+      const label = fightLabel(ag);
+      text(label, bx + 8, by + (compact ? 9 : 11), compact ? 8 : 9, ag.boss ? '#ff8e3c' : '#ffb84d', 'left', 800);
       text(god ? 'ЛОК СНЯТ · GOD' : 'ДВЕРЬ ЗАПЕРТА', bx + bw - 8, by + (compact ? 9 : 11),
         compact ? 7 : 8, god ? '#39ff88' : '#cfe9d8', 'right', 700);
       const frac = Math.max(0, ag.hp / ag.maxHp);
@@ -4748,7 +5462,9 @@
     text(sector.name, cw - pad, top + 28, 10, '#76a686', 'right', 700);
     // The track button and the checkpoint counter share the right column, so
     // the counter has to sit below the button instead of under it.
-    text('ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1), cw - pad, top + 76, 9, '#5f8a70', 'right', 700);
+    text('УЧАСТОК ' + (levelIndex + 1) + '/' + W.LEVELS +
+      ' · ЧЕКПОИНТ ' + (player.checkpoint + 1) + '/' + (level.checkpoints.length + 1),
+      cw - pad, top + 76, 9, '#5f8a70', 'right', 700);
 
     // The boat: a schedule, not a boss bar. It goes red for the last stretch.
     if (boat && boat.left > 0) {
@@ -5046,22 +5762,34 @@
   function drawWon() {
     ctx.fillStyle = 'rgba(2,6,4,0.7)';
     ctx.fillRect(0, 0, cw, ch);
-    const w = Math.min(cw - 32, 460);
-    const h = Math.min(ch - 40, 410);
+    const w = Math.min(cw - 32, 480);
+    const h = Math.min(ch - 40, 430);
     const x = (cw - w) / 2;
     const y = (ch - h) / 2;
     panel(x, y, w, h);
     const cx = cw / 2;
-    const gave = fork && fork.chosen === 'give';
-    text(gave ? 'ПОРТ ТВОЙ' : 'НА БОРТУ', cx, y + h * 0.14, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
-    if (gave) text('тело ушло вместе с ним', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
-    else text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.21, 10, '#76a686', 'center', 700);
-    text(String(score), cx, y + h * 0.3, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
-    text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.41, 12, '#9ce6b8', 'center', 700);
-    text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.49, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
+    // What he left on the quay. The seat was his; this is the bill for it, and
+    // it is the last thing the run says.
+    const left = loadout && loadout.done ? loadout.done : { bodies: 0, credits: 0, weapon: 'blaster', loot: taken };
+    text('НА БОРТУ', cx, y + h * 0.13, Math.min(24, w * 0.055), '#39ff88', 'center', 900);
+    text('«ПРОРЫВ» отошёл от причала', cx, y + h * 0.195, 10, '#76a686', 'center', 700);
+    text('С НИМ: ПИСТОЛЕТ, АПТЕЧКА', cx, y + h * 0.26, 11, '#d7f5e1', 'center', 800);
+    // Only what he actually had: a list of zeroes is not a bill.
+    const gave = [];
+    if (left.bodies > 0) gave.push('ТЕЛА ' + left.bodies);
+    if (left.credits > 0) gave.push('₵ ' + left.credits);
+    if (left.weapon && left.weapon !== 'blaster') {
+      gave.push(left.weapon === 'shotgun' ? 'ДРОБОВИК' : 'РЕЛЬСА');
+    }
+    if (left.loot > 0) gave.push('ЛУТ ' + left.loot);
+    text('ОСТАЛОСЬ НА ПРИЧАЛЕ:', cx, y + h * 0.325, 9, '#76a686', 'center', 700);
+    text(gave.length ? gave.join(' · ') : 'НИЧЕГО, КРОМЕ ДОРОГИ', cx, y + h * 0.365, 10, '#9ce6b8', 'center', 600);
+    text(String(score), cx, y + h * 0.45, Math.min(46, w * 0.11), '#d7f5e1', 'center', 900);
+    text('ВРЕМЯ ' + levelTime.toFixed(1) + ' с', cx, y + h * 0.545, 12, '#9ce6b8', 'center', 700);
+    text(newBest ? '★ НОВЫЙ РЕКОРД ★' : 'РЕКОРД  ' + best, cx, y + h * 0.615, 13, newBest ? '#ffb84d' : '#76a686', 'center', 800);
     const bw = w * 0.68;
-    drawButton('restart', 'ПРОЙТИ СНОВА', cx - bw / 2, y + h * 0.64, bw, Math.max(44, h * 0.12), true);
-    drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.82, bw, Math.max(36, h * 0.09), false);
+    drawButton('restart', 'ПРОЙТИ СНОВА', cx - bw / 2, y + h * 0.71, bw, Math.max(44, h * 0.12), true);
+    drawButton('menu', 'В МЕНЮ', cx - bw / 2, y + h * 0.855, bw, Math.max(36, h * 0.09), false);
   }
 
   // The boat left. This is not "you died": the run happened, the score counts,
@@ -5131,26 +5859,98 @@
     text('1–4 — купить · E / ESC — уйти', cx, y + h + 16, 9, '#76a686', 'center', 700);
   }
 
-  function drawFork() {
+  // The yard between levels: what the truck is carrying, what is for sale, and
+  // one button that drives on. It is a shop, not a scoreboard -- the numbers are
+  // there because they are what the next level will cost.
+  function drawUpgrade() {
+    if (!upgrade) return;
     ctx.fillStyle = 'rgba(2,6,4,0.78)';
     ctx.fillRect(0, 0, cw, ch);
-    const w = Math.min(cw - 32, 520);
-    const h = Math.min(ch - 40, 400);
+    const w = Math.min(cw - 28, 520);
+    const rowH = 54;
+    // Room for the rows, then the button, then the legend UNDER it: the legend
+    // used to sit on the button's own label.
+    const h = Math.min(ch - 24, 120 + rowH * UPGRADE_ITEMS.length + 122);
     const x = (cw - w) / 2;
     const y = (ch - h) / 2;
-    panel(x, y, w, h);
     const cx = cw / 2;
-    text('ОН У ЛЮКА', cx, y + h * 0.1, Math.min(22, w * 0.05), '#ffb84d', 'center', 900);
-    text('Катер ещё здесь. У тебя есть запасное тело.', cx, y + h * 0.18, 11, '#d7f5e1', 'center', 700);
-    text('Не жизнь — копия тела из хранилища.', cx, y + h * 0.235, 10, '#9ce6b8', 'center', 700);
-    text('Потратишь её — умрёшь здесь по-настоящему.', cx, y + h * 0.285, 10, '#9ce6b8', 'center', 700);
-    const bw = w * 0.8;
-    const bh = Math.max(50, h * 0.15);
-    drawButton('give', 'ОТДАТЬ ТЕЛО', cx - bw / 2, y + h * 0.4, bw, bh, true);
-    text('он получает тело и уходит · порт твой', cx, y + h * 0.4 + bh + 14, 9, '#76a686', 'center', 700);
-    drawButton('burn', 'СЖЕЧЬ ТЕЛО', cx - bw / 2, y + h * 0.64, bw, bh, false);
-    text('тело сгорит · кабина твоя', cx, y + h * 0.64 + bh + 14, 9, '#76a686', 'center', 700);
-    text('КАТЕР ' + Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + h * 0.92, 10, '#ffb84d', 'center', 800);
+    const accent = (SECTORS[levelIndex] || SECTORS[0]).accent;
+    panel(x, y, w, h);
+    text('МАСТЕРСКАЯ · УРОВЕНЬ ' + (levelIndex + 1) + '/' + W.LEVELS, cx, y + 28, 11, accent, 'center', 900);
+    text('ГРУЗОВИК ЖДЁТ · СЛЕДУЮЩИЙ УЧАСТОК ЖЁСТЧЕ', cx, y + 46, 8, '#76a686', 'center', 700);
+    // What he is carrying: the three numbers a level can take away from him.
+    const stat = 'ТЕЛА ' + echoes + ' · HP ' + player.hp + '/' + player.maxHp + ' · ФОКУС ' + Math.round(player.focus);
+    text(stat, cx, y + 68, 9, '#9ce6b8', 'center', 700);
+    text('₵ ' + coins, cx, y + 98, 28, '#e6eee9', 'center', 900);
+    for (let i = 0; i < UPGRADE_ITEMS.length; i++) {
+      const it = UPGRADE_ITEMS[i];
+      const price = upgradePrice(it);
+      const full = upgradeFull(it);
+      const ry = y + 120 + i * rowH;
+      const afford = !full && coins >= price;
+      buttons.push({ id: 'yard:' + it.id, x: x + 14, y: ry, w: w - 28, h: rowH - 10 });
+      ctx.save();
+      ctx.fillStyle = afford ? 'rgba(10,26,17,0.94)' : 'rgba(8,12,10,0.72)';
+      ctx.strokeStyle = full ? 'rgba(57,255,136,0.5)' : (afford ? it.color : 'rgba(38,72,51,0.8)');
+      ctx.lineWidth = 1.4;
+      roundRect(x + 14, ry, w - 28, rowH - 10, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      text(it.name, x + 30, ry + 18, 13, full ? '#39ff88' : (afford ? it.color : '#4a6a55'), 'left', 800);
+      text(it.desc, x + 30, ry + 34, 9, full ? '#76a686' : (afford ? '#9ce6b8' : '#3d5a47'), 'left', 600);
+      text(full ? 'ЕСТЬ' : '₵ ' + price, x + w - 30, ry + 24, full ? 10 : 13,
+        full ? '#39ff88' : (afford ? '#e6eee9' : '#4a6a55'), 'right', 800);
+    }
+    const by = y + h - 66;
+    const bw = w - 48;
+    drawButton('yard:go', levelIndex >= W.LEVELS - 2 ? 'К ПОСЛЕДНЕМУ УЧАСТКУ' : 'ДАЛЬШЕ', cx - bw / 2, by, bw, Math.max(34, 40), true);
+    text('1–3 — купить · E / ENTER — ехать', cx, y + h - 16, 9, '#76a686', 'center', 700);
+  }
+
+  // The loading. Not a question and not a menu: a manifest of what fits and what
+  // does not. Two rows are in the boat, four stay on the quay, and the one button
+  // is the moment he steps aboard. The live numbers are the run's own, so the
+  // scene says what this particular run is giving up.
+  function drawLoadout() {
+    if (!loadout) return;
+    ctx.fillStyle = 'rgba(2,6,4,0.8)';
+    ctx.fillRect(0, 0, cw, ch);
+    const w = Math.min(cw - 26, 540);
+    const rowH = 40;
+    const rows = loadout.rows || [];
+    // The panel is exactly as tall as the manifest: rows, the button, its one
+    // line of help. It used to leave a third of the panel empty at the bottom.
+    const h = Math.min(ch - 20, 82 + rowH * rows.length + 8 + 40 + 30);
+    const x = (cw - w) / 2;
+    const y = (ch - h) / 2;
+    const cx = cw / 2;
+    panel(x, y, w, h);
+    text('НА БОРТУ МЕСТА НА ОДНОГО', cx, y + 26, Math.min(15, w * 0.036), '#ffb84d', 'center', 900);
+    text('«ПРОРЫВ» уходит по расписанию · ' +
+      Math.max(0, Math.floor(boat ? boat.left : 0)) + ' с', cx, y + 46, 9, '#76a686', 'center', 700);
+    text('В ЛОДКУ: ПИСТОЛЕТ, АПТЕЧКА', cx, y + 64, 9, '#39ff88', 'center', 800);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const ry = y + 82 + i * rowH;
+      const col = r.take ? '#39ff88' : '#7a5a3a';
+      ctx.save();
+      ctx.fillStyle = r.take ? 'rgba(10,26,17,0.92)' : 'rgba(14,10,7,0.85)';
+      ctx.strokeStyle = r.take ? 'rgba(57,255,136,0.55)' : 'rgba(120,86,52,0.6)';
+      ctx.lineWidth = 1.3;
+      roundRect(x + 14, ry, w - 28, rowH - 8, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      text(r.take ? '✓' : '✕', x + 30, ry + 16, 12, col, 'left', 900);
+      text(r.name, x + 52, ry + 13, 12, r.take ? '#d7f5e1' : '#c0a184', 'left', 800);
+      text(r.note, x + 52, ry + 26, 8, r.take ? '#76a686' : '#8a6f56', 'left', 600);
+      text(r.take ? 'В ЛОДКУ' : 'НА ПРИЧАЛЕ', x + w - 28, ry + 16, 8, col, 'right', 800);
+    }
+    const bw = w - 48;
+    const by = y + 82 + rowH * rows.length + 8;
+    drawButton('board', 'СТУПИТЬ НА БОРТ', cx - bw / 2, by, bw, Math.max(34, 38), true);
+    text('E / ENTER — отдать лишнее и уйти', cx, by + Math.max(34, 38) + 12, 8, '#76a686', 'center', 700);
   }
 
   function drawPaused() {
@@ -5226,6 +6026,7 @@
     drawSigns();
     drawBeacons();
     drawTiles();
+    drawYard();
     drawPort();
     drawWreck();
     drawCrates();
@@ -5284,6 +6085,15 @@
       ctx.fillStyle = sec.tint;
       ctx.fillRect(0, 0, cw, ch);
     }
+    // The damage flash belongs to the WORLD, not to the screen: it is the light
+    // of the hit, so it goes under the HUD and under every panel. Drawn last it
+    // washed the shop red -- and because the yard freezes the clock, the wash
+    // never faded while the panel was open, which is how a red shop with an
+    // unreadable button happened.
+    if (camera.flash > 0) {
+      ctx.fillStyle = 'rgba(255,77,90,' + (camera.flash * 0.45) + ')';
+      ctx.fillRect(0, 0, cw, ch);
+    }
     ctx.restore();
 
     if (state === 'playing' && legendTime < LEGEND_SECONDS) {
@@ -5307,14 +6117,11 @@
     else if (state === 'gameover') drawGameOver();
     else if (state === 'won') drawWon();
     else if (state === 'lost') drawLost();
-    else if (state === 'fork') drawFork();
+    else if (state === 'loadout') drawLoadout();
     if (shop && state === 'playing') drawShop();
+    if (upgrade && state === 'playing') drawUpgrade();
     else if (state === 'paused') drawPaused();
 
-    if (camera.flash > 0) {
-      ctx.fillStyle = 'rgba(255,77,90,' + (camera.flash * 0.45) + ')';
-      ctx.fillRect(0, 0, cw, ch);
-    }
   }
 
   // --- input ---------------------------------------------------------------
@@ -5337,11 +6144,13 @@
   function activate(id) {
     A.unlock();
     if (id === 'track') { A.nextTrack(); return; }
+    if (id === 'yard:go') { leaveYard(); return; }
+    if (id.indexOf('yard:') === 0) { buyUpgrade(id.slice(5)); return; }
     if (id === 'shop:close') { closeShop(); return; }
     if (id.indexOf('shop:') === 0) { buy(id.slice(5)); return; }
     if (id === 'left' || id === 'right' || id === 'jump' || id === 'fire' || id === 'focus' || id === 'dodge') return;
     A.click();
-    if (id === 'give' || id === 'burn') { resolveFork(id); return; }
+    if (id === 'board') { loadUp(); return; }
     if (id === 'start' || id === 'restart') startGame();
     else if (id === 'resume') togglePause();
     else if (id === 'menu') goMenu();
@@ -5428,6 +6237,20 @@
     if (c === 'ArrowLeft' || c === 'ArrowRight' || c === 'ArrowUp' || c === 'ArrowDown' || c === 'Space') e.preventDefault();
     // The dispensary owns the input while it is open: numbers buy, E/ESC/Enter
     // leave, and nothing leaks through to the runner underneath.
+    // The yard owns the input the way the dispensary does: numbers buy, E/Enter
+    // drive on. Nothing may leak through to a runner standing in a finished level.
+    // The loading owns the input too: it is a scene, not a prompt, and there is
+    // one way out of it.
+    if (state === 'loadout') {
+      if (c === 'KeyE' || c === 'Enter' || c === 'Space') { loadUp(); return; }
+      return;
+    }
+    if (upgrade) {
+      if (c === 'KeyE' || c === 'Enter') { leaveYard(); return; }
+      const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
+      if (n && UPGRADE_ITEMS[Number(n[1]) - 1]) { buyUpgrade(UPGRADE_ITEMS[Number(n[1]) - 1].id); return; }
+      return;
+    }
     if (shop) {
       if (c === 'KeyE' || c === 'Escape' || c === 'Enter' || c === 'KeyP') { closeShop(); return; }
       const n = /^Digit([1-4])$/.exec(c) || /^Numpad([1-4])$/.exec(c);
@@ -5530,6 +6353,25 @@
   try {
     window.VRGame = {
       start: startGame,
+      // the run as three levels, reachable from tools and tests the same way the
+      // yard reaches them
+      tier: function () { return levelIndex; },
+      levels: function () { return W.LEVELS; },
+      nextLevel: nextLevel,
+      pre: function () { return preambleSeen.slice(); },
+      yard: function () {
+        return upgrade
+          ? {
+              coins: coins,
+              level: levelIndex,
+              items: UPGRADE_ITEMS.map(function (it) { return { id: it.id, cost: upgradePrice(it), name: it.name, full: upgradeFull(it) }; }),
+              bought: upgrade.bought
+            }
+          : null;
+      },
+      buyUpgrade: buyUpgrade,
+      leaveYard: leaveYard,
+      bosses: function () { return BOSSES; },
       pause: togglePause,
       menu: goMenu,
       state: function () { return state; },
@@ -5537,8 +6379,22 @@
       best: function () { return best; },
       player: function () { return player; },
       level: function () { return level; },
+      // The level's own name is the sector's name: a road IS a place now. The
+      // card, the HUD and a capture tool all want the same string.
+      levelName: function () {
+        const sec = level && level.sec;
+        return sec ? sec.name : (level ? level.bossName || '' : '');
+      },
+      // Where the runner stands in the level, start to finish. A harness that
+      // drives a whole run reports progress with this instead of guessing.
+      progress: function () {
+        if (!level || !player) return 0;
+        const span = level.finishX - level.spawnX;
+        return span > 0 ? Math.max(0, Math.min(1, (player.x - level.spawnX) / span)) : 0;
+      },
       enemies: function () { return enemies; },
       bullets: function () { return bullets; },
+      lastShot: function () { return lastShot; },
       matrixOn: matrixOn,
       matrixOff: matrixOff,
       dodge: tryDodge,
@@ -5609,8 +6465,13 @@
       credits: function () { return coins; },
       giveCredits: function (n) { coins = Math.max(0, coins + (n | 0)); return coins; },
       startPreamble: startPreamble,
-      fork: function () { return fork; },
-      resolveFork: resolveFork,
+      fork: function () { return loadout; },
+      loadout: function () {
+        return loadout
+          ? { rows: loadout.rows, done: loadout.done || null, t: loadout.t }
+          : null;
+      },
+      loadUp: loadUp,
       missedBoat: function () { return missedBoat; },
       agentStats: function () { return AGENT; },
       // God mode for walkthroughs: the same path the keyboard takes, so a test

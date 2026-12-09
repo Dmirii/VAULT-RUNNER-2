@@ -165,7 +165,17 @@ window.RunnerArt = (function () {
     // The red hunter of the fury road. It was four points and a dot in code;
     // its shape was always an arrowhead, so the prototype is the HK-Aerial from
     // The Terminator. Three frames: cruise, lunge, knocked aside.
-    hound: { src: 'assets/hound.png?v=097e2eb3', cols: 3, cell: 200, ch: 96, fig: 92, size: 30, fps: 8 }
+    hound: { src: 'assets/hound.png?v=097e2eb3', cols: 3, cell: 200, ch: 96, fig: 92, size: 30, fps: 8 },
+    // --- bosses -----------------------------------------------------------
+    // One per level, three poses each (idle / the attack it is known for /
+    // damaged), cut by scripts/enemy-sheet.py from one generated sheet. They are
+    // the only machines drawn wider than they are tall except the jet, so the
+    // interceptor declares its own cell pair. `size` is the drawn height -- the
+    // Warden and the Harvester stand head and shoulders over the runner (62),
+    // the Interceptor is a low wedge and reads big by LENGTH.
+    boss_warden: { src: 'assets/boss-warden.png?v=779f795b', cols: 3, cell: 240, fig: 200, size: 96, fps: 4 },
+    boss_harvester: { src: 'assets/boss-harvester.png?v=d25609d1', cols: 3, cell: 240, fig: 168, size: 104, ground: 176 / 240, fps: 4 },
+    boss_interceptor: { src: 'assets/boss-interceptor.png?v=a4cebcfc', cols: 3, cell: 300, ch: 176, fig: 100, size: 72, fps: 5 }
   };
 
   // --- pickups -------------------------------------------------------------
@@ -173,7 +183,7 @@ window.RunnerArt = (function () {
   // machines: a procedural polygon in the sector's own palette read as part of
   // the scenery, and loot that looks like the wall is loot nobody picks up.
   // One atlas, one cell size, one shared ground anchor (scripts/loot-sheet.py).
-  const LOOT_SHEET = { src: 'assets/loot.png?v=b88c08c6', cell: 96, cols: 9 };
+  const LOOT_SHEET = { src: 'assets/loot.png?v=f2a99af3', cell: 96, cols: 11 };
   const LOOT_CELLS = {
     shard: 0,   // scrap money in NEON: broken glass in a brass frame
     cap: 1,     // scrap money in ASH: a bottle cap
@@ -183,7 +193,12 @@ window.RunnerArt = (function () {
     ammo: 5,    // cartridge box
     life: 6,    // a spare body in a tube
     crate_shotgun: 7,   // weapon case, amber chevrons
-    crate_rail: 8       // weapon case, cyan chevrons
+    crate_rail: 8,      // weapon case, cyan chevrons
+    // Opened, emptied case. Two more cells, because a looted case must not be the
+    // closed case at low alpha: the ghost of a box you have already opened is
+    // indistinguishable from a box you have not.
+    case_open_shotgun: 9,
+    case_open_rail: 10
   };
 
   // The weapon case is a WIDE, LOW object (a gun lies inside it), so it cannot

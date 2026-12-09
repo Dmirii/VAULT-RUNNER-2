@@ -11,6 +11,7 @@ Two generated sheets feed this one atlas:
   assets/sheet-money-raw.png  shard / bottle cap / fuel cell  (scrap money)
   assets/sheet-loot-raw.png   cap / focus crystal / medkit / ammo box / spare body
   assets/crate-case-raw.png   the weapon case: closed, latched, one per weapon
+  assets/crate-case-open-raw.png  the same case, opened and emptied
 
 Frames are cut on measured x bounds, keyed white out with a border flood fill
 (never a global key -- the glass has near-white highlights), lifted for the dark
@@ -40,9 +41,18 @@ FRAMES = [
     ('assets/sheet-loot-raw.png', 1504, 1765),   # 6 life    -- spare body
     ('assets/crate-case-raw.png', 0, 1536),      # 7 crate   -- weapon case, amber chevrons
     ('assets/crate-case-raw.png', 0, 1536),      # 8 crate   -- weapon case, cyan chevrons
+    # An opened case is a DIFFERENT object, not the closed one at low opacity.
+    # Drawing the closed box at 38% alpha -- which is what the crate did -- left a
+    # ghost of the closed case standing on the road forever after it was looted:
+    # the one thing the player is told is over (this box is empty) still looked
+    # exactly like a box he had not opened. Same rule as the closed case: the
+    # markings take the weapon colour, the steel stays steel.
+    ('assets/crate-case-open-raw.png', 0, 1536),  # 9 crate   -- opened, amber
+    ('assets/crate-case-open-raw.png', 0, 1536),  # 10 crate  -- opened, cyan
 ]
 
-NAMES = ['shard', 'cap', 'fuel', 'focus', 'health', 'ammo', 'life', 'crate_shotgun', 'crate_rail']
+NAMES = ['shard', 'cap', 'fuel', 'focus', 'health', 'ammo', 'life', 'crate_shotgun',
+         'crate_rail', 'case_open_shotgun', 'case_open_rail']
 
 # The weapon crates used to BE the ammo box with an amber or cyan wash over it,
 # so the two things you meet on the same road -- a box of rounds and a box with
@@ -53,6 +63,8 @@ NAMES = ['shard', 'cap', 'fuel', 'focus', 'health', 'ammo', 'life', 'crate_shotg
 TINT = {
     'crate_shotgun': None,  # the case already comes painted amber
     'crate_rail': 178,      # cyan, the rail's colour in the HUD
+    'case_open_shotgun': None,
+    'case_open_rail': 178,
 }
 
 

@@ -7,7 +7,17 @@ window.VRWorld = (function () {
   const ROWS = 13;
   const GROUND_ROW = 10;
   const GRAVITY = 2600;
-  const LEVEL_WIDTH_TILES = 236;
+  // --- the run is three levels ---------------------------------------------
+  // It used to be ONE 236-tile road that called itself three sectors: the
+  // opening card, the music and the palette all changed at a border, but the
+  // level, the clock and the ending never did -- you crossed all three sectors
+  // and then reached the boat once. Now a sector IS a level: its own road, its
+  // own fights, its own boss, the shop at the end of it, and the boat only at
+  // the end of the last one. 190 tiles of road is ~9100 px: a bit shorter than
+  // the old full run, so three of them make a game the length of three runs.
+  const LEVEL_TILES = 190;
+  const LEVELS = 3;
+  const LEVEL_WIDTH_TILES = LEVEL_TILES * LEVELS;  // the three roads laid end to end
 
   // Three atmospheric sectors inside part II: Matrix ruins, Fallout wasteland,
   // Mad Max fury road. They are not gases and not parts -- the whole part is
@@ -27,7 +37,7 @@ window.VRWorld = (function () {
       ],
       preLine: 'Назад в руины. Дождь из кода всё ещё идёт.',
       from: 0,
-      to: 78,
+      to: LEVEL_TILES,
       skyTop: '#020604',
       skyBottom: '#0a160d',
       fog: '#07110a',
@@ -47,8 +57,8 @@ window.VRWorld = (function () {
         'Радиация по щиколотку. Здесь живут те, кто не успел уйти.'
       ],
       preLine: 'Назад в пустошь. Пепел лежит, как лёг.',
-      from: 78,
-      to: 158,
+      from: LEVEL_TILES,
+      to: LEVEL_TILES * 2,
       skyTop: '#0b0703',
       skyBottom: '#1b1006',
       fog: '#150e05',
@@ -68,8 +78,8 @@ window.VRWorld = (function () {
         'До порта — один рывок. Если успею до отправки.'
       ],
       preLine: 'Назад на шоссе. Порт всё ещё ждёт.',
-      from: 158,
-      to: LEVEL_WIDTH_TILES,
+      from: LEVEL_TILES * 2,
+      to: LEVEL_TILES * 3,
       skyTop: '#0b0303',
       skyBottom: '#1c0805',
       fog: '#160705',
@@ -98,6 +108,14 @@ window.VRWorld = (function () {
     return 0;
   }
 
+  // The sector a tile belongs to INSIDE one built span, whose own road starts
+  // at `base`. A level is one sector, so on a level this is a constant; on the
+  // debug whole-run span it still walks the three.
+  let spanBase = 0;
+  function sectorAtTile(tx) {
+    return sectorIndexAtTile(tx + spanBase);
+  }
+
   function mulberry32(seed) {
     let a = seed >>> 0;
     return function () {
@@ -109,9 +127,50 @@ window.VRWorld = (function () {
     };
   }
 
+  // A level is one sector, and the difficulty is a property of the level, not of
+  // the sector it happens to be: every drop of it is spent on the SAME three
+  // things, a little at a time -- more of them, tougher them, less aid.
+  //   rate   how often the scatter places an enemy (x1, x1.3, x1.6)
+  //   hp     extra hit points on every body the level spawns
+  //   aid    the share of health/ammo the road hands out, before the shop
+  const DIFFICULTY = [
+    { rate: 1.0, hp: 0, aid: 1.0 },
+    { rate: 1.3, hp: 1, aid: 0.85 },
+    { rate: 1.6, hp: 2, aid: 0.7 }
+  ];
+  const spanCheckpoints = [0.14, 0.84];
+  const BOSS_NAMES = ['СТОРОЖ', 'ЖНЕЦ', 'ПЕРЕХВАТЧИК'];
+
   function buildLevel(seed) {
+    return buildLevelAt(seed, 0);
+  }
+
+  // One level of the run: its own road, its own boss, its own shop at the end.
+  function buildLevelAt(seed, tier) {
+    return buildSpan(seed, tier, tier, tier, tier === LEVELS - 1 ? 'final' : 'level');
+  }
+
+  // The whole run as one connected road. Kept for the debug handle and the smoke
+  // test, which use it to look at all three places at once.
+  function buildRun(seed) {
+    return buildSpan(seed, 0, LEVELS - 1, 0, 'run');
+  }
+
+  // The one generator. A level, a stretch between two shops and the whole run
+  // are all the same object built over a different span of tiles: `base` is
+  // where the span starts on the full road, `a`..`b` are the sectors it covers.
+  // The level index rides in `hit.tier` so the difficulty, the bodies and the
+  // boss can all read it from the same place.
+  function buildSpan(seed, a, b, tier, mode) {
     const rnd = mulberry32(seed || 0xC0FFEE);
-    const tiles = new Uint8Array(LEVEL_WIDTH_TILES * ROWS);
+    const W = LEVEL_TILES;   // one level's own road
+    const diff = DIFFICULTY[Math.max(0, Math.min(DIFFICULTY.length - 1, tier | 0))];
+    const base = SECTORS[a].from;
+    spanBase = base;
+    const spanStart = base;
+    const spanEnd = SECTORS[b].to;
+    const spanTiles = spanEnd - spanStart;
+    const tiles = new Uint8Array(W * ROWS);
     const enemies = [];
     const collectibles = [];
     const checkpoints = [];
@@ -119,13 +178,13 @@ window.VRWorld = (function () {
     const decor = [];
     const signs = [];
 
-    function idx(tx, ty) { return ty * LEVEL_WIDTH_TILES + tx; }
+    function idx(tx, ty) { return ty * W + tx; }
     function set(tx, ty, v) {
-      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return;
+      if (tx < 0 || tx >= W || ty < 0 || ty >= ROWS) return;
       tiles[idx(tx, ty)] = v;
     }
     function get(tx, ty) {
-      if (tx < 0 || tx >= LEVEL_WIDTH_TILES || ty < 0 || ty >= ROWS) return 0;
+      if (tx < 0 || tx >= W || ty < 0 || ty >= ROWS) return 0;
       return tiles[idx(tx, ty)];
     }
     function ground(tx) {
@@ -161,12 +220,12 @@ window.VRWorld = (function () {
 
     // Base ground line with a few deliberate gaps.
     const gaps = [];
-    for (let tx = 0; tx < LEVEL_WIDTH_TILES; tx++) {
+    for (let tx = 0; tx < W; tx++) {
       const inIntro = tx < 14;
-      const gap = !inIntro && tx > 18 && tx < LEVEL_WIDTH_TILES - 20 && rnd() < 0.075;
+      const gap = !inIntro && tx > 18 && tx < W - 20 && rnd() < 0.075;
       if (gap) {
         const len = 2 + ((rnd() * 2) | 0);
-        for (let g = 0; g < len && tx + g < LEVEL_WIDTH_TILES - 18; g++) {
+        for (let g = 0; g < len && tx + g < W - 18; g++) {
           gaps.push(tx + g);
           set(tx + g, GROUND_ROW, 0);
         }
@@ -179,11 +238,16 @@ window.VRWorld = (function () {
         // spike strip only on an open, flat, fully jumpable lane
         set(tx, GROUND_ROW - 1, 3);
       }
-      if (tx > 14 && tx < LEVEL_WIDTH_TILES - 12 && get(tx, GROUND_ROW - 1) === 0) {
-        const er = rnd();
-        if (er < 0.075) {
+      if (tx > 14 && tx < W - 12 && get(tx, GROUND_ROW - 1) === 0) {
+        // Each hostile is its own roll, and every level carries at least a
+        // handful of each of its kinds: one roll for "walker or drone" made the
+        // roster a coin toss, so a level could be all guards or all flyers, and
+        // the levels were not comparable in difficulty at all. `rate` is the
+        // density, not the odds of one kind against another.
+        if (rnd() < 0.055 * diff.rate && tx > 16) {
           enemies.push({ type: 'walker', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
-        } else if (er < 0.105 && tx > 30) {
+        }
+        if (rnd() < 0.04 * diff.rate && tx > 26) {
           enemies.push({ type: 'drone', x: (tx + 0.5) * TILE, y: (GROUND_ROW - 5) * TILE, dir: rnd() < 0.5 ? -1 : 1 });
         }
         // Money is deliberately rationed: one coin every few tiles, never a
@@ -205,7 +269,7 @@ window.VRWorld = (function () {
 
     // Elevated platforms, crates and bonus routes.
     let tx = 10;
-    while (tx < LEVEL_WIDTH_TILES - 16) {
+    while (tx < W - 16) {
       const r = rnd();
       if (r < 0.34) {
         // Higher ledges exist, but the jump has to reach them from the floor:
@@ -275,7 +339,7 @@ window.VRWorld = (function () {
 
     // Spikes are placed after platforms so they are always in the open,
     // never under a low overhang or right next to a wall.
-    for (let sx = 20; sx < LEVEL_WIDTH_TILES - 14; sx++) {
+    for (let sx = 20; sx < W - 14; sx++) {
       if (get(sx, GROUND_ROW - 1) !== 0) continue;
       if (get(sx, GROUND_ROW - 2) !== 0) continue;
       if (!isFairSpikeSpot(sx)) continue;
@@ -286,23 +350,21 @@ window.VRWorld = (function () {
       if (rnd() < 0.06) set(sx, GROUND_ROW - 1, 3);
     }
 
-    // Checkpoints every ~52 tiles, on the ground. Two machines per sector, one
-    // early and one late, so the road always offers a place to spend money and
-    // save the run -- both are the same object in this level: a checkpoint
-    // without the dispensary is a wasted stop.
-    for (let sec = 0; sec < SECTORS.length; sec++) {
-      const a = SECTORS[sec].from + Math.round((SECTORS[sec].to - SECTORS[sec].from) * 0.42);
-      const b = SECTORS[sec].from + Math.round((SECTORS[sec].to - SECTORS[sec].from) * 0.86);
-      for (const want of [a, b]) {
-        // a machine needs flat ground and no wall: look for the nearest such tile
-        for (let k = 0; k < 12; k++) {
-          const cx = want + k;
-          if (cx < 20 || cx > LEVEL_WIDTH_TILES - 12) continue;
-          if (!ground(cx)) continue;
-          if (get(cx, GROUND_ROW - 1) !== 0 || get(cx, GROUND_ROW - 2) !== 0) continue;
-          checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
-          break;
-        }
+    // Checkpoints on the ground, relative to THIS span: one at the door, one
+    // just before the boss. A level's checkpoints are the same object as its
+    // shops -- a checkpoint without the dispensary is a wasted stop -- and the
+    // last one has to be close enough to the boss that losing to it twice is not
+    // a ten-minute walk back.
+    for (const share of spanCheckpoints) {
+      const want = spanStart + Math.round(spanTiles * share);
+      // a machine needs flat ground and no wall: look for the nearest such tile
+      for (let k = 0; k < 12; k++) {
+        const cx = want + k - spanStart;
+        if (cx < 20 || cx > W - 12) continue;
+        if (!ground(cx)) continue;
+        if (get(cx, GROUND_ROW - 1) !== 0 || get(cx, GROUND_ROW - 2) !== 0) continue;
+        checkpoints.push({ x: (cx + 0.5) * TILE, y: (GROUND_ROW - 1) * TILE, active: false });
+        break;
       }
     }
 
@@ -313,7 +375,13 @@ window.VRWorld = (function () {
     // He stands on something solid and does not stand on spikes: a cameo with
     // a spike strip grown through his boots is the kind of detail that undoes
     // the scene. Prefer a step to stand on, fall back to the open floor.
-    let cameoX = (LEVEL_WIDTH_TILES - 24) * TILE;
+    // The cameo (and the boss) belong to the END of a level's road, measured
+    // from the span and not from the whole run: a figure standing at tile 212 of
+    // a 190-tile road is a figure nobody ever walks past.
+    // In front of the gate, not behind it: the gate is the last thing on the
+    // road (tile W-9) and the finish line is at W-8, so a figure at W-5 would
+    // stand in the yard, on the far side of the wall the runner is walking to.
+    let cameoX = (W - 14) * TILE;
     let cameoY = (GROUND_ROW - 1) * TILE;
     let cameoOk = false;
     for (let k = 0; k < 60; k++) {
@@ -337,10 +405,23 @@ window.VRWorld = (function () {
     // The arena is marked so the renderer can draw the ring and the test can
     // prove both bodies fit.
     const agentFights = [];
-    const fightMarks = [
-      { kind: 'copy', at: 0.62 },     // end of the wasteland sector
-      { kind: 'glitch', at: 0.88 }    // end of the road, before the port
-    ];
+    // One boss per level, placed on the level's own road. The old run had two
+    // of John at 62% and 88% of the ONLY length there was, which is why the
+    // third sector had no boss in it. `at` is a share of this span.
+    // The silhouette belongs to the sector: the Warden keeps the ruins, the
+    // Harvester walks the dust, the Interceptor owns the road to the port. The
+    // mark is a share of the road, and the arena search picks the flat ground
+    // nearest to it.
+    const BOSS_BY_TIER = ['warden', 'harvester', 'interceptor'];
+    const KIND_BY_TIER = ['copy', 'glitch', 'glitch'];
+    const fightMarks = [];
+    if (mode === 'run') {
+      for (let t = 0; t < LEVELS; t++) {
+        fightMarks.push({ kind: KIND_BY_TIER[t], at: 0.9 - 0.28 * (LEVELS - 1 - t), boss: BOSS_BY_TIER[t], tier: t });
+      }
+    } else {
+      fightMarks.push({ kind: KIND_BY_TIER[tier] || 'copy', at: 0.88, boss: BOSS_BY_TIER[tier] || 'warden', tier: tier });
+    }
     // A fight needs floor, not a corridor. Score every candidate by how much
     // clear ground it has either side (the minimum of the two wins: a ledge with
     // a pit on one side is not an arena), then prefer the spot closest to the
@@ -354,13 +435,13 @@ window.VRWorld = (function () {
     }
     const taken = [];
     for (let f = 0; f < fightMarks.length; f++) {
-      const mark = Math.round(LEVEL_WIDTH_TILES * fightMarks[f].at);
+      const mark = Math.round(W * fightMarks[f].at);
       let best = null, bestScore = -1, bestDist = 0;
       // Search close to the mark first; only widen if the sector simply has no
       // open floor there. The two fights must never collapse onto one spot, and
       // an arena already claimed by the other fight is out of bounds.
       for (const radius of [24, 60]) {
-        for (let c = Math.max(24, mark - radius); c < Math.min(LEVEL_WIDTH_TILES - 26, mark + radius); c++) {
+        for (let c = Math.max(24, mark - radius); c < Math.min(W - 26, mark + radius); c++) {
           if (!ground(c) || get(c, GROUND_ROW - 1) !== 0) continue;
           if (taken.some(t => Math.abs(t - c) < 22)) continue;
           const sc = arenaScore(c);
@@ -389,6 +470,8 @@ window.VRWorld = (function () {
       }
       agentFights.push({
         kind: fightMarks[f].kind,
+        boss: fightMarks[f].boss,
+        tier: tier,
         x: (best + 0.5) * TILE,
         y: (GROUND_ROW - 1) * TILE,
         from: (best - 4) * TILE,
@@ -402,16 +485,19 @@ window.VRWorld = (function () {
       });
     }
 
-    // Finish gate.
-    const finishX = (LEVEL_WIDTH_TILES - 8) * TILE;
-    for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(LEVEL_WIDTH_TILES - 9, y, 6);
+    // The finish gate stands at the END OF THIS ROAD, whatever it leads to: the
+    // pier at the end of the last level, the yard where the truck waits after
+    // the first and the second. Moving the finish from the run's end to each
+    // level's end is the whole of "a sector is a level".
+    const finishX = (W - 8) * TILE;
+    for (let y = GROUND_ROW - 5; y < GROUND_ROW; y++) set(W - 9, y, 6);
 
     // Atmospheric decor at different depths (z > 0 is behind the play plane).
-    const levelPx = LEVEL_WIDTH_TILES * TILE;
+    const levelPx = W * TILE;
     for (let i = 0; i < 190; i++) {
       const layer = i % 3;
       const x = rnd() * levelPx;
-      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      const sector = SECTORS[sectorAtTile(Math.floor(x / TILE))];
       if (layer === 0) {
         decor.push({
           kind: 'building',
@@ -461,7 +547,7 @@ window.VRWorld = (function () {
     // Near-road props, strongly tied to the sector fantasy.
     for (let i = 0; i < 120; i++) {
       const x = rnd() * levelPx;
-      const sector = SECTORS[sectorIndexAtTile(Math.floor(x / TILE))];
+      const sector = SECTORS[sectorAtTile(Math.floor(x / TILE))];
       const roll = rnd();
       let kind = 'barrel';
       if (sector.id === 'matrix') {
@@ -494,12 +580,13 @@ window.VRWorld = (function () {
     // air-cleared threshold on BOTH sides -- no shelf over the head, no step at
     // the line, nothing to jump onto because nothing needs jumping over.
     for (let si = 1; si < SECTORS.length; si++) {
-      const edge = SECTORS[si].from;
+      if (si < a || si > b) continue;
+      const edge = SECTORS[si].from - spanStart;
       const from = Math.max(18, edge - 8);
       // wide enough on the far side that whatever the generator built there
       // (and whatever it built a step of) is gone too -- a stair inside the new
       // sector is a wall at the first tile of it
-      const to = Math.min(LEVEL_WIDTH_TILES - 16, edge + 9);
+      const to = Math.min(W - 16, edge + 9);
       for (let col = from; col <= to; col++) {
         // the road itself must be there: a threshold cannot be a bridge
         for (let ty = GROUND_ROW; ty < ROWS; ty++) set(col, ty, 1);
@@ -518,8 +605,8 @@ window.VRWorld = (function () {
     // One new silhouette per sector, so the level reads as a story: sentries in
     // the neon ruins, shield bearers in the dust, hounds on the fury road.
     // Each one is placed on flat, open ground so it is always fair to fight.
-    for (let sx = 30; sx < LEVEL_WIDTH_TILES - 16; sx++) {
-      const sec = sectorIndexAtTile(sx);
+    for (let sx = 30; sx < W - 16; sx++) {
+      const sec = sectorAtTile(sx);
       if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || get(sx, GROUND_ROW - 2) !== 0) continue;
       const roll = rnd();
       if (sec === 0 && roll < 0.025) {
@@ -539,10 +626,11 @@ window.VRWorld = (function () {
     // is a sector that quietly stopped telling its story, and the level seed is
     // free to change whenever the generator is tuned.
     for (let sec = 0; sec < SECTORS.length; sec++) {
+      if (sec < a || sec > b) continue;
       const kind = sec === 0 ? 'turret' : (sec === 1 ? 'shielder' : 'hound');
       if (enemies.some(e => e.type === kind)) continue;
-      const from = Math.max(24, SECTORS[sec].from + 6);
-      const to = Math.min(LEVEL_WIDTH_TILES - 12, SECTORS[sec].to - 6);
+      const from = Math.max(24, SECTORS[sec].from - spanStart + 6);
+      const to = Math.min(W - 12, SECTORS[sec].to - spanStart - 6);
       for (let sx = from; sx < to; sx++) {
         if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || get(sx, GROUND_ROW - 2) !== 0) continue;
         enemies.push({
@@ -596,10 +684,16 @@ window.VRWorld = (function () {
     // with nothing to run for -- and a runner with no reason to cross the screen
     // never learns that the things on the road are worth crossing it for.
     for (let sec = 0; sec < SECTORS.length; sec++) {
+      if (sec < a || sec > b) continue;
       const span = SECTORS[sec].to - SECTORS[sec].from;
       const wants = [
-        { type: 'cell', at: SECTORS[sec].from + Math.round(span * 0.55) },
-        { type: 'ammo', at: SECTORS[sec].from + Math.round(span * 0.3) }
+        { type: 'cell', at: SECTORS[sec].from - spanStart + Math.round(span * 0.55) },
+        { type: 'ammo', at: SECTORS[sec].from - spanStart + Math.round(span * 0.3) },
+        // A focus shard is guaranteed too. Gems used to come only from the
+        // 34%-per-ledge roll, so a whole level could roll none -- and a level
+        // with no shards is a level where the one mechanic the game is named
+        // after has no fuel.
+        { type: 'gem', at: SECTORS[sec].from - spanStart + Math.round(span * 0.75) }
       ];
       for (const want of wants) {
         // Search outward from the mark before giving up: the level's platform
@@ -607,13 +701,33 @@ window.VRWorld = (function () {
         // A pickup placed a few tiles further along still does its job; an
         // absent one leaves a sector with nothing to run for.
         let spot = null;
-        const ok = (sx) => sx >= 16 && sx <= LEVEL_WIDTH_TILES - 14 &&
+        const ok = (sx) => sx >= 16 && sx <= W - 14 &&
           ground(sx) && get(sx, GROUND_ROW - 1) === 0 && !ledgeAbove(sx) &&
           openLeft(sx) && landingFloor(sx) && !placed.some(px => Math.abs(px - sx) < 10);
         for (let k = 0; k < 70 && spot == null; k++) {
           if (ok(want.at + k)) spot = want.at + k;
           else if (ok(want.at - k)) spot = want.at - k;
         }
+        // Second pass, wider and less fussy: a level MUST carry its aid, and the
+        // perfect tile (no ledge above, clear lane both sides) does not exist on
+        // every road -- some seeds rolled a level with no cell and no rounds at
+        // all. A pickup standing beside a step still does its job; a pickup that
+        // was never placed does not.
+        if (spot == null) {
+          const loose = (sx) => sx >= 16 && sx <= W - 14 && ground(sx) &&
+            get(sx, GROUND_ROW - 1) === 0 && !placed.some(px => Math.abs(px - sx) < 6);
+          for (let k = 0; k < W - 30 && spot == null; k++) {
+            if (loose(want.at + k)) spot = want.at + k;
+            else if (loose(want.at - k)) spot = want.at - k;
+          }
+        }
+        // `aid` is the difficulty's say in how much the road hands out. A later
+        // level still always has SOMETHING, it just has less of it and leans on
+        // the shop instead.
+        // The aid is GUARANTEED: `aid` decides how much of the thin scatter the
+        // road keeps, not whether the one med cell of a level exists at all. A
+        // later level is short of health because it hands out less of it, not
+        // because the dice said no.
         if (spot != null) {
           collectibles.push({ type: want.type, x: (spot + 0.5) * TILE, y: LANE_Y, taken: false });
           placed.push(spot);
@@ -621,12 +735,12 @@ window.VRWorld = (function () {
       }
     }
     // Plus a thin scatter, so a long level is not a fixed script either.
-    for (let sx = 24; sx < LEVEL_WIDTH_TILES - 18; sx++) {
+    for (let sx = 24; sx < W - 18; sx++) {
       if (!ground(sx) || get(sx, GROUND_ROW - 1) !== 0 || ledgeAbove(sx) || !openLeft(sx)) continue;
       // the same fairness rules as the guaranteed aid: nothing at a pit lip
       if (!ground(sx - 1) || !landingFloor(sx)) continue;
       if (placed.some(px => Math.abs(px - sx) < 14)) continue;
-      if (rnd() < 0.02) {
+      if (rnd() < 0.02 * diff.aid) {
         collectibles.push({ type: 'cell', x: (sx + 0.5) * TILE, y: LANE_Y, taken: false });
         placed.push(sx);
       }
@@ -636,14 +750,16 @@ window.VRWorld = (function () {
     // platform, one tier up, and never in mid-air. If the sector has no platform
     // near its mark we walk outward until we find a ledge; failing that the echo
     // drops to the ground lane rather than hanging unreachable in the dark.
-    const echoSpots = [0.33, 0.62, 0.88];
+    // A spare body is the loot of the story's own myth, so it is rare: one per
+    // level (two in the last, where the boss is a long walk from the shop).
+    const echoSpots = tier >= LEVELS - 1 ? [0.36, 0.66] : [0.55];
     for (let e = 0; e < echoSpots.length; e++) {
-      const mark = Math.round(LEVEL_WIDTH_TILES * echoSpots[e]);
+      const mark = Math.round(W * echoSpots[e]);
       let spot = null;
       for (let span = 0; span <= 30 && !spot; span++) {
         for (const side of (span === 0 ? [0] : [-1, 1])) {
           const tx = mark + side * span;
-          if (tx < 20 || tx >= LEVEL_WIDTH_TILES - 18) continue;
+          if (tx < 20 || tx >= W - 18) continue;
           for (let ty = GROUND_ROW - 3; ty >= GROUND_ROW - 5 && !spot; ty--) {
             // solid top, two clear tiles above it: a ledge the double jump
             // can actually land on
@@ -657,19 +773,21 @@ window.VRWorld = (function () {
       }
       if (!spot) {
         let tx = mark;
-        while (tx < LEVEL_WIDTH_TILES - 18 && !ground(tx)) tx++;
+        while (tx < W - 18 && !ground(tx)) tx++;
         spot = { x: (tx + 0.5) * TILE, y: LANE_Y };
       }
       collectibles.push({ type: 'echo', x: spot.x, y: spot.y, taken: false });
     }
 
     // --- weapon crates ----------------------------------------------------
-    // Three crates, one per sector, on flat ground the player cannot miss:
-    // the shotgun before the dust, the rail before the fury road, and one
-    // spare shotgun for the climb to the port.
-    const crateSpots = [0.22, 0.5, 0.78];
-    for (let i = 0; i < crateSpots.length; i++) {
-      let tx2 = Math.round(LEVEL_WIDTH_TILES * crateSpots[i]);
+    // One case per level, on flat ground the player cannot miss, and the barrel
+    // it holds is the level's own answer to the next boss: the shotgun for the
+    // ruins, the rail for the dust and for the road. A weapon does not carry
+    // between levels -- the truck takes it -- so each level arms its own runner
+    // early and the crate is the first thing worth running for.
+    {
+      const crateAt = 0.24;
+      let tx2 = Math.round(W * crateAt);
       for (let k = 0; k < 24 && (!ground(tx2) || get(tx2, GROUND_ROW - 1) !== 0); k++) tx2++;
       crates.push({
         x: (tx2 + 0.5) * TILE,
@@ -678,7 +796,7 @@ window.VRWorld = (function () {
         // every crate a whole tile up in the air -- the same off-by-one-tile
         // anchor that floated the pier over its own water.
         y: GROUND_ROW * TILE,
-        weapon: i === 1 ? 'rail' : 'shotgun',
+        weapon: tier === 0 ? 'shotgun' : 'rail',
         open: false
       });
     }
@@ -698,14 +816,80 @@ window.VRWorld = (function () {
       if (solid(Math.floor(c.x / TILE), Math.floor(c.y / TILE))) collectibles.splice(i, 1);
     }
 
-    // Intro and control signs.
-    signs.push({ x: 3 * TILE, y: (GROUND_ROW - 3) * TILE, text: '← → / A D — БЕГ' });
-    signs.push({ x: 8 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SPACE / ↑ — ПРЫЖОК ×2' });
-    signs.push({ x: 13 * TILE, y: (GROUND_ROW - 3) * TILE, text: 'SHIFT — ЦИФРОВОЙ ФОКУС' });
+    // A near-road prop standing on a pickup is not background, it is a decoy.
+    //
+    // Nothing collides here, so the scatter loop happily put a rad barrel in
+    // front of the sector-2 ammo belt and a wreck in front of two coins: the
+    // pickup vanished when taken and a barrel-sized silhouette stayed exactly
+    // where it had been, which reads as the shell that refuses to disappear.
+    // Same rule as the buried pickups above -- the pickup wins, the ambient
+    // prop is dropped. Layer 3 only: the far skyline never covers the road.
+    const footprint = collectibles.concat(crates);
+    for (let i = decor.length - 1; i >= 0; i--) {
+      const d = decor[i];
+      if (d.layer !== 3) continue;
+      // A lamp is a pole with a light on it and reads fine beside a pickup; a
+      // barrel, a wreck or a sign is a solid body that keeps the pickup's place.
+      const pad = d.kind === 'lamp' ? 0 : 30;
+      for (let k = 0; k < footprint.length; k++) {
+        const f = footprint[k];
+        if (f.x > d.x - pad && f.x < d.x + d.w + pad) { decor.splice(i, 1); break; }
+      }
+    }
 
+    // Every road is someone's first: a level that opens on a `walker` and a drone
+    // teaches nothing, and the first level used to be safe only because it was
+    // where the controls were explained. The tutorial is the OPENING of each
+    // level now -- fifteen tiles of clear runway before the first hostile -- and
+    // the difficulty ramp starts from there.
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].x < 16 * TILE) enemies.splice(i, 1);
+    }
+
+    // Intro and control signs.
+    //
+    // They hang at head height over the road, on the level's OWN ground row, not
+    // three rows above it: the roads are built from steps and ledges, and at
+    // GROUND_ROW - 3 a sign is regularly buried under a platform -- on the third
+    // level two of the three were drawn behind solid tiles and read as broken
+    // slabs with a caption sticking out. Three rows up is also two jumps up, which
+    // is not where a player reads "press SPACE".
+    // Each panel goes over ITS OWN piece of road, three rows above whatever
+    // surface is under that column, and if a ledge is in the way it steps up
+    // until it has two clear rows to hang in. A sign buried in concrete reads as
+    // a broken slab, and the third road has platforms exactly at sign height.
+    const signPanel = (tx, text) => {
+      let surface = GROUND_ROW;
+      for (let ty = 0; ty < ROWS; ty++) if (get(tx, ty) !== 0) { surface = ty; break; }
+      let ty = surface - 3;
+      for (let k = 0; k < 8; k++) {
+        const top = ty - 1, bottom = ty;
+        if (get(tx, top) === 0 && get(tx, bottom) === 0 &&
+            get(tx - 1, top) === 0 && get(tx - 1, bottom) === 0 &&
+            get(tx + 1, top) === 0 && get(tx + 1, bottom) === 0) break;
+        ty--;
+      }
+      signs.push({ x: tx * TILE + 8, y: Math.max(30, ty * TILE + TILE * 0.5), text });
+    };
+    signPanel(3, '← → / A D — БЕГ');
+    signPanel(8, 'SPACE / ↑ — ПРЫЖОК ×2');
+    signPanel(13, 'SHIFT — ЦИФРОВОЙ ФОКУС');
+
+    // A level knows what it is: its index in the run, how hard it is, what stands
+    // at the end of it and whether that end is a shop or the boat.
+    const isFinal = mode === 'final';
+    const bossFights = agentFights.filter(f => f.boss);
     return {
+      tier: tier || 0,
+      diff: diff,
+      mode: mode,
+      boss: bossFights.length ? bossFights[0].boss : null,
+      bossName: bossFights.length ? BOSS_NAMES[tier] : null,
+      bossFight: bossFights.length ? bossFights[0] : null,
+      isFinal: isFinal,
+      portal: !isFinal,
       tiles: tiles,
-      width: LEVEL_WIDTH_TILES,
+      width: W,
       rows: ROWS,
       tile: TILE,
       groundRow: GROUND_ROW,
@@ -826,6 +1010,12 @@ window.VRWorld = (function () {
     PARTS: PARTS,
     sectorIndexAtTile: sectorIndexAtTile,
     buildLevel: buildLevel,
+    buildLevelAt: buildLevelAt,
+    buildRun: buildRun,
+    LEVEL_TILES: LEVEL_TILES,
+    LEVELS: LEVELS,
+    DIFFICULTY: DIFFICULTY,
+    BOSS_NAMES: BOSS_NAMES,
     makeEnemy: makeEnemy
   };
 })();
