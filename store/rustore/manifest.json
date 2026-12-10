@@ -1,0 +1,82 @@
+{
+  "applicationName": "VAULT RUNNER II",
+  "applicationId": "com.vaultrunner.game",
+  "versionName": "3.8.0",
+  "versionCode": 43,
+  "signedRelease": {
+    "releaseUrl": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.0",
+    "apk": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.0/vault-runner-v3.8.0-release.apk",
+    "aab": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.0/vault-runner-v3.8.0-release.aab",
+    "builtFrom": "1fffbc105c10359422bb8f8932128c9c38824996",
+    "uploadedToRuStore": false
+  },
+  "icon": {
+    "file": "icon-512.png",
+    "width": 512,
+    "height": 512,
+    "sizeBytes": 377446,
+    "sha256": "2cca3f936492ab9619cb00f729f7d5ce02878624db0f2137577d52e6750f8446"
+  },
+  "screenshots": [
+    {
+      "position": 1,
+      "file": "screenshots/01-gameplay.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 660277,
+      "sha256": "4471c454fb8bec991087d4d59b578197a23fe5259a48c226c744fab7d8f6da47",
+      "optional": false
+    },
+    {
+      "position": 2,
+      "file": "screenshots/02-wasteland.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 699313,
+      "sha256": "e63c37f88f93167d12e06842dc5872b1b094d6b2024dbf5362d00c673fa8c489",
+      "optional": false
+    },
+    {
+      "position": 3,
+      "file": "screenshots/03-checkpoint-shop.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 372320,
+      "sha256": "1acb12da55b279fd7bca6636c45259d6806c2e0f9ca1df31d3583daf2524cfe8",
+      "optional": false
+    },
+    {
+      "position": 4,
+      "file": "screenshots/04-boss.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 1006419,
+      "sha256": "e35b45b1f3ff77fb4ea1e719c1fb6157051bde218ecb55ffe0695dd4c2822f54",
+      "optional": false
+    },
+    {
+      "position": 5,
+      "file": "screenshots/05-port.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 809133,
+      "sha256": "756fb3495aa95e7501887fc9764346f1510bd1f7034230014e4ea40e62ac2c01",
+      "optional": false
+    },
+    {
+      "position": 6,
+      "file": "screenshots/06-menu.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 327909,
+      "sha256": "69e865e8aeaad9ce07caf45aec184958c7caec06af3198cd41a9e2c0632843cd",
+      "optional": true
+    }
+  ]
+}
