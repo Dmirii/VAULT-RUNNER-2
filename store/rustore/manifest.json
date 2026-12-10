@@ -78,5 +78,67 @@
       "sha256": "69e865e8aeaad9ce07caf45aec184958c7caec06af3198cd41a9e2c0632843cd",
       "optional": true
     }
+  ],
+  "tabletScreenshots": [
+    {
+      "position": 1,
+      "file": "tablet-screenshots/01-gameplay.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 841446,
+      "sha256": "3c57f412a0a8c0d955f6c83e5b3d768d3aa71d2356ed249d16063c740a0fd95f",
+      "optional": false
+    },
+    {
+      "position": 2,
+      "file": "tablet-screenshots/02-wasteland.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 848501,
+      "sha256": "e19d5fb1369a3bc4e7b9bafe9de3e0bdd34d1e090a40026c56889c7b91dbad98",
+      "optional": false
+    },
+    {
+      "position": 3,
+      "file": "tablet-screenshots/03-checkpoint-shop.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 354673,
+      "sha256": "64ba537f56cddc28873c719dee51547cd4d60a5afbeb09b31e5544acab74dcbf",
+      "optional": false
+    },
+    {
+      "position": 4,
+      "file": "tablet-screenshots/04-boss.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 1293921,
+      "sha256": "636d3d9d06096851eed6f071a9780cdbe03882973fd825f1b5432eff358ff714",
+      "optional": false
+    },
+    {
+      "position": 5,
+      "file": "tablet-screenshots/05-port.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 900037,
+      "sha256": "0bf17cead88d4dbefbba2d4b883e6fafb364c606ad87006d34a87a7bba7d719f",
+      "optional": false
+    },
+    {
+      "position": 6,
+      "file": "tablet-screenshots/06-menu.png",
+      "orientation": "PORTRAIT",
+      "width": 1440,
+      "height": 2560,
+      "sizeBytes": 424330,
+      "sha256": "cefaa0839f6a5438f6b7b3226604c7603b7da2e85f70386de3a53a7cd038b70e",
+      "optional": true
+    }
   ]
 }

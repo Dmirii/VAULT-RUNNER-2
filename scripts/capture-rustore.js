@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 
-// Capture real in-game Canvas frames for the RuStore phone listing. This uses
-// the same game scripts and draw path as the app, with a touch-capable 1080x1920
-// viewport (9:16). It does not add promotional artwork or alter the screenshots.
+// Capture real in-game Canvas frames for RuStore phone or tablet listings. This
+// uses the same game scripts and draw path as the app. Default: phone output
+// 1080x1920; pass --tablet for 1440x2560 output rendered from a 720x1280 CSS
+// viewport at 2x density. Both are portrait 9:16. No promo art is added.
 //
 // One-time setup: npm install --no-save @napi-rs/canvas
-// Run: node scripts/capture-rustore.js
+// Run: node scripts/capture-rustore.js [--tablet]
 
 const fs = require('fs');
 const path = require('path');
@@ -22,11 +23,18 @@ try {
 
 const { createCanvas, Image } = canvasLib;
 const ROOT = path.resolve(__dirname, '..');
-const OUT = path.join(ROOT, 'store', 'rustore', 'screenshots');
-const WIDTH = 1080;
-const HEIGHT = 1920;
+const TABLET = process.argv.includes('--tablet');
+const DEVICE = TABLET ? 'tablet' : 'phone';
+const OUT = path.join(ROOT, 'store', 'rustore', TABLET ? 'tablet-screenshots' : 'screenshots');
+const WIDTH = TABLET ? 1440 : 1080;
+const HEIGHT = TABLET ? 2560 : 1920;
+const VIEWPORT_WIDTH = TABLET ? 720 : WIDTH;
+const VIEWPORT_HEIGHT = TABLET ? 1280 : HEIGHT;
+const DEVICE_PIXEL_RATIO = TABLET ? 2 : 1;
 const TILE = 48;
 const canvas = createCanvas(WIDTH, HEIGHT);
+const outputCanvas = TABLET ? createCanvas(WIDTH, HEIGHT) : canvas;
+const outputCtx = TABLET ? outputCanvas.getContext('2d') : null;
 canvas.style = {};
 canvas.addEventListener = () => {};
 let callbacks = [];
@@ -55,11 +63,11 @@ const sandbox = {
   Date,
   JSON,
   performance: { now: () => Date.now() },
-  innerWidth: WIDTH,
-  innerHeight: HEIGHT,
-  devicePixelRatio: 1,
+  innerWidth: VIEWPORT_WIDTH,
+  innerHeight: VIEWPORT_HEIGHT,
+  devicePixelRatio: DEVICE_PIXEL_RATIO,
   document: {
-    documentElement: { clientWidth: WIDTH, clientHeight: HEIGHT, style: {} },
+    documentElement: { clientWidth: VIEWPORT_WIDTH, clientHeight: VIEWPORT_HEIGHT, style: {} },
     getElementById: (id) => id === 'game' ? canvas : { textContent: '', style: {}, addEventListener() {} },
     createElement: (tag) => {
       if (tag === 'canvas') {
@@ -100,7 +108,13 @@ function frames(count, ms = 16) {
 }
 function capture(filename) {
   const full = path.join(OUT, filename);
-  fs.writeFileSync(full, canvas.toBuffer('image/png'));
+  if (TABLET) {
+    outputCtx.clearRect(0, 0, WIDTH, HEIGHT);
+    outputCtx.imageSmoothingEnabled = true;
+    outputCtx.drawImage(canvas, 0, 0, WIDTH, HEIGHT);
+  }
+  const renderCanvas = TABLET ? outputCanvas : canvas;
+  fs.writeFileSync(full, renderCanvas.toBuffer('image/png'));
   const stat = fs.statSync(full);
   console.log(`${filename}: ${WIDTH}x${HEIGHT}, ${(stat.size / 1024 / 1024).toFixed(2)} MB`);
 }
@@ -126,7 +140,7 @@ function clearRunOpening() {
 function settleCamera() {
   frames(90);
 }
-function assertPhoneMode() {
+function assertPortraitMode() {
   if (game.touchLayout().landscape) throw new Error('capture viewport unexpectedly reports landscape');
 }
 
@@ -136,7 +150,7 @@ async function main() {
   frame(16);
   await new Promise((resolve) => setTimeout(resolve, 2600));
   frame(16);
-  assertPhoneMode();
+  assertPortraitMode();
 
   // Optional menu image; keep it after gameplay in the console gallery.
   capture('06-menu.png');
@@ -201,7 +215,7 @@ async function main() {
   if (!game.boat()) throw new Error('final boat did not enter its scheduled window');
   capture('05-port.png');
 
-  console.log('RuStore capture complete. Orientation: portrait 9:16; screenshots show the live game canvas.');
+  console.log(`RuStore ${DEVICE} capture complete. Output: ${WIDTH}x${HEIGHT}; CSS viewport: ${VIEWPORT_WIDTH}x${VIEWPORT_HEIGHT} at ${DEVICE_PIXEL_RATIO}x; portrait 9:16; live game canvas.`);
 }
 
 main().catch((err) => {
