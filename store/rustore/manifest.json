@@ -7,7 +7,7 @@
     "releaseUrl": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.1",
     "apk": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.apk",
     "aab": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.aab",
-    "builtFrom": "1fffbc105c10359422bb8f8932128c9c38824996",
+    "builtFrom": "9ba87089eca84354bbbedcec9b5674d508fca902",
     "uploadedToRuStore": false
   },
   "icon": {
@@ -24,8 +24,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 660277,
-      "sha256": "4471c454fb8bec991087d4d59b578197a23fe5259a48c226c744fab7d8f6da47",
+      "sizeBytes": 587934,
+      "sha256": "d18a48f7cb66db176f6c877f0776db9fc1655e53688a3538d40a7e573a272e40",
       "optional": false
     },
     {
@@ -34,8 +34,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 699313,
-      "sha256": "e63c37f88f93167d12e06842dc5872b1b094d6b2024dbf5362d00c673fa8c489",
+      "sizeBytes": 627432,
+      "sha256": "648b92ec38b00dd3ad4bf6f36b4b4925a2f3b0302ab0c24f1d32f34d95124458",
       "optional": false
     },
     {
@@ -44,8 +44,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 372320,
-      "sha256": "1acb12da55b279fd7bca6636c45259d6806c2e0f9ca1df31d3583daf2524cfe8",
+      "sizeBytes": 342083,
+      "sha256": "ea1cc7950acb624174802810df70e82a3da7c4469fd43b7b3df1b79efddcfed7",
       "optional": false
     },
     {
@@ -54,8 +54,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 1006419,
-      "sha256": "e35b45b1f3ff77fb4ea1e719c1fb6157051bde218ecb55ffe0695dd4c2822f54",
+      "sizeBytes": 958597,
+      "sha256": "77145e5f6ba385a1fb36db73165aa959def0eb55a4e181d101791e9f5891593f",
       "optional": false
     },
     {
@@ -64,8 +64,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 809133,
-      "sha256": "756fb3495aa95e7501887fc9764346f1510bd1f7034230014e4ea40e62ac2c01",
+      "sizeBytes": 707194,
+      "sha256": "6e4d3bb6786f4e208c6665fda5c9951bf8a86f510d19be38b88d6d66c2388ece",
       "optional": false
     },
     {
@@ -74,8 +74,8 @@
       "orientation": "PORTRAIT",
       "width": 1080,
       "height": 1920,
-      "sizeBytes": 327909,
-      "sha256": "69e865e8aeaad9ce07caf45aec184958c7caec06af3198cd41a9e2c0632843cd",
+      "sizeBytes": 331992,
+      "sha256": "c9e329bdeecae3baa1d2a03e48c6e24a6fe3de26afa768b3de7b310119e63158",
       "optional": true
     }
   ],
