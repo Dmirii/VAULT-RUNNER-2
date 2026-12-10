@@ -42,8 +42,8 @@ android {
         applicationId = 'com.vaultrunner.game'
         minSdk = 24
         targetSdk = 35
-        versionCode = (findProperty('versionCode') ?: '43').toString().toInteger()
-        versionName = (findProperty('versionName') ?: '3.8.0').toString()
+        versionCode = (findProperty('versionCode') ?: '44').toString().toInteger()
+        versionName = (findProperty('versionName') ?: '3.8.1').toString()
     }
 
     sourceSets {

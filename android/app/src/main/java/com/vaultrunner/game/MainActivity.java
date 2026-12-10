@@ -2,6 +2,7 @@ package com.vaultrunner.game;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,6 +30,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyOrientationForFormFactor();
 
         Window window = getWindow();
         window.setStatusBarColor(Color.TRANSPARENT);
@@ -78,6 +80,18 @@ public class MainActivity extends Activity {
             webView.restoreState(savedInstanceState);
         }
         hideSystemUi();
+    }
+
+    /**
+     * Keep phones in portrait while giving 7-inch-class tablets the landscape
+     * game layout. 600 dp is Android's standard smallest-width tablet breakpoint.
+     */
+    private void applyOrientationForFormFactor() {
+        int smallestWidthDp = getResources().getConfiguration().smallestScreenWidthDp;
+        int requestedOrientation = smallestWidthDp >= 600
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        setRequestedOrientation(requestedOrientation);
     }
 
     private void hideSystemUi() {

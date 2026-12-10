@@ -1948,7 +1948,10 @@ try {
     // the browser's `ontouchstart` detection does on a real device.
     g.touch();
     g.start();
-    const sizes = [[844, 390], [780, 360], [926, 428]];
+    const sizes = [
+      [844, 390], [780, 360], [926, 428], // phones held sideways
+      [960, 540], [1280, 800] // landscape tablet viewports
+    ];
     for (const [w, h] of sizes) {
       g.resize(w, h);
       const L = g.touchLayout();

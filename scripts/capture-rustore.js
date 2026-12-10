@@ -3,8 +3,8 @@
 
 // Capture real in-game Canvas frames for RuStore phone or tablet listings. This
 // uses the same game scripts and draw path as the app. Default: phone output
-// 1080x1920; pass --tablet for 1440x2560 output rendered from a 720x1280 CSS
-// viewport at 2x density. Both are portrait 9:16. No promo art is added.
+// 1080x1920 portrait; pass --tablet for 1920x1080 landscape output rendered from
+// a 960x540 CSS viewport at 2x density. No promo art is added.
 //
 // One-time setup: npm install --no-save @napi-rs/canvas
 // Run: node scripts/capture-rustore.js [--tablet]
@@ -26,11 +26,12 @@ const ROOT = path.resolve(__dirname, '..');
 const TABLET = process.argv.includes('--tablet');
 const DEVICE = TABLET ? 'tablet' : 'phone';
 const OUT = path.join(ROOT, 'store', 'rustore', TABLET ? 'tablet-screenshots' : 'screenshots');
-const WIDTH = TABLET ? 1440 : 1080;
-const HEIGHT = TABLET ? 2560 : 1920;
-const VIEWPORT_WIDTH = TABLET ? 720 : WIDTH;
-const VIEWPORT_HEIGHT = TABLET ? 1280 : HEIGHT;
+const WIDTH = TABLET ? 1920 : 1080;
+const HEIGHT = TABLET ? 1080 : 1920;
+const VIEWPORT_WIDTH = TABLET ? 960 : WIDTH;
+const VIEWPORT_HEIGHT = TABLET ? 540 : HEIGHT;
 const DEVICE_PIXEL_RATIO = TABLET ? 2 : 1;
+const ORIENTATION = TABLET ? 'landscape 16:9' : 'portrait 9:16';
 const TILE = 48;
 const canvas = createCanvas(WIDTH, HEIGHT);
 const outputCanvas = TABLET ? createCanvas(WIDTH, HEIGHT) : canvas;
@@ -140,8 +141,10 @@ function clearRunOpening() {
 function settleCamera() {
   frames(90);
 }
-function assertPortraitMode() {
-  if (game.touchLayout().landscape) throw new Error('capture viewport unexpectedly reports landscape');
+function assertExpectedOrientation() {
+  if (game.touchLayout().landscape !== TABLET) {
+    throw new Error(`capture viewport does not match expected ${ORIENTATION} orientation`);
+  }
 }
 
 async function main() {
@@ -150,7 +153,7 @@ async function main() {
   frame(16);
   await new Promise((resolve) => setTimeout(resolve, 2600));
   frame(16);
-  assertPortraitMode();
+  assertExpectedOrientation();
 
   // Optional menu image; keep it after gameplay in the console gallery.
   capture('06-menu.png');
@@ -215,7 +218,7 @@ async function main() {
   if (!game.boat()) throw new Error('final boat did not enter its scheduled window');
   capture('05-port.png');
 
-  console.log(`RuStore ${DEVICE} capture complete. Output: ${WIDTH}x${HEIGHT}; CSS viewport: ${VIEWPORT_WIDTH}x${VIEWPORT_HEIGHT} at ${DEVICE_PIXEL_RATIO}x; portrait 9:16; live game canvas.`);
+  console.log(`RuStore ${DEVICE} capture complete. Output: ${WIDTH}x${HEIGHT}; CSS viewport: ${VIEWPORT_WIDTH}x${VIEWPORT_HEIGHT} at ${DEVICE_PIXEL_RATIO}x; ${ORIENTATION}; live game canvas.`);
 }
 
 main().catch((err) => {
