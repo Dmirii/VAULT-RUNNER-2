@@ -69,9 +69,10 @@ printf 'APK manifest orientation: dynamic form-factor policy (%s)\n' "$ORIENTATI
 APK_SIGNATURE="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
 printf '%s\n' "$APK_SIGNATURE"
 grep -Fq 'Number of signers: 1' <<<"$APK_SIGNATURE"
-APK_CERT_SHA256="$(awk '/Signer #1 certificate SHA-256 digest:/ { print tolower($NF); exit }' <<<"$APK_SIGNATURE")"
+APK_CERT_RAW="$(awk '/Signer #1 certificate SHA-256 digest:/ { print $NF; exit }' <<<"$APK_SIGNATURE")"
+APK_CERT_SHA256="$(printf '%s' "$APK_CERT_RAW" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-f0-9')"
 if [[ ! "$APK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "::error::Could not read the APK signing certificate fingerprint"
+  echo "::error::Could not read the APK signing certificate fingerprint (raw: ${APK_CERT_RAW:-<empty>})"
   exit 1
 fi
 
@@ -90,9 +91,10 @@ if ! grep -Eiq '^[[:space:]]*jar verified\.' "$AAB_SIGNATURE_LOG"; then
   exit 1
 fi
 grep -Ei '^[[:space:]]*jar verified\.' "$AAB_SIGNATURE_LOG" | tail -n 1 | sed 's/^[[:space:]]*//' || true
-AAB_CERT_SHA256="$(keytool -printcert -jarfile "$AAB_PATH" 2>/dev/null | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+AAB_CERT_RAW="$(keytool -printcert -jarfile "$AAB_PATH" 2>/dev/null | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)"
+AAB_CERT_SHA256="$(printf '%s' "$AAB_CERT_RAW" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-f0-9')"
 if [[ ! "$AAB_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "::error::Could not read the AAB signing certificate fingerprint"
+  echo "::error::Could not read the AAB signing certificate fingerprint (raw: ${AAB_CERT_RAW:-<empty>})"
   exit 1
 fi
 if [[ "$APK_CERT_SHA256" != "$AAB_CERT_SHA256" ]]; then
