@@ -10,7 +10,7 @@
 - `screenshots/05-port.png` — причал и катер.
 - `screenshots/06-menu.png` — дополнительный снимок меню; загружать только после игровых кадров, если нужен шестой.
 - `tablet-screenshots/` — планшетная галерея в альбомном формате 1920×1080 px.
-- `metadata-ru.md` — название, краткое и полное описание, список изменений и предлагаемые поля карточки.
+- `metadata-ru.md` — название, краткое и полное описание первой публикации, комментарий к версии и рекомендуемые поля карточки.
 - `privacy-policy-draft-ru.md` — черновик политики конфиденциальности; проверьте и заполните контактные данные до публикации.
 - `scripts/capture-rustore.js` — повторяемый захват экранов из реального игрового Canvas-рендера.
 
@@ -24,12 +24,12 @@
 
 ## Подписанная сборка
 
-CI GitHub Actions успешно собрала и подписала release APK и AAB для версии **3.8.1 (versionCode 44)**, application ID `com.vaultrunner.game`, из коммита `9ba87089eca84354bbbedcec9b5674d508fca902`. Новая сборка включает альбомный режим на планшетах.
+CI GitHub Actions собирает и подписывает release APK и AAB для версии **3.8.1 (versionCode 44)**, application ID `com.vaultrunner.game`. После каждой сборки CI проверяет подписи APK/AAB, метаданные APK, разрешение ориентации и целостность пакетов.
 
 - [APK для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.apk) — 3 879 269 байт
 - [AAB для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.aab) — 3 879 532 байта
 - [Страница релиза и остальные файлы](https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.1)
-- [Запуск сборки CI](https://github.com/Dmirii/VAULT-RUNNER-2/actions/runs/48525235936)
+- [Сборки Android в GitHub Actions](https://github.com/Dmirii/VAULT-RUNNER-2/actions/workflows/android-apk.yml)
 
 Сборка **не загружалась в консоль RuStore и не отправлялась на модерацию**. APK и AAB приложены к GitHub Release; бинарники не добавляются в исходный репозиторий.
 
