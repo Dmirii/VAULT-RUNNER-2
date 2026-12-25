@@ -69,10 +69,11 @@ printf 'APK manifest orientation: dynamic form-factor policy (%s)\n' "$ORIENTATI
 APK_SIGNATURE="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
 printf '%s\n' "$APK_SIGNATURE"
 grep -Fq 'Number of signers: 1' <<<"$APK_SIGNATURE"
-APK_CERT_RAW="$(awk '/Signer #1 certificate SHA-256 digest:/ { print $NF; exit }' <<<"$APK_SIGNATURE")"
+APK_CERT_RAW="$(awk 'tolower($0) ~ /sha.?256/ { print $NF; exit }' <<<"$APK_SIGNATURE")"
 APK_CERT_SHA256="$(printf '%s' "$APK_CERT_RAW" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-f0-9')"
 if [[ ! "$APK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
-  echo "::error::Could not read the APK signing certificate fingerprint (raw: ${APK_CERT_RAW:-<empty>})"
+  APK_CERT_LINES="$(grep -iE 'sha[- ]?256|fingerprint' <<<"$APK_SIGNATURE" | tr '\n' ';' || true)"
+  echo "::error::Could not read the APK signing certificate fingerprint (raw: ${APK_CERT_RAW:-<empty>}; candidate lines: ${APK_CERT_LINES:-<none>})"
   exit 1
 fi
 
