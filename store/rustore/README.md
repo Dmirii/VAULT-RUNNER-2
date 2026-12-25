@@ -29,7 +29,7 @@ CI GitHub Actions собрала и подписала release APK и AAB для
 - [APK для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.apk) — 3 879 269 байт
 - [AAB для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.aab) — 3 879 532 байта
 - [Страница релиза и остальные файлы](https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.1)
-- [CI-сборка и проверка APK/AAB](https://github.com/Dmirii/VAULT-RUNNER-2/actions/runs/51776130581)
+- [Успешная CI-сборка и проверка APK/AAB, включая совпадение сертификатов](https://github.com/Dmirii/VAULT-RUNNER-2/actions/runs/51776983413)
 
 Сборка **не загружалась в консоль RuStore и не отправлялась на модерацию**. APK и AAB приложены к GitHub Release; бинарники не добавляются в исходный репозиторий.
 
