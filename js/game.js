@@ -2941,19 +2941,23 @@
       const w = d.w * proj.scale;
       const h = d.h * proj.scale;
       const x = proj.x - w / 2;
-      const y = proj.y - h;
-      if (x + w < -60 || x > cw + 60 || y > ch + 80 || y + h < -80) continue;
+      const baseY = proj.y;
+      const topY = baseY - h;
+      if (x + w < -60 || x > cw + 60 || topY > ch + 80 || topY + h < -80) continue;
 
       ctx.save();
       ctx.globalAlpha = alpha;
       if (layer === 0) {
-        drawBuilding(d, x, y, w, h, proj, sec);
+        drawBuilding(d, x, topY, w, h, proj, sec);
       } else if (layer === 1) {
-        drawRuin(d, x, y, w, h, proj, sec);
+        drawRuin(d, x, topY, w, h, proj, sec);
       } else if (layer === 3) {
-        drawProp(d, x, y, w, h, proj, sec);
+        // Near-road props use a floor/base anchor; passing topY floated them
+        // one whole object height above their projected ground position.
+        drawProp(d, x, baseY, w, h, proj, sec);
       } else {
-        drawForeground(d, x, y, w, h, proj, sec);
+        // Foreground silhouettes are also drawn upward from their depth plane.
+        drawForeground(d, x, baseY, w, h, proj, sec);
       }
       ctx.restore();
     }

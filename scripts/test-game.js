@@ -300,6 +300,18 @@ function main() {
     assert(d.w > 0 && d.h > 0 && Number.isFinite(d.z), 'decor dimensions valid');
     assert(sectors.some(s => s.id === d.sector), 'decor sector valid');
   }
+  // Buildings and ruins receive a top-left point, but near-road props and the
+  // foreground silhouettes are drawn upward from the projected floor/depth
+  // plane. Passing topY to their base-anchored routines floated them by h.
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'js/game.js'), 'utf8');
+    const decor = src.slice(src.indexOf('function drawDecorLayer('), src.indexOf('function drawBuilding('));
+    assert(/const baseY = proj\.y;/.test(decor), 'decor keeps the projected ground line');
+    assert(/drawProp\(d, x, baseY, w, h, proj, sec\)/.test(decor), 'road props sit on their projected base');
+    assert(/drawForeground\(d, x, baseY, w, h, proj, sec\)/.test(decor), 'foreground decor sits on its depth plane');
+    assert(/drawBuilding\(d, x, topY, w, h, proj, sec\)/.test(decor) &&
+      /drawRuin\(d, x, topY, w, h, proj, sec\)/.test(decor), 'background silhouettes keep top-left anchors');
+  }
 
   // Tutorial runway must stay free of hostile spawns.
   for (const e of level.enemies) {
