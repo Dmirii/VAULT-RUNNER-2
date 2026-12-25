@@ -705,6 +705,25 @@ function main() {
     assert(art.ENEMY_SHEETS.hound.cell > art.ENEMY_SHEETS.hound.ch, 'wider than tall');
     assert(art.ENEMY_SHEETS.shielder.ground > 0.9, 'the bruiser stands on the ground line');
 
+    // The Harvester art is packed boot-first at the bottom of its 240 px cell.
+    // Its old 176 px anchor put the visible legs roughly 38 px through the road.
+    const harvester = art.ENEMY_SHEETS.boss_harvester;
+    assert(harvester && harvester.ground, 'the Harvester declares a ground anchor');
+    assert(Math.abs(harvester.ground * harvester.cell - 236) < 2,
+      'the Harvester boots anchor near the bottom of its packed cell');
+    const artSrc = fs.readFileSync(path.join(ROOT, 'js/runner-art.js'), 'utf8');
+    const enemyDraw = artSrc.slice(artSrc.indexOf('function drawEnemy('), artSrc.indexOf('function enemyReady('));
+    assert(/const top = sh\.ground\s*\?\s*y \+ hpx \/ 2 - sh\.ground \* cellH \* k\s*:\s*y - dh \/ 2;/.test(enemyDraw),
+      'grounded enemy sprites pin to their boot line; flyers stay center-anchored');
+    const gameSrc = fs.readFileSync(path.join(ROOT, 'js/game.js'), 'utf8');
+    const bossDraw = gameSrc.slice(gameSrc.indexOf('function drawBossBody('), gameSrc.indexOf('function drawAgentBody('));
+    assert(/const groundY = p\.y \+ e\.h \* 0\.5 \* s;/.test(bossDraw) &&
+      /const y = sheet\.ground \? groundY - size \* 0\.5 : p\.y;/.test(bossDraw),
+      'boss art uses its body feet only when its sheet declares a ground line');
+    for (const kind of ['sentry', 'drone', 'hound', 'boss_warden', 'boss_interceptor']) {
+      assert(!art.ENEMY_SHEETS[kind].ground, kind + ' stays centered at its hover height');
+    }
+
     const boatSheet = art.PROP_SHEETS.boat;
     assert(boatSheet, 'the finale boat has its own sheet');
     assert(boatSheet.ch && boatSheet.ch !== boatSheet.cell, 'the boat cell is not square');

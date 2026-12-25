@@ -174,7 +174,7 @@ window.RunnerArt = (function () {
     // Warden and the Harvester stand head and shoulders over the runner (62),
     // the Interceptor is a low wedge and reads big by LENGTH.
     boss_warden: { src: 'assets/boss-warden.png?v=779f795b', cols: 3, cell: 240, fig: 200, size: 96, fps: 4 },
-    boss_harvester: { src: 'assets/boss-harvester.png?v=d25609d1', cols: 3, cell: 240, fig: 168, size: 104, ground: 176 / 240, fps: 4 },
+    boss_harvester: { src: 'assets/boss-harvester.png?v=d25609d1', cols: 3, cell: 240, fig: 168, size: 104, ground: 236 / 240, fps: 4 },
     boss_interceptor: { src: 'assets/boss-interceptor.png?v=a4cebcfc', cols: 3, cell: 300, ch: 176, fig: 100, size: 72, fps: 5 }
   };
 
