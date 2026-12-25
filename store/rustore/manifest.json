@@ -1,0 +1,144 @@
+{
+  "applicationName": "VAULT RUNNER II",
+  "applicationId": "com.vaultrunner.game",
+  "versionName": "3.8.1",
+  "versionCode": 44,
+  "signedRelease": {
+    "releaseUrl": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.1",
+    "apk": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.apk",
+    "aab": "https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.aab",
+    "builtFrom": "9ba87089eca84354bbbedcec9b5674d508fca902",
+    "uploadedToRuStore": false
+  },
+  "icon": {
+    "file": "icon-512.png",
+    "width": 512,
+    "height": 512,
+    "sizeBytes": 377446,
+    "sha256": "2cca3f936492ab9619cb00f729f7d5ce02878624db0f2137577d52e6750f8446"
+  },
+  "screenshots": [
+    {
+      "position": 1,
+      "file": "screenshots/01-gameplay.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 587934,
+      "sha256": "d18a48f7cb66db176f6c877f0776db9fc1655e53688a3538d40a7e573a272e40",
+      "optional": false
+    },
+    {
+      "position": 2,
+      "file": "screenshots/02-wasteland.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 627432,
+      "sha256": "648b92ec38b00dd3ad4bf6f36b4b4925a2f3b0302ab0c24f1d32f34d95124458",
+      "optional": false
+    },
+    {
+      "position": 3,
+      "file": "screenshots/03-checkpoint-shop.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 342083,
+      "sha256": "ea1cc7950acb624174802810df70e82a3da7c4469fd43b7b3df1b79efddcfed7",
+      "optional": false
+    },
+    {
+      "position": 4,
+      "file": "screenshots/04-boss.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 958597,
+      "sha256": "77145e5f6ba385a1fb36db73165aa959def0eb55a4e181d101791e9f5891593f",
+      "optional": false
+    },
+    {
+      "position": 5,
+      "file": "screenshots/05-port.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 707194,
+      "sha256": "6e4d3bb6786f4e208c6665fda5c9951bf8a86f510d19be38b88d6d66c2388ece",
+      "optional": false
+    },
+    {
+      "position": 6,
+      "file": "screenshots/06-menu.png",
+      "orientation": "PORTRAIT",
+      "width": 1080,
+      "height": 1920,
+      "sizeBytes": 331992,
+      "sha256": "c9e329bdeecae3baa1d2a03e48c6e24a6fe3de26afa768b3de7b310119e63158",
+      "optional": true
+    }
+  ],
+  "tabletScreenshots": [
+    {
+      "position": 1,
+      "file": "tablet-screenshots/01-gameplay.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 548237,
+      "sha256": "01f817f83e7738b556ae43c70a1c15de753e7eb1defedc5b662b917837d0d1d5",
+      "optional": false
+    },
+    {
+      "position": 2,
+      "file": "tablet-screenshots/02-wasteland.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 537456,
+      "sha256": "540a73908044b0ac34b1a078b9c7bc2f214512cbc286524d23e6ddcb2e6cb40a",
+      "optional": false
+    },
+    {
+      "position": 3,
+      "file": "tablet-screenshots/03-checkpoint-shop.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 275272,
+      "sha256": "811588a1f6c093a73560970447dd47502b2b322f927c2c66e03eca5d4b275614",
+      "optional": false
+    },
+    {
+      "position": 4,
+      "file": "tablet-screenshots/04-boss.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 835465,
+      "sha256": "ad556ad34bd8a07e86f416357a14a45a53bdbde5c4c1e46e36b66814974f2535",
+      "optional": false
+    },
+    {
+      "position": 5,
+      "file": "tablet-screenshots/05-port.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 618406,
+      "sha256": "9c0a74a9c76260a9de4f31a0c6292174c1e1d81d67bb674ed2c02bf401761cc1",
+      "optional": false
+    },
+    {
+      "position": 6,
+      "file": "tablet-screenshots/06-menu.png",
+      "orientation": "LANDSCAPE",
+      "width": 1920,
+      "height": 1080,
+      "sizeBytes": 370714,
+      "sha256": "b410c4075d446c673201969dc3ae6885424f5db0e4adc79b1c7b7d6aef589aff",
+      "optional": true
+    }
+  ]
+}

@@ -161,6 +161,43 @@ SHEETS = [
         'anchor': 'ground',
         'gain': 1.5,
     },
+    # --- bosses ---------------------------------------------------------------
+    # One boss per level, three poses each (idle, the attack it is known for,
+    # and the damaged frame). The raw sheet holds all three bosses stacked in
+    # rows; the bounds below are the empty columns measured on it, so the same
+    # script that cuts the walker cuts the thing the level ends with.
+    {
+        'name': 'boss_warden',
+        'raw': 'assets/sheet-bosses-raw.png',
+        # explicit per-frame spans, because the poses are separated by empty
+        # gutters: cutting on consecutive edges would glue a gutter to a frame.
+        'slices': [(68, 402), (484, 922), (1032, 1458)],
+        'rows': [16, 300],
+        'out': 'assets/boss-warden.png',
+        'cell': 240,
+        'anchor': 'center',               # it hovers, like the hunter it grew out of
+        'gain': 1.5,
+    },
+    {
+        'name': 'boss_harvester',
+        'raw': 'assets/sheet-bosses-raw.png',
+        'slices': [(15, 464), (564, 999), (1031, 1469)],
+        'rows': [280, 640],
+        'out': 'assets/boss-harvester.png',
+        'cell': (240, 240),
+        'anchor': 'ground',
+        'gain': 1.5,
+    },
+    {
+        'name': 'boss_interceptor',
+        'raw': 'assets/sheet-bosses-raw.png',
+        'slices': [(34, 539), (575, 1201), (1216, 1795)],
+        'rows': [640, 845],
+        'out': 'assets/boss-interceptor.png',
+        'cell': (300, 176),
+        'anchor': 'center',               # a wedge on wheels: center, not feet
+        'gain': 1.5,
+    },
     {
         'name': 'walker',
         'raw': 'assets/sheet-walker-raw.png',
@@ -422,6 +459,11 @@ def pack(frames, cell, anchor):
 
 def process(spec):
     raw = Image.open(spec['raw'])
+    if spec.get('rows'):
+        # A sheet that holds several objects stacked in rows: take this one's
+        # band before cutting it.
+        y0, y1 = spec['rows']
+        raw = raw.crop((0, y0, raw.size[0], y1))
     cut_frames = cut(raw, spec.get('bounds'), spec.get('frames', 4), spec.get('slices'))
     frames = []
     for f in cut_frames:

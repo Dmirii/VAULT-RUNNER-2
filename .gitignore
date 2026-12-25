@@ -24,3 +24,7 @@ tmp/
 
 # Python art pipeline
 __pycache__/
+
+# RuStore release pack: binaries/ZIPs are generated or downloaded release artifacts.
+store/rustore/build/
+store/rustore/*.zip

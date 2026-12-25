@@ -22,13 +22,14 @@
         android:theme="@style/Theme.VaultRunner"
         android:usesCleartextTraffic="false">
 
+        <!-- MainActivity sets portrait on phones and sensor landscape on tablets (>=600dp). -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:screenOrientation="portrait"
+            android:screenOrientation="unspecified"
             android:windowSoftInputMode="stateAlwaysHidden|adjustNothing">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
