@@ -69,6 +69,11 @@ printf 'APK manifest orientation: dynamic form-factor policy (%s)\n' "$ORIENTATI
 APK_SIGNATURE="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
 printf '%s\n' "$APK_SIGNATURE"
 grep -Fq 'Number of signers: 1' <<<"$APK_SIGNATURE"
+APK_CERT_SHA256="$(awk '/Signer #1 certificate SHA-256 digest:/ { print tolower($NF); exit }' <<<"$APK_SIGNATURE")"
+if [[ ! "$APK_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "::error::Could not read the APK signing certificate fingerprint"
+  exit 1
+fi
 
 # AABs are JAR-signed rather than APK-signed. Verify the signature cryptographically,
 # require the signature metadata, and validate the ZIP CRCs and essential app files.
@@ -85,6 +90,18 @@ if ! grep -Eiq '^[[:space:]]*jar verified\.' "$AAB_SIGNATURE_LOG"; then
   exit 1
 fi
 grep -Ei '^[[:space:]]*jar verified\.' "$AAB_SIGNATURE_LOG" | tail -n 1 | sed 's/^[[:space:]]*//' || true
+AAB_CERT_SHA256="$(keytool -printcert -jarfile "$AAB_PATH" 2>/dev/null | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+if [[ ! "$AAB_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "::error::Could not read the AAB signing certificate fingerprint"
+  exit 1
+fi
+if [[ "$APK_CERT_SHA256" != "$AAB_CERT_SHA256" ]]; then
+  echo "::error::APK and AAB are signed by different certificates"
+  echo "APK SHA-256: $APK_CERT_SHA256"
+  echo "AAB SHA-256: $AAB_CERT_SHA256"
+  exit 1
+fi
+printf 'APK/AAB signer match: SHA-256 %s\n' "$APK_CERT_SHA256"
 
 python3 - "$APK_PATH" "$AAB_PATH" <<'PY'
 import re
@@ -138,7 +155,8 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "- Package: \`$EXPECTED_PACKAGE\`"
     echo "- Version: \`$EXPECTED_VERSION_NAME\` (versionCode \`$EXPECTED_VERSION_CODE\`)"
     echo '- APK: signature verified; package/version and game assets verified.'
-    echo '- AAB: JAR signature and bundle contents verified.'
+    echo '- AAB: JAR signature and bundle contents verified; APK/AAB signer certificate fingerprints match.'
+    echo "- Signing certificate SHA-256: \`$APK_CERT_SHA256\`"
     echo "- APK SHA-256: \`$APK_SHA256\`"
     echo "- AAB SHA-256: \`$AAB_SHA256\`"
   } >> "$GITHUB_STEP_SUMMARY"

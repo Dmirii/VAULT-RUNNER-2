@@ -24,12 +24,12 @@
 
 ## Подписанная сборка
 
-CI GitHub Actions собирает и подписывает release APK и AAB для версии **3.8.1 (versionCode 44)**, application ID `com.vaultrunner.game`. После каждой сборки CI проверяет подписи APK/AAB, метаданные APK, разрешение ориентации и целостность пакетов.
+CI GitHub Actions собрала и подписала release APK и AAB для версии **3.8.1 (versionCode 44)**, application ID `com.vaultrunner.game`. Проверка самих файлов включает подписи APK/AAB и совпадение SHA-256 отпечатков сертификата, package/version, динамическую ориентацию, целостность ZIP и наличие игровых файлов.
 
 - [APK для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.apk) — 3 879 269 байт
 - [AAB для загрузки в RuStore](https://github.com/Dmirii/VAULT-RUNNER-2/releases/download/v3.8.1/vault-runner-v3.8.1-release.aab) — 3 879 532 байта
 - [Страница релиза и остальные файлы](https://github.com/Dmirii/VAULT-RUNNER-2/releases/tag/v3.8.1)
-- [Сборки Android в GitHub Actions](https://github.com/Dmirii/VAULT-RUNNER-2/actions/workflows/android-apk.yml)
+- [CI-сборка и проверка APK/AAB](https://github.com/Dmirii/VAULT-RUNNER-2/actions/runs/51776130581)
 
 Сборка **не загружалась в консоль RuStore и не отправлялась на модерацию**. APK и AAB приложены к GitHub Release; бинарники не добавляются в исходный репозиторий.
 
